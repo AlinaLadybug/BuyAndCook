@@ -8,12 +8,11 @@ const row = (page, name) => page.getByTestId('silpo-row').filter({ has: page.loc
 test('recipe to Silpo cart', async ({ page }) => {
   page.setDefaultTimeout(10000);
   await register(page);
-  const plov = page.locator('.card').filter({ hasText: 'Плов' });
-  if (await plov.getByRole('button', { name: 'Add to plan' }).count()) {
-    await plov.getByRole('button', { name: 'Add to plan' }).click();
-  }
-  await expect(page.locator('.plan')).toContainText('Плов');
-  await page.getByRole('button', { name: 'Сформувати кошик' }).click();
+  const plov = page.getByTestId('recipe-card').filter({ hasText: 'Плов' });
+  await plov.getByRole('button', { name: 'Додати: Плов' }).click();
+  await page.getByRole('button', { name: 'Відкрити список' }).click();
+  await expect(page.getByTestId('plan-dishes')).toContainText('Плов');
+  await page.getByRole('button', { name: 'Зібрати кошик у Сільпо' }).click();
 
   // Sign in, then choose where and when, because this guest has no cart yet.
   await page.getByRole('link', { name: 'Увійти в Сільпо' }).click();
@@ -65,7 +64,9 @@ test('recipe to Silpo cart', async ({ page }) => {
   await page.getByRole('button', { name: 'Відключити акаунт Сільпо' }).click();
   await expect(page.getByRole('link', { name: 'Увійти в Сільпо' })).toBeVisible();
   await page.goto('/');
-  await expect(page.locator('.plan')).toContainText('Плов');
+  await page.getByRole('button', { name: 'Відкрити список' }).click();
+  await expect(page.getByTestId('plan-dishes')).toContainText('Плов');
+  await page.getByRole('button', { name: 'Закрити' }).click();
   await page.getByRole('button', { name: 'Вийти' }).click();
   await expect(page.getByRole('heading', { name: 'Вхід у BuyAndCook' })).toBeVisible();
   await page.goto('/silpo');

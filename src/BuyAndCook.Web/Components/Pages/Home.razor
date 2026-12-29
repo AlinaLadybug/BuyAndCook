@@ -1,5 +1,7 @@
-﻿@page "/"
+@page "/"
+@layout ShopLayout
 @attribute [Authorize]
+@implements IAsyncDisposable
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Application.Models.Metro
 @using BuyAndCook.Application.Services
@@ -20,20 +22,29 @@
 @inject IMetroCartService MetroCartService
 @inject MetroApiSettings MetroApiSettings
 @inject NavigationManager NavigationManager
+@inject IJSRuntime JS
 
-<PageTitle>Buy and Cook</PageTitle>
+<PageTitle>Рецепти · BuyAndCook</PageTitle>
+<HeadContent>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+</HeadContent>
 
-<div class="app">
-    <header class="hero">
-        <div class="hero-copy">
-            <p class="eyebrow">Meal planning • Shopping list • Silpo cart</p>
-            <h1>Buy and Cook</h1>
-            <p class="subtitle">Curated Cookpad-inspired recipes for a fast, practical weekly menu.</p>
-        </div>
-        <div class="hero-chip">MVP</div>
-        <form method="post" action="/account/logout" data-enhance="false">
+<div class="ui @(_selectedIds.Count > 0 ? "ui-has-plan" : "")">
+    <header class="ui-header">
+        <nav class="ui-header-nav" aria-label="Розділи">
+            <a class="ui-navlink" href="/" aria-current="page">Рецепти</a>
+            <button type="button" class="ui-navlink" disabled="@(!_isInteractive)" @onclick="OpenListAsync">
+                Список
+                @if (_selectedIds.Count > 0)
+                {
+                    <span class="ui-count">@_selectedIds.Count</span>
+                }
+            </button>
+        </nav>
+        <span class="ui-wordmark">BuyAndCook</span>
+        <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
             <AntiforgeryToken />
-            <button class="btn outline" lang="uk">Вийти</button>
+            <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
         </form>
     </header>
 
@@ -42,219 +53,340 @@
         <div data-testid="interactive-ready" style="display: none;"></div>
     }
 
-    <section class="section">
-        <div class="section-head">
-            <h2>Recipes</h2>
-            <p>@(_recipes == null ? "Loading…" : $"{_recipes.Count} recipes")</p>
-        </div>
-
-        @if (_recipes == null)
+    <main>
+        @if (ShowHero)
         {
-            <div class="loading">Loading recipes…</div>
-        }
-        else
-        {
-            <div class="grid">
-                @foreach (var (recipe, index) in _recipes.Select((r, i) => (r, i)))
+            var dish = _dish!;
+            var photo = !string.IsNullOrWhiteSpace(dish.ImageUrl);
+            <section class="ui-hero @(photo ? "" : "ui-hero-plain")" data-testid="hero">
+                @if (photo)
                 {
-                    <article class="card @(_selectedIds.Contains(recipe.Id) ? "in-plan" : "")">
-                        @if (!string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                    <img class="ui-hero-photo" src="@dish.ImageUrl" alt="" />
+                }
+                <div class="ui-wrap ui-hero-copy">
+                    <p>Страва дня</p>
+                    <h2 class="ui-display">@dish.Name</h2>
+                    <div class="ui-hero-actions">
+                        <button type="button" class="ui-btn @(IsSelected(dish) ? "ui-btn-outline-cream" : "ui-btn-lime")"
+                                disabled="@(!_isInteractive)" @onclick="() => ToggleRecipeAsync(dish.Id)">
+                            @(IsSelected(dish) ? "Прибрати з плану" : "Додати в план")
+                        </button>
+                        <button type="button" class="ui-btn ui-btn-outline-cream" disabled="@(!_isInteractive)" @onclick="() => OpenRecipeAsync(dish)">Рецепт</button>
+                    </div>
+                </div>
+            </section>
+        }
+
+        <div class="ui-wrap">
+            <div class="ui-finder" @ref="_finder">
+                <h1 class="ui-display">Що готуємо цього тижня?</h1>
+                <div class="ui-search">
+                    <label for="ui-search">Страва або продукт</label>
+                    <div class="ui-field">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
+                        <input id="ui-search" type="search" autocomplete="off" enterkeyhint="search" disabled="@(!_isInteractive)"
+                               @bind="_query" @bind:event="oninput" @bind:after="ResetShown" />
+                        @if (_query.Length > 0)
                         {
-                            <img class="card-image" src="@recipe.ImageUrl" alt="@recipe.Name" />
+                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" @onclick="ClearQuery">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                            </button>
                         }
-                        else
+                    </div>
+                </div>
+            </div>
+
+            @if (_recipes == null)
+            {
+                <div class="ui-grid" aria-busy="true" aria-label="Завантажуємо рецепти">
+                    @for (var i = 0; i < 8; i++)
+                    {
+                        <div class="ui-skeleton"></div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="ui-tabs" role="group" aria-label="Категорії">
+                    @foreach (var category in _categories)
+                    {
+                        <button type="button" class="ui-tab" aria-pressed="@(category == _category ? "true" : "false")"
+                                disabled="@(!_isInteractive)" @onclick="() => SelectCategory(category)">@category.Name</button>
+                    }
+                </div>
+
+                var found = Filtered();
+                @if (found.Count == 0)
+                {
+                    <div class="ui-empty">
+                        <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
+                        <button type="button" class="ui-btn ui-btn-outline" @onclick="ClearQuery">Очистити пошук</button>
+                    </div>
+                }
+                else
+                {
+                    <ul class="ui-grid">
+                        @foreach (var recipe in found.Take(_shown))
                         {
-                            <div class="card-image placeholder" data-index="@((index + 1).ToString("00"))"></div>
-                        }
-                        <div class="card-body">
-                            <h3>@recipe.Name</h3>
-                            @if (_selectedIds.Contains(recipe.Id))
-                            {
-                                <span class="plan-tag">In plan</span>
-                            }
-                            <p class="meta">@recipe.Ingredients.Count ingredients • @recipe.Steps.Count steps</p>
-                            <div class="card-actions">
-                                <button class="btn @GetToggleClass(recipe.Id)" @onclick="() => ToggleRecipeAsync(recipe.Id)">
-                                    @GetToggleLabel(recipe.Id)
+                            var selected = IsSelected(recipe);
+                            <li class="ui-card" data-testid="recipe-card" @key="recipe.Id">
+                                <h3>
+                                    <button type="button" class="ui-card-open" disabled="@(!_isInteractive)" @onclick="() => OpenRecipeAsync(recipe)">
+                                        <span class="ui-photo">
+                                            @Photo(recipe)
+                                            @if (selected)
+                                            {
+                                                <span class="ui-badge" aria-hidden="true">У плані</span>
+                                            }
+                                        </span>
+                                        <span class="ui-card-name">@recipe.Name</span>
+                                    </button>
+                                </h3>
+                                <p class="ui-muted">@Plural(recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</p>
+                                <button type="button" class="ui-btn ui-toggle @(selected ? "ui-btn-forest" : "ui-btn-outline")"
+                                        aria-pressed="@(selected ? "true" : "false")"
+                                        aria-label="@(selected ? $"У плані: {recipe.Name}" : $"Додати: {recipe.Name}")"
+                                        disabled="@(!_isInteractive)" @onclick="() => ToggleRecipeAsync(recipe.Id)">
+                                    @if (selected)
+                                    {
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                                        <span>У плані</span>
+                                    }
+                                    else
+                                    {
+                                        <span>Додати</span>
+                                    }
                                 </button>
-                                <button class="btn outline" @onclick="() => SelectRecipe(recipe)">Details</button>
-                                <a class="link" href="@recipe.SourceUrl" target="_blank" rel="noopener">Open on Cookpad</a>
-                            </div>
+                            </li>
+                        }
+                    </ul>
+                    @if (found.Count > _shown)
+                    {
+                        <div class="ui-more">
+                            <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="() => _shown += PageSize">Показати ще</button>
                         </div>
-                    </article>
+                    }
+                }
+            }
+        </div>
+    </main>
+
+    @if (_mealPlanError.Length > 0)
+    {
+        <div class="ui-toast ui-error" role="alert">@_mealPlanError</div>
+    }
+
+    @if (_selectedIds.Count > 0)
+    {
+        <div class="ui-planbar" role="region" aria-label="План страв" data-testid="plan-bar">
+            <div class="ui-thumbs" aria-hidden="true">
+                @foreach (var recipe in Chosen().Take(3))
+                {
+                    <span class="ui-thumb">@Photo(recipe)</span>
                 }
             </div>
-        }
-    </section>
+            <p>
+                <span>@Plural(_selectedIds.Count, "страва", "страви", "страв"),</span>
+                <span>@Plural(_shoppingList.Count, "продукт", "продукти", "продуктів")</span>
+            </p>
+            <button type="button" class="ui-btn ui-btn-lime" disabled="@(!_isInteractive)" @onclick="OpenListAsync">Відкрити список</button>
+        </div>
+    }
 
-    @if (_activeRecipe != null)
-    {
-        <section class="section">
-            <div class="section-head">
-                <h2>Recipe Detail</h2>
-                <button class="btn outline" @onclick="ClearRecipe">Close</button>
-            </div>
-            <div class="detail-card">
-                <h3>@_activeRecipe.Name</h3>
-                <div class="detail-grid">
-                    <div>
-                        <h4>Ingredients</h4>
-                        <ul>
-                            @foreach (var ingredient in _activeRecipe.Ingredients)
+    <nav class="ui-tabbar" aria-label="Розділи">
+        <a href="/" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM9 3v4M15 3v4" /></svg>
+            Рецепти
+        </a>
+        <button type="button" disabled="@(!_isInteractive)" @onclick="OpenListAsync">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
+            Список
+        </button>
+    </nav>
+
+    <dialog class="ui-panel" @ref="_recipeDialog" aria-labelledby="ui-recipe-title">
+        <div class="ui-panel-box">
+            @CloseForm
+            <div class="ui-panel-scroll" tabindex="-1">
+                @if (_activeRecipe is { } active)
+                {
+                    @if (!string.IsNullOrWhiteSpace(active.ImageUrl))
+                    {
+                        <img class="ui-panel-photo" src="@active.ImageUrl" alt="" />
+                    }
+                    <div class="ui-panel-body">
+                        <h2 id="ui-recipe-title" class="ui-panel-title @(string.IsNullOrWhiteSpace(active.ImageUrl) ? "ui-clear-close" : "")">@active.Name</h2>
+                        <button type="button" class="ui-btn @(IsSelected(active) ? "ui-btn-outline" : "ui-btn-lime")" @onclick="() => ToggleRecipeAsync(active.Id)">
+                            @(IsSelected(active) ? "Прибрати з плану" : "Додати в план")
+                        </button>
+                        @if (_mealPlanError.Length > 0)
+                        {
+                            <div class="ui-error" role="alert">@_mealPlanError</div>
+                        }
+                        <h3>Інгредієнти</h3>
+                        <ul class="ui-rows">
+                            @foreach (var ingredient in active.Ingredients)
                             {
-                                <li>@FormatIngredient(ingredient)</li>
+                                <li><span>@ingredient.Name</span><span>@Amount(ingredient)</span></li>
                             }
                         </ul>
-                    </div>
-                    <div>
-                        <h4>Steps</h4>
-                        <ol>
-                            @foreach (var step in _activeRecipe.Steps)
+                        <h3>Приготування</h3>
+                        <ol class="ui-steps">
+                            @foreach (var step in active.Steps)
                             {
                                 <li>@step</li>
                             }
                         </ol>
+                        @if (IsWebUrl(active.SourceUrl))
+                        {
+                            <a class="ui-link" href="@active.SourceUrl" target="_blank" rel="noopener">Рецепт на Cookpad</a>
+                        }
                     </div>
+                }
+            </div>
+        </div>
+    </dialog>
+
+    <dialog class="ui-panel" @ref="_listDialog" aria-labelledby="ui-list-title">
+        <div class="ui-panel-box">
+            @CloseForm
+            <div class="ui-panel-scroll" tabindex="-1">
+                <div class="ui-panel-body">
+                    <h2 id="ui-list-title" class="ui-panel-title ui-clear-close">Список покупок</h2>
+                    @if (_mealPlanError.Length > 0)
+                    {
+                        <div class="ui-error" role="alert">@_mealPlanError</div>
+                    }
+                    @if (_selectedIds.Count == 0)
+                    {
+                        <p class="ui-muted">Додай страву, і ми складемо список.</p>
+                    }
+                    else
+                    {
+                        <ul class="ui-dishes" data-testid="plan-dishes">
+                            @foreach (var recipe in Chosen())
+                            {
+                                <li @key="recipe.Id">
+                                    <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
+                                    <span>@recipe.Name</span>
+                                    <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="() => ToggleRecipeAsync(recipe.Id)">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                                    </button>
+                                </li>
+                            }
+                        </ul>
+                        <h3>Продукти</h3>
+                        <ul class="ui-rows" data-testid="shopping-list">
+                            @foreach (var item in _shoppingList)
+                            {
+                                <li><span>@item.Name</span><span>@Amount(item)</span></li>
+                            }
+                        </ul>
+                    }
+
+                    @if (MetroApiSettings.Enabled)
+                    {
+                        <section class="ui-metro" lang="en">
+                            <h3>Send to Metro</h3>
+                            <p class="ui-muted">Metro public UA web currently exposes product search, not a public anonymous checkout cart.</p>
+                            @if (!string.IsNullOrWhiteSpace(_metroQueries))
+                            {
+                                <div class="ui-queries" data-testid="metro-queries">@_metroQueries</div>
+                            }
+                            <div class="ui-actions">
+                                <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroQueries" disabled="@string.IsNullOrWhiteSpace(_metroQueries)">Copy list</button>
+                                <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetro" disabled="@(_shoppingList.Count == 0)">Open Metro</button>
+                            </div>
+                        </section>
+                        <section class="ui-metro" lang="en" data-testid="metro-card">
+                            <h3>Metro cart link</h3>
+                            <p class="ui-muted">Build a real Metro anonymous cart from your shopping list.</p>
+                            @if (!MetroApiSettings.PublicAnonymousCartEnabled)
+                            {
+                                <p class="ui-muted">Metro currently disables public anonymous-cart checkout on `shop.metro.ua` for UA, so use the internal cart viewer and Metro search fallback.</p>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_metroCartError))
+                            {
+                                <div class="ui-error">@_metroCartError</div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_metroCartStatus))
+                            {
+                                <p class="ui-muted">@_metroCartStatus</p>
+                            }
+                            @if (_metroCart != null)
+                            {
+                                <p class="ui-muted">Cart link:</p>
+                                @if (!string.IsNullOrWhiteSpace(GetMetroCartShareUrl()))
+                                {
+                                    <a class="ui-link" href="@GetMetroCartShareUrl()" target="_blank" rel="noopener">@GetMetroCartShareUrl()</a>
+                                }
+                                <div class="ui-actions">
+                                    <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetroCartShareLinkAsync">Open</button>
+                                    <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroCartShareLinkAsync">Copy</button>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
+                                {
+                                    <p class="ui-muted">Metro basket:</p>
+                                    <a class="ui-link" href="@MetroApiSettings.BasketUrl" target="_blank" rel="noopener">@MetroApiSettings.BasketUrl</a>
+                                    <div class="ui-actions">
+                                        <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetroBasketAsync">Open</button>
+                                        <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroBasketAsync">Copy</button>
+                                    </div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(GetMetroRestoreBookmarklet()))
+                                {
+                                    <p class="ui-muted">Metro web restore:</p>
+                                    <p class="ui-muted">This bookmarklet restores the exact Metro anonymous cart state on `shop.metro.ua`. Metro’s public UA site currently hides the cart UI, so treat this as an experimental handoff.</p>
+                                    <div class="ui-actions">
+                                        <a class="ui-link" data-testid="metro-restore-bookmarklet-link" href="@GetMetroRestoreBookmarklet()" @onclick:preventDefault="true">Drag to bookmarks bar</a>
+                                        <button type="button" class="ui-btn ui-btn-outline" data-testid="metro-restore-bookmarklet-copy" data-bookmarklet="@GetMetroRestoreBookmarklet()" @onclick="CopyMetroRestoreBookmarkletAsync">Copy restore bookmarklet</button>
+                                    </div>
+                                }
+                            }
+                            <div class="ui-actions">
+                                <button type="button" class="ui-btn ui-btn-outline" data-testid="metro-cart-link-create" @onclick="CreateMetroCartLinkAsync" disabled="@(_metroCartBusy || _shoppingList.Count == 0)">Create Metro cart link</button>
+                            </div>
+                        </section>
+                    }
                 </div>
             </div>
-        </section>
-    }
-
-    <section class="section">
-        <div class="section-head">
-            <h2>Meal Plan</h2>
-            <p>@(_selectedIds.Count == 0 ? "Select recipes to build a menu" : $"{_selectedIds.Count} selected")</p>
-        </div>
-        @if (!string.IsNullOrWhiteSpace(_mealPlanError))
-        {
-            <div class="error">@_mealPlanError</div>
-        }
-        <div class="plan">
-            @if (_recipes != null && _selectedIds.Count > 0)
+            @if (_selectedIds.Count > 0)
             {
-                <ul>
-                    @foreach (var recipe in _recipes.Where(r => _selectedIds.Contains(r.Id)))
-                    {
-                        <li>@recipe.Name</li>
-                    }
-                </ul>
-            }
-            else
-            {
-                <div class="empty">No recipes selected yet.</div>
-            }
-        </div>
-    </section>
-
-    <section class="section">
-        <div class="section-head">
-            <h2>Shopping List</h2>
-            <button class="btn primary" @onclick="GenerateShoppingList" disabled="@(_selectedIds.Count == 0)">Generate</button>
-        </div>
-        <div class="shopping">
-            @if (_shoppingList.Count == 0)
-            {
-                <div class="empty">Generate a shopping list from your menu.</div>
-            }
-            else
-            {
-                <ul>
-                    @foreach (var item in _shoppingList)
-                    {
-                        <li>@FormatIngredient(item)</li>
-                    }
-                </ul>
-            }
-        </div>
-        <div class="silpo">
-            <div>
-                <h3>Кошик Сільпо</h3>
-                <p>Підберемо товари за обраними рецептами.</p>
-            </div>
-            <div class="silpo-actions">
-                <button class="btn primary" @onclick="@(() => NavigationManager.NavigateTo("/silpo"))" disabled="@(_selectedIds.Count == 0)">Сформувати кошик</button>
-            </div>
-        </div>
-        @if (MetroApiSettings.Enabled)
-        {
-        <div class="silpo">
-            <div>
-                <h3>Send to Metro</h3>
-                <p>Metro public UA web currently exposes product search, not a public anonymous checkout cart.</p>
-                @if (!string.IsNullOrWhiteSpace(_metroQueries))
-                {
-                    <div class="queries" data-testid="metro-queries">@_metroQueries</div>
-                }
-            </div>
-            <div class="silpo-actions">
-                <button class="btn outline" @onclick="CopyMetroQueries" disabled="@string.IsNullOrWhiteSpace(_metroQueries)">Copy list</button>
-                <button class="btn outline" @onclick="OpenMetro" disabled="@(_shoppingList.Count == 0)">Open Metro</button>
-            </div>
-        </div>
-        <div class="silpo-card">
-            <h3>Metro cart link</h3>
-            <p class="meta">Build a real Metro anonymous cart from your shopping list.</p>
-            @if (!MetroApiSettings.PublicAnonymousCartEnabled)
-            {
-                <div class="meta">Metro currently disables public anonymous-cart checkout on `shop.metro.ua` for UA, so use the internal cart viewer and Metro search fallback.</div>
-            }
-            @if (!string.IsNullOrWhiteSpace(_metroCartError))
-            {
-                <div class="error">@_metroCartError</div>
-            }
-            @if (!string.IsNullOrWhiteSpace(_metroCartStatus))
-            {
-                <div class="meta">@_metroCartStatus</div>
-            }
-            @if (_metroCart != null)
-            {
-                <div class="meta">Cart link:</div>
-                @if (!string.IsNullOrWhiteSpace(GetMetroCartShareUrl()))
-                {
-                    <a class="link" href="@GetMetroCartShareUrl()" target="_blank" rel="noopener">@GetMetroCartShareUrl()</a>
-                }
-                <div class="silpo-share-actions">
-                    <button class="btn outline" @onclick="OpenMetroCartShareLinkAsync">Open</button>
-                    <button class="btn outline" @onclick="CopyMetroCartShareLinkAsync">Copy</button>
+                <div class="ui-panel-foot">
+                    <button type="button" class="ui-btn ui-btn-lime" @onclick="@(() => NavigationManager.NavigateTo("/silpo"))">Зібрати кошик у Сільпо</button>
+                    <p class="ui-muted">Перевіриш товари перед додаванням. Оплата на сайті Сільпо.</p>
                 </div>
-                @if (!string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
-                {
-                    <div class="meta">Metro basket:</div>
-                    <a class="link" href="@MetroApiSettings.BasketUrl" target="_blank" rel="noopener">@MetroApiSettings.BasketUrl</a>
-                    <div class="silpo-share-actions">
-                        <button class="btn outline" @onclick="OpenMetroBasketAsync">Open</button>
-                        <button class="btn outline" @onclick="CopyMetroBasketAsync">Copy</button>
-                    </div>
-                }
-                @if (!string.IsNullOrWhiteSpace(GetMetroRestoreBookmarklet()))
-                {
-                    <div class="meta">Metro web restore:</div>
-                    <p class="meta">This bookmarklet restores the exact Metro anonymous cart state on `shop.metro.ua`. Metro’s public UA site currently hides the cart UI, so treat this as an experimental handoff.</p>
-                    <div class="silpo-share-actions">
-                        <a class="link" data-testid="metro-restore-bookmarklet-link" href="@GetMetroRestoreBookmarklet()" @onclick:preventDefault="true">Drag to bookmarks bar</a>
-                        <button class="btn outline" data-testid="metro-restore-bookmarklet-copy" data-bookmarklet="@GetMetroRestoreBookmarklet()" @onclick="CopyMetroRestoreBookmarkletAsync">Copy restore bookmarklet</button>
-                    </div>
-                }
             }
-            <div class="silpo-actions">
-                <button class="btn primary" data-testid="metro-cart-link-create" @onclick="CreateMetroCartLinkAsync" disabled="@(_metroCartBusy || _shoppingList.Count == 0)">Create Metro cart link</button>
-            </div>
         </div>
-        }
-    </section>
-
-    @if (_selectedIds.Count > 0)
-    {
-        <div class="plan-bar" role="region" aria-label="Meal plan summary">
-            <span>@_selectedIds.Count in plan</span>
-            <button class="btn primary" @onclick="@(() => NavigationManager.NavigateTo("/silpo"))">Далі: кошик Сільпо</button>
-        </div>
-    }
+    </dialog>
 </div>
 
 @code {
+    private const int PageSize = 24;
+
+    private sealed record Category(string Name, Func<Recipe, bool> Matches);
+
+    private static readonly Category AllCategory = new("Усі", _ => true);
+
+    private static readonly Category[] CategoryTable =
+    {
+        AllCategory,
+        new("Супи", r => Has(r.Name, "борщ", "капусняк", "куліш", "суп", "бограч")),
+        new("Тісто", r => Has(r.Name, "вареник", "пампуш", "налисник", "млинц", "пиріг", "пиріж", "корж", "галушк", "тісто", "хліб", "паляниц")),
+        new("Картопля", r => Has(r.Name, "картопл") || r.Ingredients.Any(i => Has(i.Name, "картопл"))),
+        new("Овочі", r => Has(r.Name, "салат", "меживо", "капустян", "голубц", "ікра", "буряк")),
+    };
+
+    private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
+
     private List<Recipe>? _recipes;
+    private List<Category> _categories = new();
+    private Category _category = AllCategory;
+    private Recipe? _dish;
     private Recipe? _activeRecipe;
+    private string _query = string.Empty;
+    private int _shown = PageSize;
+    private bool _heroWasShown = true;
     private readonly HashSet<string> _selectedIds = new();
     private List<Ingredient> _shoppingList = new();
     private GroceryExport? _metroExport;
@@ -267,25 +399,110 @@
     private bool _isInteractive;
     private MetroCart? _metroCart;
     private string _userId = string.Empty;
+    private IJSObjectReference? _module;
+    private ElementReference _recipeDialog;
+    private ElementReference _listDialog;
+    private ElementReference _finder;
+
+    private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory;
 
     protected override async Task OnInitializedAsync()
     {
-        var recipes = await RecipeProvider.GetRecipesAsync();
-        _recipes = recipes.ToList();
+        var recipes = (await RecipeProvider.GetRecipesAsync()).ToList();
         _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
         // A recipe can leave the dataset; its plan entry is then ignored.
-        _selectedIds.UnionWith((await UserData.GetPlanAsync(_userId)).Intersect(_recipes.Select(recipe => recipe.Id)));
+        _selectedIds.UnionWith((await UserData.GetPlanAsync(_userId)).Intersect(recipes.Select(recipe => recipe.Id)));
+        _categories = CategoryTable.Where(category => recipes.Any(category.Matches)).ToList();
+        _dish = DishOfTheDay(recipes);
+        _recipes = recipes;
+        GenerateShoppingList();
     }
 
-    protected override Task OnAfterRenderAsync(bool firstRender)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && !_isInteractive)
+        if (firstRender)
         {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
             _isInteractive = true;
             StateHasChanged();
         }
+        else if (_module != null && _recipes != null && ShowHero != _heroWasShown)
+        {
+            _heroWasShown = ShowHero;
+            await _module.InvokeVoidAsync("keepInView", _finder);
+        }
+    }
 
-        return Task.CompletedTask;
+    public async ValueTask DisposeAsync()
+    {
+        if (_module == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    // The same dish all day: with a photo when there is one; short names fit the big heading.
+    private static Recipe? DishOfTheDay(List<Recipe> recipes)
+    {
+        var withPhoto = recipes.Where(r => !string.IsNullOrWhiteSpace(r.ImageUrl)).ToList();
+        var shortNames = withPhoto.Where(r => r.Name.Length <= 24).ToList();
+        var candidates = shortNames.Count > 0 ? shortNames : withPhoto;
+        if (candidates.Count == 0)
+        {
+            candidates = recipes;
+        }
+
+        return candidates.Count == 0 ? null : candidates[DateOnly.FromDateTime(DateTime.Now).DayNumber % candidates.Count];
+    }
+
+    private static bool Has(string text, params string[] words) =>
+        words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
+
+    private List<Recipe> Filtered()
+    {
+        var query = _query.Trim();
+        return _recipes!
+            .Where(r => _category.Matches(r) && (query.Length == 0 || Has(r.Name, query) || r.Ingredients.Any(i => Has(i.Name, query))))
+            .ToList();
+    }
+
+    private IEnumerable<Recipe> Chosen() => _recipes?.Where(r => _selectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
+
+    private bool IsSelected(Recipe recipe) => _selectedIds.Contains(recipe.Id);
+
+    private void ResetShown() => _shown = PageSize;
+
+    private void ClearQuery()
+    {
+        _query = string.Empty;
+        ResetShown();
+    }
+
+    private void SelectCategory(Category category)
+    {
+        _category = category;
+        ResetShown();
+    }
+
+    private async Task OpenRecipeAsync(Recipe recipe)
+    {
+        _activeRecipe = recipe;
+        // The content must be on the page before the dialog opens and takes the focus.
+        StateHasChanged();
+        await _module!.InvokeVoidAsync("open", _recipeDialog);
+    }
+
+    private async Task OpenListAsync()
+    {
+        await _module!.InvokeVoidAsync("open", _listDialog);
     }
 
     private async Task ToggleRecipeAsync(string id)
@@ -301,6 +518,7 @@
             _selectedIds.Add(id);
         }
 
+        GenerateShoppingList();
         _mealPlanError = string.Empty;
         try
         {
@@ -308,7 +526,7 @@
         }
         catch (Exception ex)
         {
-            _mealPlanError = "Unable to save meal plan.";
+            _mealPlanError = "Не вдалося зберегти план. Спробуй ще раз.";
             Console.WriteLine($"Meal plan save failed: {ex.Message}");
         }
     }
@@ -329,21 +547,35 @@
         UpdateMetroExport();
     }
 
-    private static string FormatIngredient(Ingredient ingredient) => ingredient.ToString();
+    // 0 means the amount is unknown: show only the unit.
+    private static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
+        ? ingredient.Unit
+        : $"{ingredient.Quantity.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
 
-    private string GetToggleLabel(string id) => _selectedIds.Contains(id) ? "Remove" : "Add to plan";
-
-    private string GetToggleClass(string id) => _selectedIds.Contains(id) ? "secondary" : "primary";
-
-    private void SelectRecipe(Recipe recipe)
+    private static string Plural(int count, string one, string few, string many)
     {
-        _activeRecipe = recipe;
+        var word = (count % 10, count % 100) switch
+        {
+            (1, not 11) => one,
+            (>= 2 and <= 4, < 12 or > 14) => few,
+            _ => many
+        };
+        return $"{count} {word}";
     }
 
-    private void ClearRecipe()
-    {
-        _activeRecipe = null;
-    }
+    private static bool IsWebUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    // Decorative: the dish name is always next to it.
+    private RenderFragment Photo(Recipe recipe) => !string.IsNullOrWhiteSpace(recipe.ImageUrl)
+        ? @<img src="@recipe.ImageUrl" alt="" loading="lazy" />
+        : @<span class="ui-letter" aria-hidden="true">@(recipe.Name.Length > 0 ? recipe.Name[..1] : "")</span>;
+
+    private RenderFragment CloseForm => @<form method="dialog" class="ui-close">
+        <button class="ui-icon-btn" aria-label="Закрити">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+    </form>;
 
     private async Task OpenMetro()
     {
