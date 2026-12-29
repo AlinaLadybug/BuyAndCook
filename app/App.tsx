@@ -1,0 +1,164 @@
+import { Onest_400Regular } from '@expo-google-fonts/onest/400Regular';
+import { Onest_600SemiBold } from '@expo-google-fonts/onest/600SemiBold';
+import { Unbounded_700Bold } from '@expo-google-fonts/unbounded/700Bold';
+import { useFonts } from 'expo-font';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BackHandler, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { createClient, type Client } from './src/api';
+import { API_URL } from './src/config';
+import { AccountScreen } from './src/screens/AccountScreen';
+import { AuthScreen } from './src/screens/AuthScreen';
+import { RecipeScreen } from './src/screens/RecipeScreen';
+import { RecipesScreen } from './src/screens/RecipesScreen';
+import { ShoppingScreen } from './src/screens/ShoppingScreen';
+import { clearTicks, tokenStore } from './src/storage';
+import { color, font } from './src/theme';
+import { useLoad } from './src/ui';
+
+const tabs = [
+  ['recipes', 'Рецепти'],
+  ['list', 'Список'],
+  ['account', 'Акаунт'],
+] as const;
+type Tab = (typeof tabs)[number][0];
+
+export default function App() {
+  const [fontsLoaded, fontError] = useFonts({ Onest_400Regular, Onest_600SemiBold, Unbounded_700Bold });
+  const [signedIn, setSignedIn] = useState<boolean>();
+  const [slow, setSlow] = useState(false);
+  const client = useMemo(
+    () =>
+      createClient({
+        baseUrl: API_URL,
+        store: tokenStore,
+        onSlow: setSlow,
+        onLoggedOut: () => setSignedIn(false),
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    tokenStore.get().then(
+      (tokens) => setSignedIn(!!tokens),
+      () => setSignedIn(false),
+    );
+  }, []);
+
+  if ((!fontsLoaded && !fontError) || signedIn === undefined) return null;
+
+  return (
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.app}>
+        <StatusBar style="dark" />
+        {slow ? (
+          <Text accessibilityLiveRegion="polite" style={styles.waking}>
+            Сервер прокидається… Це може тривати до хвилини.
+          </Text>
+        ) : null}
+        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          {signedIn ? (
+            <Main client={client} />
+          ) : (
+            <AuthScreen client={client} onDone={() => setSignedIn(true)} />
+          )}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+
+function Main({ client }: { client: Client }) {
+  const [tab, setTab] = useState<Tab>('recipes');
+  const [recipeId, setRecipeId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const plan = useLoad(useCallback(() => client.plan(), [client]));
+  const [changed, setChanged] = useState<string[]>();
+  const planned = changed ?? plan.data;
+
+  // Ticks belong to the signed-in user; Main unmounts on every sign-out.
+  useEffect(() => () => void clearTicks(), []);
+
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!recipeId && tab === 'recipes') return false;
+      setRecipeId(null);
+      setTab('recipes');
+      return true;
+    });
+    return () => back.remove();
+  }, [recipeId, tab]);
+
+  async function toggle(id: string, add: boolean) {
+    await (add ? client.addToPlan(id) : client.removeFromPlan(id));
+    setChanged((current) => {
+      const others = (current ?? plan.data ?? []).filter((x) => x !== id);
+      return add ? [...others, id] : others;
+    });
+  }
+
+  return (
+    <View style={styles.fill}>
+      <View style={styles.fill}>
+        {tab === 'account' ? (
+          <AccountScreen client={client} />
+        ) : tab === 'list' ? (
+          <ShoppingScreen client={client} onBrowse={() => setTab('recipes')} />
+        ) : recipeId ? (
+          <RecipeScreen
+            client={client}
+            id={recipeId}
+            inPlan={planned?.includes(recipeId)}
+            planError={plan.error}
+            reloadPlan={plan.reload}
+            onToggle={(add) => toggle(recipeId, add)}
+            onBack={() => setRecipeId(null)}
+          />
+        ) : (
+          <RecipesScreen
+            client={client}
+            planned={planned ?? []}
+            query={query}
+            onQuery={setQuery}
+            onOpen={setRecipeId}
+          />
+        )}
+      </View>
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {tabs.map(([key, label]) => (
+          <Pressable
+            key={key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === key }}
+            aria-selected={tab === key}
+            onPress={() => {
+              if (key === 'recipes' && tab === 'recipes') setRecipeId(null);
+              setTab(key);
+            }}
+            style={[styles.tab, tab === key && styles.tabActive]}
+          >
+            <Text style={[styles.tabText, tab === key && { color: color.ink }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  app: { flex: 1, backgroundColor: color.paper },
+  fill: { flex: 1 },
+  waking: {
+    fontFamily: font.strong,
+    fontSize: 14,
+    textAlign: 'center',
+    color: color.ink,
+    backgroundColor: color.yolk,
+    padding: 10,
+  },
+  tabs: { flexDirection: 'row', gap: 8, padding: 10, backgroundColor: color.ink },
+  tab: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  tabActive: { backgroundColor: color.yolk },
+  tabText: { fontFamily: font.strong, fontSize: 14, color: color.paper },
+});
