@@ -1,5 +1,7 @@
 # Silpo API Integration Notes
 
+> Mobile app only. The web app uses the official Silpo MCP server, see `CLAUDE.md`.
+
 ## Configuration
 Web settings live in `src/BuyAndCook.Web/appsettings.json` under `SilpoApi`:
 - `EcomBaseUrl`: `https://sf-ecom-api.silpo.ua`

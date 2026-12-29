@@ -1,12 +1,14 @@
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Models.Metro;
-using BuyAndCook.Application.Models.Silpo;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Infrastructure.Integrations;
 using BuyAndCook.Infrastructure.Persistence;
 using BuyAndCook.Infrastructure.Services;
 using BuyAndCook.Web.Components;
 using BuyAndCook.Web.Services;
+using BuyAndCook.Web.Silpo;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,32 +26,34 @@ builder.Services.AddSingleton<IDatabasePathProvider, WebDatabasePathProvider>();
 builder.Services.AddSingleton<SqliteConnectionFactory>();
 builder.Services.AddSingleton<IMealPlanRepository, SqliteMealPlanRepository>();
 builder.Services.AddSingleton<IIngredientMappingRepository, SqliteIngredientMappingRepository>();
-builder.Services.AddSingleton<ISilpoSessionRepository, SqliteSilpoSessionRepository>();
 
-builder.Services.AddSingleton<IGroceryProvider, SilpoGroceryProvider>();
 builder.Services.AddSingleton<IGroceryProvider, MetroGroceryProvider>();
 builder.Services.AddSingleton<IGroceryProviderRegistry, GroceryProviderRegistry>();
 
-var silpoSettings = builder.Configuration.GetSection("SilpoApi").Get<SilpoApiSettings>() ?? new SilpoApiSettings();
-builder.Services.AddSingleton(silpoSettings);
 var metroSettings = builder.Configuration.GetSection("MetroApi").Get<MetroApiSettings>() ?? new MetroApiSettings();
 builder.Services.AddSingleton(metroSettings);
-var useStubSilpo = builder.Configuration.GetValue<bool>("SilpoApi:UseStub");
-if (useStubSilpo)
+
+var silpoSettings = builder.Configuration.GetSection("SilpoMcp").Get<SilpoMcpSettings>() ?? new SilpoMcpSettings();
+silpoSettings.UseStub &= builder.Environment.IsDevelopment();
+builder.Services.AddSingleton(silpoSettings);
+builder.Services.AddDataProtection().SetApplicationName("BuyAndCook");
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
 {
-    builder.Services.AddSingleton<StubSilpoApiClient>();
-    builder.Services.AddSingleton<ISilpoLocationService>(sp => sp.GetRequiredService<StubSilpoApiClient>());
-    builder.Services.AddSingleton<ISilpoProductSearchService>(sp => sp.GetRequiredService<StubSilpoApiClient>());
-    builder.Services.AddSingleton<ISilpoCartService>(sp => sp.GetRequiredService<StubSilpoApiClient>());
+    options.Cookie.Name = "buyandcook-user";
+    options.ExpireTimeSpan = TimeSpan.FromDays(90);
+});
+builder.Services.AddSingleton<SilpoTokenStore>();
+builder.Services.AddSingleton(sp => new SilpoOAuth(new HttpClient(), silpoSettings, sp.GetRequiredService<SilpoTokenStore>()));
+if (silpoSettings.UseStub)
+{
+    builder.Services.AddSingleton<ISilpoMcp, StubSilpoMcp>();
 }
 else
 {
-    builder.Services.AddSingleton(new HttpClient());
-    builder.Services.AddSingleton<SilpoApiClient>();
-    builder.Services.AddSingleton<ISilpoLocationService>(sp => sp.GetRequiredService<SilpoApiClient>());
-    builder.Services.AddSingleton<ISilpoProductSearchService>(sp => sp.GetRequiredService<SilpoApiClient>());
-    builder.Services.AddSingleton<ISilpoCartService>(sp => sp.GetRequiredService<SilpoApiClient>());
+    builder.Services.AddSingleton<ISilpoMcp>(sp => new SilpoMcp(new HttpClient(), silpoSettings, sp.GetRequiredService<SilpoOAuth>()));
 }
+
+builder.Services.AddSingleton<SilpoShop>();
 
 builder.Services.AddSingleton<MetroApiClient>(sp =>
     new MetroApiClient(new HttpClient(), sp.GetRequiredService<MetroApiSettings>()));
@@ -67,9 +71,11 @@ if (!app.Environment.IsDevelopment())
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 
+app.UseAuthentication();
 app.UseAntiforgery();
 
 app.MapStaticAssets();
+app.MapSilpoSignIn(silpoSettings.UseStub);
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 

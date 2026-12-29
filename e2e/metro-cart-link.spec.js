@@ -1,5 +1,7 @@
 const { test, expect } = require('@playwright/test');
 
+test.skip(process.env.METRO_E2E !== 'true', 'Metro is hidden for now; set METRO_E2E=true to run');
+
 test('creates a live Metro cart and prepares a Metro restore handoff', async ({ page }) => {
   test.setTimeout(180000);
 

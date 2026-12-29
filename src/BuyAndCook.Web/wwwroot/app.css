@@ -177,8 +177,20 @@ p {
 
 .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 18px;
+}
+
+@media (max-width: 960px) {
+    .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    .grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .card {
@@ -205,7 +217,19 @@ p {
 
 .card-image.placeholder {
     height: 150px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     background: linear-gradient(130deg, var(--placeholder-from), var(--placeholder-to));
+}
+
+.card-image.placeholder::after {
+    content: attr(data-index);
+    font-family: var(--font-display);
+    font-size: 56px;
+    font-weight: 600;
+    color: var(--accent-strong);
+    opacity: 0.35;
 }
 
 .card-body {
@@ -598,16 +622,16 @@ p {
     --surface-2: #f9f3eb;
     --ink: #1b1a17;
     --muted: #6d655c;
-    --accent: #d06f4a;
-    --accent-strong: #a45034;
+    --accent: #a45034;
+    --accent-strong: #8a4129;
     --accent-soft: #f4e6dd;
     --border: rgba(111, 87, 64, 0.16);
     --shadow-lg: 0 22px 44px rgba(83, 53, 33, 0.12);
     --hero-bg: #fff9f2;
-    --chip-bg: #d06f4a;
+    --chip-bg: #a45034;
     --chip-ink: #ffffff;
     --silpo-bg: #fff3e8;
-    --silpo-border: #d06f4a;
+    --silpo-border: #a45034;
 }
 
 /* Theme: Nordic Minimal */
@@ -781,4 +805,121 @@ p {
     background: rgba(161, 38, 38, 0.2);
     border-color: rgba(161, 38, 38, 0.5);
     color: #f6b5b5;
+}
+
+/* Silpo cart page */
+.silpo-button-link {
+    text-decoration: none;
+    display: inline-block;
+}
+
+.silpo-field {
+    display: grid;
+    gap: 6px;
+    flex: 1 1 240px;
+    font-size: 14px;
+}
+
+.silpo-form .btn {
+    align-self: flex-end;
+}
+
+.silpo-search {
+    flex: 1 1 200px;
+    width: auto;
+}
+
+.silpo-row-head {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    flex-wrap: wrap;
+}
+
+.silpo-row-choice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+}
+
+.silpo-quantity {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    white-space: nowrap;
+}
+
+.silpo-row p {
+    margin: 0;
+}
+
+.silpo-row details {
+    font-size: 14px;
+}
+
+.silpo-row details .silpo-form {
+    margin-top: 8px;
+}
+
+.silpo-disconnect {
+    margin-top: 32px;
+}
+
+.card.in-plan {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent), var(--card-shadow);
+}
+
+.plan-tag {
+    align-self: flex-start;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.card-actions .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
+.plan-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 24px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-md);
+    font-weight: 600;
+}
+
+:focus-visible {
+    outline: 3px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+@media (max-width: 700px) {
+    .silpo-row-choice {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }

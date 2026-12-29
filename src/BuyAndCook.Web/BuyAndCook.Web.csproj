@@ -17,4 +17,8 @@
     <Content Include="../BuyAndCook.Mobile/wwwroot/data/recipes.json" Link="wwwroot/data/recipes.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
+  </ItemGroup>
+
 </Project>

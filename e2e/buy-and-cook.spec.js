@@ -22,17 +22,5 @@ test('builds a meal plan and generates a shopping list', async ({ page }) => {
   const shoppingItems = page.locator('.shopping li');
   await expect(shoppingItems.first()).toBeVisible();
 
-  const queries = page.getByTestId('silpo-queries');
-  await expect(queries).toBeVisible();
-
-  const mappingHeading = page.getByRole('heading', { name: 'Silpo search terms' });
-  await expect(mappingHeading).toBeVisible();
-
-  const mappingInput = page.locator('.mapping-item input').first();
-  await mappingInput.fill('Test paprika');
-  await expect(page.getByRole('button', { name: 'Save terms' })).toBeEnabled();
-  await expect(queries).toContainText('Test paprika');
-
-  const saveButton = page.getByRole('button', { name: 'Save terms' });
-  await saveButton.click();
+  await expect(page.getByText('Metro')).toHaveCount(1); // only the theme name
 });

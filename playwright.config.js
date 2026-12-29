@@ -4,11 +4,8 @@ const os = require('os');
 const path = require('path');
 
 const useStub = process.env.SILPO_API_STUB === 'true';
-const workers = process.env.PLAYWRIGHT_WORKERS
-  ? Number(process.env.PLAYWRIGHT_WORKERS)
-  : useStub
-    ? undefined
-    : 1;
+// Tests share one meal plan database, so they run one at a time.
+const workers = 1;
 const isolateDb = process.env.PLAYWRIGHT_DB_ISOLATED
   ? process.env.PLAYWRIGHT_DB_ISOLATED === 'true'
   : true;
@@ -21,10 +18,11 @@ const reuseExistingServer = process.env.PLAYWRIGHT_REUSE_SERVER
 const defaultDbPath = path.join(os.tmpdir(), 'buyandcook-e2e', 'buyandcook-e2e.db');
 const e2eDbPath = process.env.BUYANDCOOK_DB_PATH || defaultDbPath;
 const dbArg = `Database:Path=${e2eDbPath}`;
-const stubArg = `SilpoApi:UseStub=${useStub ? 'true' : 'false'}`;
+const stubArg = `SilpoMcp:UseStub=${useStub ? 'true' : 'false'} MetroApi:Enabled=${process.env.METRO_E2E === 'true'}`;
 const webServerArgs = `-- ${dbArg} ${stubArg}`;
 
-if (isolateDb && fs.existsSync(e2eDbPath)) {
+// Workers load this file too; by then the server is already using the database.
+if (isolateDb && process.env.TEST_WORKER_INDEX === undefined && fs.existsSync(e2eDbPath)) {
   fs.rmSync(e2eDbPath);
 }
 
@@ -34,7 +32,6 @@ module.exports = defineConfig({
   expect: {
     timeout: 5000
   },
-  fullyParallel: useStub,
   workers,
   retries: process.env.CI ? 1 : 0,
   use: {
@@ -54,7 +51,7 @@ module.exports = defineConfig({
     timeout: 120 * 1000,
     env: {
       ASPNETCORE_ENVIRONMENT: 'Development',
-      SilpoApi__UseStub: useStub ? 'true' : 'false',
+      SilpoMcp__UseStub: useStub ? 'true' : 'false',
       Database__Path: e2eDbPath,
       BUYANDCOOK_DB_PATH: e2eDbPath
     }
