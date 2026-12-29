@@ -25,7 +25,7 @@ Start here:
 ## Autonomy
 - Do the work yourself instead of asking the owner to run steps: commands, installs, service setup (Neon, Render), CLI sign-ins, and clicks in the owner's system browser, where they are already signed in.
 - Ask the owner only for what you cannot do: a password, a one-time code, a payment, or a decision that is theirs.
-- For now everything must be free: use only free tiers, no paid plans, and do not add a payment card.
+- For now everything must be free: use only free tiers, no paid plans, nothing that charges money.
 - Still ask first before merging, rebasing, deleting a branch or data, or spending money. Never print or commit secrets.
 - Models: Sonnet writes code, Opus is consulted and does not write code, Haiku does routine tasks. One pull request per step.
 
