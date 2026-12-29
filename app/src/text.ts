@@ -18,7 +18,7 @@ const codes: Record<string, string> = {
   DuplicateEmail: 'Такий email уже зареєстрований.',
   InvalidEmail: 'Перевірте email.',
   InvalidUserName: 'Перевірте email.',
-  PasswordTooShort: 'Пароль закороткий: щонайменше 6 символів.',
+  PasswordTooShort: 'Пароль закороткий: щонайменше 8 символів.',
   PasswordRequiresDigit: 'Додайте в пароль цифру.',
   PasswordRequiresLower: 'Додайте в пароль малу латинську літеру.',
   PasswordRequiresUpper: 'Додайте в пароль велику латинську літеру.',

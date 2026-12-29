@@ -39,7 +39,16 @@ builder.Services.AddSingleton(silpoSettings);
 builder.Services.AddDataProtection().SetApplicationName("BuyAndCook").PersistKeysToDbContext<AppDbContext>();
 builder.AddApi();
 builder.Services.AddAuthentication().AddIdentityCookies();
-builder.Services.AddIdentityCore<IdentityUser>(options => options.User.RequireUniqueEmail = true)
+builder.Services.AddIdentityCore<IdentityUser>(options =>
+    {
+        options.User.RequireUniqueEmail = true;
+        // Length only: composition rules made sign-up fail for ordinary passwords.
+        options.Password.RequiredLength = 8;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
+    })
     .AddEntityFrameworkStores<AppDbContext>()
     .AddSignInManager()
     .AddApiEndpoints();

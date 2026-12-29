@@ -19,7 +19,7 @@
         }
         else if (Error == "register")
         {
-            <div class="error" role="alert">Не вдалося зареєструватися. Перевір email і пароль.</div>
+            <div class="error" role="alert">Не вдалося зареєструватися. Пароль має містити щонайменше 8 символів.</div>
         }
     </section>
 
@@ -34,13 +34,13 @@
                     <input class="input" type="email" name="email" autocomplete="email" required />
                 </label>
                 <label class="silpo-field">Пароль
-                    <input class="input" type="password" name="password" autocomplete="@autocomplete" required />
+                    <input class="input" type="password" name="password" autocomplete="@autocomplete" minlength="@(action == "/account/register" ? 8 : null)" required />
                 </label>
                 <button class="btn primary">@button</button>
             </form>
             @if (action == "/account/register")
             {
-                <p class="meta">Щонайменше 6 символів: велика й мала латинські літери, цифра та знак.</p>
+                <p class="meta">Щонайменше 8 символів.</p>
             }
         </section>
     }

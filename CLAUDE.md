@@ -8,10 +8,8 @@ Start here:
 3. `docs/BRANCHES.md` — which branch is which.
 
 ## Which branch
-- `feature/silpo-mcp` is the ACTIVE branch: the Silpo cart through the official MCP server. It starts from `codex/mvp-plan-implementation`.
-- `main` is the original prototype: one MAUI project in `BuyAndCook/`. Do not add features there.
-- Ask the user before merging, rebasing, or deleting any branch.
-- The `docs/`, `tasks/`, `.claude/` folders are untracked on `main`. They do not exist on the codex branch, so they carry over when switching.
+- `main` holds everything: the web app (`src/BuyAndCook.Web`), the Expo app (`app/`), the recipe importer (`tools/`).
+- Branch from `main`, one pull request per step. Ask the user before merging, rebasing, or deleting any branch.
 
 ## Commands
 - Build web: `dotnet build src/BuyAndCook.Web/BuyAndCook.Web.csproj` (verified: 0 errors, 4 warnings).
