@@ -22,6 +22,13 @@ Start here:
 - The Silpo cart flow is tested on the stub only: the real one writes to a real cart. Metro e2e: `METRO_E2E=true npx playwright test`
 - Mobile `src/BuyAndCook.Mobile`: needs MAUI workloads, not verified here.
 
+## Autonomy
+- Do the work yourself instead of asking the owner to run steps: commands, installs, service setup (Neon, Render), CLI sign-ins, and clicks in the owner's system browser, where they are already signed in.
+- Ask the owner only for what you cannot do: a password, a one-time code, a payment, or a decision that is theirs.
+- For now everything must be free: use only free tiers, no paid plans, nothing that charges money.
+- Still ask first before merging, rebasing, deleting a branch or data, or spending money. Never print or commit secrets.
+- Models: Sonnet writes code, Opus is consulted and does not write code, Haiku does routine tasks. One pull request per step.
+
 ## Working rules
 - Read `agents.md` on the codex branch. Its rule: after each step in `plan.md`, run build, run tests, then commit and push.
 - State the success check before coding: a build, a test, or a manual step.
