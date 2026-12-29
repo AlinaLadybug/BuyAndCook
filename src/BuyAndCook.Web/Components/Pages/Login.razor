@@ -9,6 +9,10 @@
         {
             <div class="error" role="alert">Невірний email або пароль. Після кількох невдалих спроб вхід блокується на 5 хвилин.</div>
         }
+        else if (Error == "limit")
+        {
+            <div class="error" role="alert">Забагато спроб. Спробуй за хвилину.</div>
+        }
         else if (Error == "exists")
         {
             <div class="error" role="alert">Такий email уже зареєстрований. Увійди з паролем.</div>

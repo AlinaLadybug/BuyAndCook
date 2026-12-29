@@ -1,3 +1,4 @@
+using BuyAndCook.Web.Api;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -9,14 +10,15 @@ public static class AccountEndpoints
 {
     public static void MapAccount(this WebApplication app)
     {
-        app.MapPost("/account/login", async (SignInManager<IdentityUser> signIn,
+        var limited = app.MapGroup("/account").RequireRateLimiting(ApiSetup.AuthLimit);
+        limited.MapPost("/login", async (SignInManager<IdentityUser> signIn,
             [FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl) =>
         {
             var result = await signIn.PasswordSignInAsync(email, password, isPersistent: true, lockoutOnFailure: true);
             return Results.LocalRedirect(result.Succeeded ? Local(returnUrl) : "/login?error=login");
         });
 
-        app.MapPost("/account/register", async (UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
+        limited.MapPost("/register", async (UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
             [FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl) =>
         {
             var user = new IdentityUser { UserName = email, Email = email };

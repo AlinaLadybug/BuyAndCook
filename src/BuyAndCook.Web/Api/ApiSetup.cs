@@ -1,0 +1,70 @@
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
+
+namespace BuyAndCook.Web.Api;
+
+/// <summary>Everything that makes /api differ from the web pages: bearer sign-in, CORS, limits, no HTML errors.</summary>
+public static class ApiSetup
+{
+    public const string AuthLimit = "auth";
+    public const string Cors = "api";
+    private const string Scheme = "app";
+
+    public static void AddApi(this WebApplicationBuilder builder)
+    {
+        // Bearer tokens under /api, the cookie everywhere else: an API call is never answered with a redirect.
+        builder.Services.AddAuthentication(Scheme)
+            .AddPolicyScheme(Scheme, null, options => options.ForwardDefaultSelector = context =>
+                IsApi(context) ? IdentityConstants.BearerScheme : IdentityConstants.ApplicationScheme)
+            .AddBearerToken(IdentityConstants.BearerScheme);
+
+        var origins = builder.Configuration["Cors:Origins"] is { Length: > 0 } configured ? configured : "http://localhost:8081";
+        builder.Services.AddCors(options => options.AddPolicy(Cors, policy => policy
+            .WithOrigins(origins.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .AllowAnyHeader()
+            .AllowAnyMethod()));
+
+        var perMinute = builder.Configuration.GetValue("RateLimits:AuthPerMinute", 20);
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = (context, _) =>
+            {
+                if (!IsApi(context.HttpContext))
+                {
+                    context.HttpContext.Response.Redirect("/login?error=limit");
+                }
+
+                return ValueTask.CompletedTask;
+            };
+            options.AddPolicy(AuthLimit, context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }));
+        });
+    }
+
+    /// <summary>Call after the web error pages are registered, so that these take over for /api.</summary>
+    public static void UseApi(this WebApplication app)
+    {
+        app.UseWhen(IsApi, api => api.UseExceptionHandler(new ExceptionHandlerOptions
+        {
+            StatusCodeSelector = exception => exception is BadHttpRequestException bad ? bad.StatusCode : StatusCodes.Status500InternalServerError,
+            ExceptionHandler = context => Results.Problem(statusCode: context.Response.StatusCode).ExecuteAsync(context)
+        }));
+        app.Use((context, next) =>
+        {
+            if (IsApi(context) && context.Features.Get<IStatusCodePagesFeature>() is { } pages)
+            {
+                pages.Enabled = false;
+            }
+
+            return next(context);
+        });
+        app.UseCors();
+        app.UseRateLimiter();
+    }
+
+    private static bool IsApi(HttpContext context) => context.Request.Path.StartsWithSegments("/api");
+}
