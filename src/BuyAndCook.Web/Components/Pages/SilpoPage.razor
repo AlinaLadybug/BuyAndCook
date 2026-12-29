@@ -153,7 +153,7 @@
                 {
                     <p>Не підтвердилися в кошику: @string.Join(", ", _result.Failed). Перевір їх у Сільпо.</p>
                 }
-                @if (_result.Cart is { MinimumOrder: { } minimum, Total: { } total })
+                @if (_result.Cart is { MinimumOrder: { } minimum, Total: { } total } && minimum > total)
                 {
                     <p>У кошику товарів на @Money(total), а Сільпо приймає замовлення від @Money(minimum). Додай ще щось на @Money(minimum - total): обери ще один рецепт або докинь товари в Сільпо.</p>
                 }
@@ -204,7 +204,11 @@
                                 }
                                 @if (InCart(choice) is { } line)
                                 {
-                                    @if (row.Include && Shortfall(choice) is > 0 and var missing)
+                                    @if (!row.Include)
+                                    {
+                                        <p class="meta">Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian).</p>
+                                    }
+                                    else if (Shortfall(choice) is > 0 and var missing)
                                     {
                                         <p>Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). <strong>Бракує @missing.ToString("0.###", Ukrainian) @(choice.Product.Weighted ? "кг" : "шт"), додамо.</strong></p>
                                     }
@@ -233,7 +237,11 @@
                         <h3>Разом приблизно @Money(Additions.Sum(item => item.Quantity * item.Product.Price))</h3>
                         <p class="meta">Позицій: @Additions.Count. Доставка й знижки рахуються в Сільпо.</p>
                     </div>
-                    <button class="btn primary" disabled="@(IsBusy || Additions.Count == 0)" @onclick="AddToCartAsync">Додати в кошик</button>
+                    @if (OverStock.Count > 0)
+                    {
+                        <p role="alert">У магазині стільки немає: @string.Join(", ", OverStock). Зменш кількість.</p>
+                    }
+                    <button class="btn primary" disabled="@(IsBusy || Additions.Count == 0 || OverStock.Count > 0)" @onclick="AddToCartAsync">Додати в кошик</button>
                 </div>
             </section>
         }
@@ -311,12 +319,17 @@
         .Select(group =>
         {
             var choice = group.First().Choice!;
-            var quantity = InCart(choice) == null || group.Any(row => row.IncreaseExisting)
-                ? group.Sum(row => row.Quantity)
-                : Shortfall(choice);
+            var quantity = InCart(choice) == null ? group.Sum(row => row.Quantity)
+                : Shortfall(choice) is > 0 and var missing ? missing
+                : group.Where(row => row.IncreaseExisting).Sum(row => row.Quantity);
             return new CartAddition(choice.Product, quantity, InCart(choice) != null);
         })
         .Where(item => item.Quantity > 0)
+        .ToList();
+
+    private List<string> OverStock => Additions
+        .Where(item => (_cart?.Lines.FirstOrDefault(line => line.ProductId == item.Product.Id)?.Quantity ?? 0) + item.Quantity > item.Product.Stock)
+        .Select(item => item.Product.Name)
         .ToList();
 
     private decimal Shortfall(ProductChoice choice) => InCart(choice) is { } line
@@ -436,6 +449,7 @@
     private Task PickBranchAsync(SilpoBranchInfo branch) => RunAsync("Завантажую доступний час…", async () =>
     {
         _pickup = branch;
+        _slots = Array.Empty<SilpoSlot>();
         _slots = await Shop.GetSlotsAsync(_userId!, branch.Id, _option!.Type);
     });
 
@@ -488,8 +502,33 @@
 
     private Task AddToCartAsync() => RunAsync("Додаю в кошик…", async () =>
     {
+        // The button is disabled for this too, but a queued click can arrive before that renders.
+        if (OverStock.Count > 0)
+        {
+            return;
+        }
+
         var additions = Additions;
-        _result = await Shop.AddAsync(_userId!, _cart!, additions);
+        try
+        {
+            _result = await Shop.AddAsync(_userId!, _cart!, additions);
+        }
+        catch (SilpoCartChangedException ex)
+        {
+            var reload = ex.Cart.BranchId != _cart!.BranchId || !ex.Cart.IsReady;
+            _cart = ex.Cart;
+            _rows.ForEach(row => row.IncreaseExisting = false);
+            if (reload)
+            {
+                // The products on screen belong to the previous store or delivery.
+                _rows.Clear();
+                await ContinueAsync();
+            }
+
+            _error = "Кошик у Сільпо змінився, тому нічого не додано. Перевір кількість і натисни ще раз.";
+            return;
+        }
+
         _cart = _result.Cart;
         _rows.Clear();
     });

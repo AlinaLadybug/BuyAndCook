@@ -115,8 +115,20 @@ public sealed class SilpoOAuth(HttpClient http, SilpoMcpSettings settings, Silpo
 
     public async Task DisconnectAsync(string userId, CancellationToken cancellationToken)
     {
-        var tokens = store.GetTokens(userId);
-        store.DeleteTokens(userId);
+        // Under the refresh lock, so a refresh in flight cannot save the tokens again afterwards.
+        var gate = _refreshLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        // Not cancellable: closing the page must not leave the tokens stored.
+        await gate.WaitAsync(CancellationToken.None);
+        SilpoTokens? tokens;
+        try
+        {
+            tokens = store.GetTokens(userId);
+            store.DeleteTokens(userId);
+        }
+        finally
+        {
+            gate.Release();
+        }
         if (tokens == null)
         {
             return;
@@ -130,7 +142,7 @@ public sealed class SilpoOAuth(HttpClient http, SilpoMcpSettings settings, Silpo
                 ["token"] = tokens.RefreshToken ?? tokens.AccessToken
             }, cancellationToken);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             // The local copy is gone already; an unreachable server must not block signing out.
         }
@@ -188,7 +200,7 @@ public sealed class SilpoOAuth(HttpClient http, SilpoMcpSettings settings, Silpo
         return new SilpoTokens(
             clientId,
             body.GetProperty("access_token").GetString()!,
-            body.TryGetProperty("refresh_token", out var refresh) ? refresh.GetString() : currentRefreshToken,
+            body.TryGetProperty("refresh_token", out var refresh) && refresh.GetString() is { Length: > 0 } next ? next : currentRefreshToken,
             DateTimeOffset.UtcNow.AddSeconds(lifetime));
     }
 

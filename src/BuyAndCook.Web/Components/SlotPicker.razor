@@ -23,10 +23,21 @@ else
 @code {
     private static readonly TimeZoneInfo Kyiv = TimeZoneInfo.FindSystemTimeZoneById("Europe/Kiev");
     private int _index;
+    private IReadOnlyList<SilpoSlot>? _shown;
 
     [Parameter, EditorRequired] public IReadOnlyList<SilpoSlot> Slots { get; set; } = Array.Empty<SilpoSlot>();
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public EventCallback<SilpoSlot> OnPick { get; set; }
+
+    // A new list shows its first slot; the old position must not pick another one.
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_shown, Slots))
+        {
+            _shown = Slots;
+            _index = 0;
+        }
+    }
 
     public static string Format(SilpoSlot slot)
     {

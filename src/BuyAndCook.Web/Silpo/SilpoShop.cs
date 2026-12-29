@@ -42,6 +42,12 @@ public sealed record CartAddition(SilpoProduct Product, decimal Quantity, bool I
 /// <summary>Failed: products that are not in the cart with the expected quantity after the write.</summary>
 public sealed record CartAdditionResult(SilpoCart Cart, int Added, IReadOnlyList<string> AlreadyInCart, IReadOnlyList<string> Failed);
 
+/// <summary>The cart is no longer the one the guest reviewed, so nothing was written.</summary>
+public sealed class SilpoCartChangedException(SilpoCart cart) : Exception
+{
+    public SilpoCart Cart => cart;
+}
+
 /// <summary>The recipe-to-cart steps on top of the Silpo tools. Never removes or replaces what the guest already has.</summary>
 public sealed class SilpoShop(ISilpoMcp mcp)
 {
@@ -229,6 +235,13 @@ public sealed class SilpoShop(ISilpoMcp mcp)
     {
         // Read again right before writing: the guest may have changed the cart in the Silpo app meanwhile.
         var before = ParseCart(cart.Id, await GetRawCartAsync(userId, cart.Id));
+        // The quantities to add were worked out from the reviewed cart. Applying them to a different one
+        // (changed in Silpo, or our own write whose confirmation got lost) would buy too much.
+        if (before.BranchId != cart.BranchId || additions.Any(item => item.IncreaseExisting && QuantityOf(before, item) != QuantityOf(cart, item)))
+        {
+            throw new SilpoCartChangedException(before);
+        }
+
         var expected = new List<(string ProductId, string Name, decimal Quantity)>();
         var alreadyInCart = new List<string>();
         var added = new List<object>();
@@ -245,6 +258,12 @@ public sealed class SilpoShop(ISilpoMcp mcp)
             }
             else if (addition.IncreaseExisting)
             {
+                // An update sends the absolute quantity: with an unreadable current one it would shrink the line.
+                if (line.LineId == "" || line.Quantity <= 0)
+                {
+                    throw new SilpoToolException("Не вдалося прочитати кількість у кошику.");
+                }
+
                 updated.Add(new { id = line.LineId, quantity = line.Quantity + addition.Quantity });
                 expected.Add((product.Id, product.Name, line.Quantity + addition.Quantity));
             }
@@ -271,6 +290,9 @@ public sealed class SilpoShop(ISilpoMcp mcp)
             .ToList();
         return new CartAdditionResult(after, expected.Count - failed.Count, alreadyInCart, failed);
     }
+
+    private static decimal? QuantityOf(SilpoCart cart, CartAddition item) =>
+        cart.Lines.FirstOrDefault(line => line.ProductId == item.Product.Id)?.Quantity;
 
     private async Task<JsonElement> GetRawCartAsync(string userId, string cartId)
     {

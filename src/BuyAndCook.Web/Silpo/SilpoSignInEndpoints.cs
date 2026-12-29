@@ -81,7 +81,8 @@ public static class SilpoSignInEndpoints
                 return Results.BadRequest();
             }
 
-            if (UserId(context.User) is { } userId)
+            // The stub must not touch real tokens.
+            if (!useStub && UserId(context.User) is { } userId)
             {
                 await oauth.DisconnectAsync(userId, context.RequestAborted);
             }

@@ -52,10 +52,25 @@ public class SilpoShopTests
     {
         var cart = await CreateCartAsync();
         var rice = await FindAsync(cart, "Рис");
-        await _shop.AddAsync(User, cart, new[] { new CartAddition(rice.Product, 3, false) });
+        cart = (await _shop.AddAsync(User, cart, new[] { new CartAddition(rice.Product, 3, false) })).Cart;
         var result = await _shop.AddAsync(User, cart, new[] { new CartAddition(rice.Product, 1, true) });
         Assert.Equal(4, result.Cart.Lines.Single().Quantity);
         Assert.Empty(result.Failed);
+    }
+
+    [Fact]
+    public async Task Nothing_is_written_when_the_reviewed_cart_is_out_of_date()
+    {
+        var cart = await CreateCartAsync();
+        var rice = await FindAsync(cart, "Рис");
+        var reviewed = (await _shop.AddAsync(User, cart, new[] { new CartAddition(rice.Product, 1, false) })).Cart;
+        await _shop.AddAsync(User, reviewed, new[] { new CartAddition(rice.Product, 2, true) });
+
+        // The same press again, as after a lost confirmation or a change made in Silpo.
+        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => _shop.AddAsync(User, reviewed, new[] { new CartAddition(rice.Product, 2, true) }));
+
+        Assert.Equal(3, changed.Cart.Lines.Single().Quantity);
+        Assert.Equal(3, (await _shop.GetCartAsync(User))!.Lines.Single().Quantity);
     }
 
     [Fact]

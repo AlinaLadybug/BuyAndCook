@@ -45,11 +45,21 @@ test('recipe to Silpo cart', async ({ page }) => {
   await page.getByRole('button', { name: 'Більше: Рис' }).click();
   await expect(row(page, 'Рис')).toContainText('Бракує 1 шт');
   await page.getByRole('button', { name: 'Менше: Рис' }).click();
+
+  // A tick made before the shortfall appeared must not add on top of it.
   await row(page, 'Рис').getByLabel(/Додати ще/).check();
+  await page.getByRole('button', { name: 'Більше: Рис' }).click();
   await page.getByRole('button', { name: 'Додати в кошик' }).click();
   await expect(page.getByTestId('silpo-result')).toContainText('Готово');
   await page.reload();
   await expect(row(page, 'Рис')).toContainText('Уже в кошику: 2');
+
+  // An explicit extra on top of what the recipe needs.
+  await row(page, 'Рис').getByLabel(/Додати ще/).check();
+  await page.getByRole('button', { name: 'Додати в кошик' }).click();
+  await expect(page.getByTestId('silpo-result')).toContainText('Готово');
+  await page.reload();
+  await expect(row(page, 'Рис')).toContainText('Уже в кошику: 3');
 
   await page.getByRole('button', { name: 'Відключити акаунт Сільпо' }).click();
   await expect(page.getByRole('link', { name: 'Увійти в Сільпо' })).toBeVisible();
