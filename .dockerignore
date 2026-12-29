@@ -1,0 +1,7 @@
+# Allow only what the build needs: no secrets, recipe data or git history in the image.
+*
+!global.json
+!src
+**/bin
+**/obj
+**/App_Data
