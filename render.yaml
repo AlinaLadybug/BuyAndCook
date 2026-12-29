@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: buyandcook
+    runtime: docker
+    plan: free
+    region: frankfurt
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SilpoMcp__PublicUrl
+        sync: false
+      - key: Cors__Origins
+        sync: false
+      - key: Recipes__Path
+        value: /etc/secrets/recipes.json
