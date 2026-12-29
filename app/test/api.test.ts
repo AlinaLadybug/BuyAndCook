@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ApiError, createClient, type Tokens } from '../src/api.ts';
+
+const json = (status: number, body?: unknown) =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status });
+
+function setup(handler: (path: string, token: string | undefined) => Response | Promise<Response>) {
+  let tokens: Tokens | null = { accessToken: 'old', refreshToken: 'r1' };
+  const calls: string[] = [];
+  let loggedOut = 0;
+  const client = createClient({
+    baseUrl: 'http://api',
+    store: { get: async () => tokens, set: async (t) => void (tokens = t) },
+    onLoggedOut: () => loggedOut++,
+    fetch: (async (url: string, init: RequestInit) => {
+      const path = url.replace('http://api', '');
+      const token = (init.headers as Record<string, string>).Authorization?.slice(7);
+      calls.push(`${init.method} ${path}`);
+      return handler(path, token);
+    }) as typeof fetch,
+  });
+  return { client, calls, tokens: () => tokens, loggedOut: () => loggedOut };
+}
+
+const refreshed = () => json(200, { accessToken: 'new', refreshToken: 'r2' });
+const refreshes = (calls: string[]) => calls.filter((c) => c === 'POST /api/auth/refresh').length;
+
+test('refreshes once on 401 and retries', async () => {
+  const s = setup((path, token) => {
+    if (path === '/api/auth/refresh') return refreshed();
+    return token === 'new' ? json(200, { recipeIds: ['a'] }) : json(401);
+  });
+  assert.deepEqual(await s.client.plan(), ['a']);
+  assert.deepEqual(s.calls, ['GET /api/plan', 'POST /api/auth/refresh', 'GET /api/plan']);
+  assert.deepEqual(s.tokens(), { accessToken: 'new', refreshToken: 'r2' });
+});
+
+test('parallel 401s share one refresh', async () => {
+  const s = setup((path, token) => {
+    if (path === '/api/auth/refresh') return refreshed();
+    if (token !== 'new') return json(401);
+    return json(200, { recipeIds: [], items: [] });
+  });
+  await Promise.all([s.client.plan(), s.client.shoppingList()]);
+  assert.equal(refreshes(s.calls), 1);
+});
+
+test('rejected refresh signs out', async () => {
+  const s = setup(() => json(401));
+  await assert.rejects(s.client.plan(), (e: ApiError) => e.status === 401);
+  assert.equal(refreshes(s.calls), 1);
+  assert.equal(s.tokens(), null);
+  assert.equal(s.loggedOut(), 1);
+});
+
+test('401 after a good refresh does not loop', async () => {
+  const s = setup((path) => (path === '/api/auth/refresh' ? refreshed() : json(401)));
+  await assert.rejects(s.client.plan());
+  assert.equal(refreshes(s.calls), 1);
+  assert.equal(s.calls.length, 3);
+  assert.equal(s.tokens(), null);
+});
+
+test('server error on refresh keeps the session', async () => {
+  const s = setup((path) => (path === '/api/auth/refresh' ? json(500) : json(401)));
+  await assert.rejects(s.client.plan(), (e: ApiError) => e.status === 500);
+  assert.equal(s.tokens()?.refreshToken, 'r1');
+  assert.equal(s.loggedOut(), 0);
+});
+
+test('a wrong password does not refresh', async () => {
+  const s = setup(() => json(401));
+  await assert.rejects(s.client.login('a@b.c', 'x'), (e: ApiError) => e.status === 401);
+  assert.deepEqual(s.calls, ['POST /api/auth/login']);
+});
+
+test('registration errors expose Identity codes', async () => {
+  const s = setup(() => json(400, { errors: { DuplicateUserName: ['taken'] } }));
+  await assert.rejects(s.client.register('a@b.c', 'x'), (e: ApiError) => e.codes[0] === 'DuplicateUserName');
+});
+
+test('an unreachable server becomes status 0', async () => {
+  const s = setup(() => Promise.reject(new TypeError('offline')));
+  await assert.rejects(s.client.recipes(), (e: ApiError) => e.status === 0);
+});

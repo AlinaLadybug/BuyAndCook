@@ -1,0 +1,591 @@
+@page "/silpo"
+@attribute [Authorize]
+@using System.Globalization
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Application.Services
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Silpo
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@inject SilpoShop Shop
+@inject SilpoTokenStore Tokens
+@inject IRecipeProvider RecipeProvider
+@inject UserStore UserData
+@inject ShoppingListGenerator ShoppingListGenerator
+@inject AuthenticationStateProvider Authentication
+@inject SilpoMcpSettings Settings
+@inject ILogger<SilpoPage> Logger
+
+<PageTitle>Кошик Сільпо</PageTitle>
+
+<div class="app" lang="uk">
+    <section class="section">
+        <div class="section-head">
+            <h1>Кошик Сільпо</h1>
+            <a class="link" href="/">← До рецептів</a>
+        </div>
+        @if (_recipeNames != "")
+        {
+            <p class="meta">Рецепти: @_recipeNames</p>
+        }
+        @if (_error != "")
+        {
+            <div class="error" role="alert">@_error</div>
+        }
+        @if (_busy != "")
+        {
+            <div class="loading" role="status">@_busy</div>
+        }
+    </section>
+
+    @if (_loaded && _userId == null)
+    {
+        <section class="silpo-card">
+            <h2>Підключи свій акаунт Сільпо</h2>
+            <p>Вхід відбувається на сторінці Сільпо: номер телефону й код з SMS. BuyAndCook не бачить ні номера, ні коду й отримує лише ключ доступу.</p>
+            <p class="meta">
+                Застосунок прочитає твої адреси доставки, слоти, товари й кошик, а після твого підтвердження додасть товари в кошик.
+                Замовлення й оплату він не робить. Відключити акаунт можна тут будь-коли.
+                Перший запит після входу означає згоду з <a class="link" href="https://ai-factory.silpo.ua/terms" target="_blank" rel="noopener">умовами Сільпо</a>.
+            </p>
+            <div class="silpo-actions"><a class="btn primary silpo-button-link" href="/silpo/connect">Увійти в Сільпо</a></div>
+        </section>
+    }
+    else if (_loaded && _needs.Count == 0)
+    {
+        <section class="silpo-card">
+            <h2>Спершу обери рецепт</h2>
+            <p>Повернись до рецептів, додай хоча б один у план і знову натисни «Сформувати кошик».</p>
+            <div class="silpo-actions"><a class="btn primary silpo-button-link" href="/">До рецептів</a></div>
+        </section>
+    }
+    else if (_loaded)
+    {
+        <section class="section">
+            <h2>Доставка</h2>
+            @if (_cart is { IsReady: true } && !_editingDelivery)
+            {
+                <div class="silpo-card" data-testid="silpo-delivery">
+                    <div><strong>@DeliveryName(_cart.DeliveryType)</strong>: @_cart.AddressText</div>
+                    <div>@FormatSlot(_cart.Slot!)</div>
+                    @if (_cart.Lines.Count > 0)
+                    {
+                        <div class="meta">У кошику вже є товарів: @_cart.Lines.Count. Вони залишаться.</div>
+                    }
+                    <div class="silpo-actions"><button class="btn outline" disabled="@IsBusy" @onclick="StartEditingAsync">Змінити</button></div>
+                </div>
+            }
+            else
+            {
+                <div class="silpo-card">
+                    @if (_cart != null && _cart.BranchId != "" && _address == null)
+                    {
+                        <div>
+                            <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
+                            <p class="meta">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
+                        </div>
+                        <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="ChangeSlotAsync" />
+                    }
+                    <div>
+                        <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
+                        @if (_cart is { Lines.Count: > 0 })
+                        {
+                            <p class="meta">Інша адреса може означати інший магазин: частини товарів, які вже в кошику, там може не бути.</p>
+                        }
+                    </div>
+                    @foreach (var address in _addresses)
+                    {
+                        <div class="silpo-suggestion">
+                            <span>@address.Text</span>
+                            <button class="btn outline" disabled="@IsBusy" @onclick="() => PickAddressAsync(address)">Обрати</button>
+                        </div>
+                    }
+                    <form class="silpo-form" @onsubmit="SearchAddressAsync">
+                        <label class="silpo-field">Адреса з номером будинку
+                            <input class="input" @bind="_addressText" placeholder="Київ, вулиця Хрещатик, 1" />
+                        </label>
+                        <button class="btn outline" disabled="@IsBusy">Знайти</button>
+                    </form>
+                    @if (_address != null)
+                    {
+                        <div class="silpo-selection">
+                            <strong>@_address.Text</strong>
+                            <div class="silpo-share-actions">
+                                @foreach (var option in _options)
+                                {
+                                    <button class="btn @(option == _option ? "primary" : "outline")" disabled="@IsBusy" @onclick="() => PickOptionAsync(option)">@DeliveryName(option.Type)</button>
+                                }
+                            </div>
+                            @if (_option?.Type == "SelfPickup")
+                            {
+                                <p class="meta">Найближчі магазини:</p>
+                                @foreach (var branch in _branches)
+                                {
+                                    <div class="silpo-suggestion">
+                                        <span>@branch.City, @branch.Address</span>
+                                        <button class="btn @(branch == _pickup ? "primary" : "outline")" disabled="@IsBusy" @onclick="() => PickBranchAsync(branch)">Обрати магазин</button>
+                                    </div>
+                                }
+                            }
+                            @if (_option != null && (_option.Type != "SelfPickup" || _pickup != null))
+                            {
+                                <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="SaveDeliveryAsync" />
+                            }
+                        </div>
+                    }
+                    @if (_cart is { IsReady: true })
+                    {
+                        <div class="silpo-actions"><button class="btn outline" disabled="@IsBusy" @onclick="() => _editingDelivery = false">Скасувати</button></div>
+                    }
+                </div>
+            }
+        </section>
+
+        @if (_result != null)
+        {
+            <section class="silpo-card" data-testid="silpo-result" role="status">
+                <h2>@(_result.Failed.Count == 0 ? "Готово" : "Додано не все")</h2>
+                <p>Додано в кошик позицій: @_result.Added.</p>
+                @if (_result.AlreadyInCart.Count > 0)
+                {
+                    <p>Уже були в кошику, кількість не змінено: @string.Join(", ", _result.AlreadyInCart).</p>
+                }
+                @if (_result.Failed.Count > 0)
+                {
+                    <p>Не підтвердилися в кошику: @string.Join(", ", _result.Failed). Перевір їх у Сільпо.</p>
+                }
+                @if (_result.Cart is { MinimumOrder: { } minimum, Total: { } total } && minimum > total)
+                {
+                    <p>У кошику товарів на @Money(total), а Сільпо приймає замовлення від @Money(minimum). Додай ще щось на @Money(minimum - total): обери ще один рецепт або докинь товари в Сільпо.</p>
+                }
+                else if (_result.Cart.Problems.Count > 0)
+                {
+                    <p>Сільпо має зауваження до кошика, подробиці буде видно під час оформлення.</p>
+                }
+                <p class="meta">Перевір кошик, оформи й оплати замовлення на сайті Сільпо.</p>
+                <div class="silpo-actions"><a class="btn primary silpo-button-link" href="@(_result.Cart.CheckoutUrl ?? "https://silpo.ua/basket")" target="_blank" rel="noopener">Відкрити кошик у Сільпо</a></div>
+            </section>
+        }
+        else if (_rows.Count > 0 && !_editingDelivery)
+        {
+            <section class="section">
+                <h2>Товари за рецептом</h2>
+                <div class="silpo-product-list">
+                    @foreach (var row in _rows)
+                    {
+                        <article class="silpo-card silpo-row" data-testid="silpo-row" @key="row">
+                            <label class="silpo-row-head">
+                                <input type="checkbox" @bind="row.Include" disabled="@(row.Choice == null)" />
+                                <strong>@row.Need.Name</strong>
+                                <span class="meta">за рецептом @row.Need.AmountText@(row.Need.Rule.Pantry ? " · мабуть, є вдома" : "")</span>
+                            </label>
+                            @if (row.Choice is { } choice)
+                            {
+                                <div class="silpo-row-choice">
+                                    <select class="input" aria-label="@($"Товар: {row.Need.Name}")" value="@row.Index" @onchange="e => row.Pick(int.Parse((string)e.Value!))">
+                                        @for (var i = 0; i < row.Choices.Count; i++)
+                                        {
+                                            <option value="@i">@row.Choices[i].Product.Name@(row.Choices[i].Product.Weighted ? "" : $", {row.Choices[i].Product.PackSize}") · @Money(row.Choices[i].Product.Price)@(row.Choices[i].Product.Weighted ? "/кг" : "")</option>
+                                        }
+                                    </select>
+                                    <div class="silpo-quantity">
+                                        <button class="btn outline" aria-label="@($"Менше: {row.Need.Name}")" disabled="@(row.Quantity <= row.Step)" @onclick="() => row.Quantity -= row.Step">−</button>
+                                        <span>@row.Quantity.ToString("0.###", Ukrainian) @(choice.Product.Weighted ? "кг" : "шт")</span>
+                                        <button class="btn outline" aria-label="@($"Більше: {row.Need.Name}")" disabled="@(row.Quantity + row.Step > choice.Product.Stock)" @onclick="() => row.Quantity += row.Step">+</button>
+                                        <strong>@Money(row.Quantity * choice.Product.Price)</strong>
+                                    </div>
+                                </div>
+                                @if (choice.SubstituteName != null)
+                                {
+                                    <p><strong>Заміна:</strong> у цьому магазині немає «@row.Need.Name», пропонуємо «@choice.SubstituteName».</p>
+                                }
+                                @if (choice.QuantityIsGuess)
+                                {
+                                    <p class="meta">Не вдалося порівняти упаковку з рецептом, перевір кількість.</p>
+                                }
+                                @if (InCart(choice) is { } line)
+                                {
+                                    @if (!row.Include)
+                                    {
+                                        <p class="meta">Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian).</p>
+                                    }
+                                    else if (Shortfall(choice) is > 0 and var missing)
+                                    {
+                                        <p>Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). <strong>Бракує @missing.ToString("0.###", Ukrainian) @(choice.Product.Weighted ? "кг" : "шт"), додамо.</strong></p>
+                                    }
+                                    else
+                                    {
+                                        <label><input type="checkbox" @bind="row.IncreaseExisting" /> Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). Додати ще?</label>
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                <p>Відповідного товару не знайдено. Спробуй інші слова.</p>
+                            }
+                            <details>
+                                <summary>Шукати інакше</summary>
+                                <form class="silpo-form" @onsubmit="() => SearchRowAsync(row)">
+                                    <input class="input silpo-search" aria-label="@($"Пошук: {row.Need.Name}")" @bind="row.Query" />
+                                    <button class="btn outline" disabled="@IsBusy">Шукати</button>
+                                </form>
+                            </details>
+                        </article>
+                    }
+                </div>
+                <div class="silpo">
+                    <div>
+                        <h3>Разом приблизно @Money(Additions.Sum(item => item.Quantity * item.Product.Price))</h3>
+                        <p class="meta">Позицій: @Additions.Count. Доставка й знижки рахуються в Сільпо.</p>
+                    </div>
+                    @if (OverStock.Count > 0)
+                    {
+                        <p role="alert">У магазині стільки немає: @string.Join(", ", OverStock). Зменш кількість.</p>
+                    }
+                    <button class="btn primary" disabled="@(IsBusy || Additions.Count == 0 || OverStock.Count > 0)" @onclick="AddToCartAsync">Додати в кошик</button>
+                </div>
+            </section>
+        }
+    }
+
+    @if (_userId != null)
+    {
+        <form method="post" action="/silpo/disconnect" class="silpo-disconnect" data-enhance="false">
+            <AntiforgeryToken />
+            <button class="btn outline">Відключити акаунт Сільпо</button>
+        </form>
+    }
+</div>
+
+@code {
+    private const string SavedQueriesProvider = "silpo-mcp";
+    private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
+
+    private sealed class Row
+    {
+        public required IngredientNeed Need { get; set; }
+        public IReadOnlyList<ProductChoice> Choices { get; private set; } = Array.Empty<ProductChoice>();
+        public int Index { get; private set; }
+        public decimal Quantity { get; set; }
+        public bool Include { get; set; }
+        public bool IncreaseExisting { get; set; }
+        public string Query { get; set; } = "";
+        public ProductChoice? Choice => Choices.Count == 0 ? null : Choices[Index];
+        public decimal Step => Choice is { Product.Weighted: true } choice ? (choice.Product.Step > 0 ? choice.Product.Step : 0.1m) : 1;
+
+        public void Show(IReadOnlyList<ProductChoice> choices, bool include)
+        {
+            Choices = choices;
+            Include = include && choices.Count > 0;
+            Pick(0);
+        }
+
+        public void Pick(int index)
+        {
+            Index = index;
+            IncreaseExisting = false;
+            Quantity = Choice?.Quantity ?? 0;
+        }
+    }
+
+    [SupplyParameterFromQuery(Name = "error")] private string? SignInError { get; set; }
+
+    private string _accountId = "";
+    private string? _userId; // the account, once Silpo is connected
+    private bool _loaded;
+    private string _busy = "Завантажую…";
+    private string _error = "";
+    private string _recipeNames = "";
+    private IReadOnlyList<IngredientNeed> _needs = Array.Empty<IngredientNeed>();
+    private List<Row> _rows = new();
+    private SilpoCart? _cart;
+    private CartAdditionResult? _result;
+
+    private bool _editingDelivery;
+    private string _addressText = "";
+    private IReadOnlyList<SilpoAddress> _addresses = Array.Empty<SilpoAddress>();
+    private SilpoAddress? _address;
+    private IReadOnlyList<SilpoDeliveryOption> _options = Array.Empty<SilpoDeliveryOption>();
+    private SilpoDeliveryOption? _option;
+    private IReadOnlyList<SilpoBranchInfo> _branches = Array.Empty<SilpoBranchInfo>();
+    private SilpoBranchInfo? _pickup;
+    private IReadOnlyList<SilpoSlot> _slots = Array.Empty<SilpoSlot>();
+
+    private bool IsBusy => _busy != "";
+
+    // Two needs can resolve to the same product: it goes once. A product already in the cart is topped up
+    // only by what the recipes still miss, unless the guest asks for more.
+    private List<CartAddition> Additions => _rows
+        .Where(row => row.Include && row.Choice != null)
+        .GroupBy(row => row.Choice!.Product.Id)
+        .Select(group =>
+        {
+            var choice = group.First().Choice!;
+            var quantity = InCart(choice) == null ? group.Sum(row => row.Quantity)
+                : Shortfall(choice) is > 0 and var missing ? missing
+                : group.Where(row => row.IncreaseExisting).Sum(row => row.Quantity);
+            return new CartAddition(choice.Product, quantity, InCart(choice) != null);
+        })
+        .Where(item => item.Quantity > 0)
+        .ToList();
+
+    private List<string> OverStock => Additions
+        .Where(item => (_cart?.Lines.FirstOrDefault(line => line.ProductId == item.Product.Id)?.Quantity ?? 0) + item.Quantity > item.Product.Stock)
+        .Select(item => item.Product.Name)
+        .ToList();
+
+    private decimal Shortfall(ProductChoice choice) => InCart(choice) is { } line
+        ? Math.Max(0, _rows.Where(row => row.Include && row.Choice?.Product.Id == choice.Product.Id).Sum(row => row.Quantity) - line.Quantity)
+        : 0;
+
+    // Not in OnInitialized: that also runs during prerendering and would call Silpo twice.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = SignInError switch
+        {
+            null => "",
+            "unavailable" => "Сільпо зараз не відповідає. Спробуй за кілька хвилин.",
+            _ => "Вхід у Сільпо не завершено. Спробуй ще раз."
+        };
+
+        _accountId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
+        var plan = (await UserData.GetPlanAsync(_accountId)).ToHashSet();
+        var recipes = (await RecipeProvider.GetRecipesAsync()).Where(recipe => plan.Contains(recipe.Id)).ToList();
+        _recipeNames = string.Join(", ", recipes.Select(recipe => recipe.Name));
+        var saved = await UserData.GetSearchWordsAsync(_accountId, SavedQueriesProvider);
+        _needs = IngredientNeeds.Build(ShoppingListGenerator.GenerateShoppingList(recipes), saved);
+
+        var connected = Settings.UseStub ? Tokens.IsStubConnected(_accountId) : Tokens.GetTokens(_accountId) != null;
+        _userId = connected ? _accountId : null;
+        _loaded = true;
+        _busy = "";
+
+        if (_userId != null && _needs.Count > 0)
+        {
+            await RunAsync("Читаю твій кошик у Сільпо…", async () =>
+            {
+                _cart = await Shop.GetCartAsync(_userId);
+                await ContinueAsync();
+            });
+        }
+    }
+
+    /// <summary>With a usable cart goes straight to products, otherwise asks for what is missing.</summary>
+    private async Task ContinueAsync()
+    {
+        if (_cart is { IsReady: true })
+        {
+            _editingDelivery = false;
+            await FindProductsAsync();
+        }
+        else
+        {
+            await LoadEditorAsync();
+        }
+    }
+
+    private Task StartEditingAsync() => RunAsync("Завантажую адреси й час…", async () =>
+    {
+        _editingDelivery = true;
+        await LoadEditorAsync();
+    });
+
+    private async Task LoadEditorAsync()
+    {
+        _address = null;
+        _option = null;
+        _pickup = null;
+        _slots = Array.Empty<SilpoSlot>();
+        _addresses = await Shop.GetSavedAddressesAsync(_userId!);
+        if (_cart != null && _cart.BranchId != "")
+        {
+            _slots = await Shop.GetSlotsAsync(_userId!, _cart.BranchId, _cart.DeliveryType);
+        }
+    }
+
+    private Task SearchAddressAsync() => string.IsNullOrWhiteSpace(_addressText) ? Task.CompletedTask : RunAsync("Шукаю адресу…", async () =>
+    {
+        _address = null;
+        _addresses = await Shop.FindAddressAsync(_userId!, _addressText);
+        if (_addresses.Count == 0)
+        {
+            _error = "Адресу з таким номером будинку не знайдено. Перевір місто, вулицю й номер.";
+        }
+    });
+
+    private Task PickAddressAsync(SilpoAddress address) => RunAsync("Перевіряю способи доставки…", async () =>
+    {
+        _address = address;
+        _option = null;
+        _pickup = null;
+        _options = await Shop.GetDeliveryOptionsAsync(_userId!, address);
+        if (_options.Count == 0)
+        {
+            _error = "Сільпо не пропонує доставку чи самовивіз для цієї адреси.";
+        }
+    });
+
+    private Task PickOptionAsync(SilpoDeliveryOption option) => RunAsync("Завантажую доступний час…", async () =>
+    {
+        _option = option;
+        _pickup = null;
+        _slots = Array.Empty<SilpoSlot>();
+        if (option.Type == "SelfPickup")
+        {
+            _branches = await Shop.GetPickupBranchesAsync(_userId!, _address!);
+        }
+        else
+        {
+            _slots = await Shop.GetSlotsAsync(_userId!, option.BranchId!, option.Type);
+        }
+    });
+
+    private Task PickBranchAsync(SilpoBranchInfo branch) => RunAsync("Завантажую доступний час…", async () =>
+    {
+        _pickup = branch;
+        _slots = Array.Empty<SilpoSlot>();
+        _slots = await Shop.GetSlotsAsync(_userId!, branch.Id, _option!.Type);
+    });
+
+    private Task SaveDeliveryAsync(SilpoSlot slot) => RunAsync("Зберігаю доставку й підбираю товари…", async () =>
+    {
+        _cart = await Shop.SetDeliveryAsync(_userId!, _cart, _address!, _option!.Type, _pickup, _pickup?.Id ?? _option.BranchId!, slot);
+        await AfterDeliveryChangeAsync();
+    });
+
+    private Task ChangeSlotAsync(SilpoSlot slot) => RunAsync("Зберігаю час і підбираю товари…", async () =>
+    {
+        _cart = await Shop.SetSlotAsync(_userId!, _cart!, slot);
+        await AfterDeliveryChangeAsync();
+    });
+
+    private async Task AfterDeliveryChangeAsync()
+    {
+        _result = null;
+        _rows.Clear();
+        await ContinueAsync();
+        if (_cart is not { IsReady: true })
+        {
+            _error = "Сільпо не підтвердило цей час. Обери інший.";
+        }
+    }
+
+    private async Task FindProductsAsync()
+    {
+        _busy = "Підбираю товари за рецептом…";
+        StateHasChanged();
+        var choices = await Shop.FindProductsAsync(_userId!, _cart!, _needs);
+        _rows = _needs.Select((need, index) =>
+        {
+            var row = new Row { Need = need, Query = need.Rule.Query };
+            row.Show(choices[index], !need.Rule.Pantry);
+            return row;
+        }).ToList();
+    }
+
+    private Task SearchRowAsync(Row row) => string.IsNullOrWhiteSpace(row.Query) ? Task.CompletedTask : RunAsync("Шукаю товар…", async () =>
+    {
+        row.Need = row.Need with { Rule = IngredientNeeds.WithQuery(row.Need.Rule, row.Query) };
+        row.Show((await Shop.FindProductsAsync(_userId!, _cart!, new[] { row.Need }))[0], true);
+        if (row.Choice != null)
+        {
+            // Only the guest's own words are remembered; Silpo's terms forbid storing product data.
+            await UserData.SaveSearchWordAsync(_accountId, SavedQueriesProvider, row.Need.Name, row.Query.Trim());
+        }
+    });
+
+    private Task AddToCartAsync() => RunAsync("Додаю в кошик…", async () =>
+    {
+        // The button is disabled for this too, but a queued click can arrive before that renders.
+        if (OverStock.Count > 0)
+        {
+            return;
+        }
+
+        var additions = Additions;
+        try
+        {
+            _result = await Shop.AddAsync(_userId!, _cart!, additions);
+        }
+        catch (SilpoCartChangedException ex)
+        {
+            var reload = ex.Cart.BranchId != _cart!.BranchId || !ex.Cart.IsReady;
+            _cart = ex.Cart;
+            _rows.ForEach(row => row.IncreaseExisting = false);
+            if (reload)
+            {
+                // The products on screen belong to the previous store or delivery.
+                _rows.Clear();
+                await ContinueAsync();
+            }
+
+            _error = "Кошик у Сільпо змінився, тому нічого не додано. Перевір кількість і натисни ще раз.";
+            return;
+        }
+
+        _cart = _result.Cart;
+        _rows.Clear();
+    });
+
+    private async Task RunAsync(string message, Func<Task> action)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        _busy = message;
+        _error = "";
+        StateHasChanged();
+        try
+        {
+            await action();
+        }
+        catch (SilpoSignInRequiredException)
+        {
+            _userId = null;
+            _error = "Доступ до Сільпо закінчився. Увійди ще раз.";
+        }
+        catch (SilpoToolException ex)
+        {
+            _error = ex.Message + " Перевір кошик у Сільпо й спробуй ще раз.";
+        }
+        catch (Exception ex)
+        {
+            // Type only: messages can carry guest data.
+            Logger.LogWarning("Silpo step failed: {Type}", ex.GetType().Name);
+            _error = "Не вдалося зв'язатися із Сільпо. Перевір кошик у Сільпо й спробуй ще раз.";
+        }
+        finally
+        {
+            _busy = "";
+        }
+    }
+
+    private SilpoCartLine? InCart(ProductChoice choice) => _cart?.Lines.FirstOrDefault(line => line.ProductId == choice.Product.Id);
+
+    private static string Money(decimal value) => value.ToString("0.00", Ukrainian) + " ₴";
+
+    private static string FormatSlot(SilpoSlot slot) => SlotPicker.Format(slot);
+
+    private static string DeliveryName(string type) => type switch
+    {
+        "DeliveryHome" => "Доставка додому",
+        "LongDelivery" => "Доставка в передмістя",
+        "WideAssortDelivery" => "Доставка, широкий асортимент",
+        "SelfPickup" => "Самовивіз",
+        "DeliveryExpressByPromise" => "Експрес-доставка",
+        "NovaPoshta" => "Нова пошта",
+        _ => "Доставка"
+    };
+}

@@ -1,0 +1,58 @@
+@page "/login"
+
+<PageTitle>Вхід</PageTitle>
+
+<div class="app" lang="uk">
+    <section class="section">
+        <h1>Вхід у BuyAndCook</h1>
+        @if (Error == "login")
+        {
+            <div class="error" role="alert">Невірний email або пароль. Після кількох невдалих спроб вхід блокується на 5 хвилин.</div>
+        }
+        else if (Error == "limit")
+        {
+            <div class="error" role="alert">Забагато спроб. Спробуй за хвилину.</div>
+        }
+        else if (Error == "exists")
+        {
+            <div class="error" role="alert">Такий email уже зареєстрований. Увійди з паролем.</div>
+        }
+        else if (Error == "register")
+        {
+            <div class="error" role="alert">Не вдалося зареєструватися. Пароль має містити щонайменше 8 символів.</div>
+        }
+    </section>
+
+    @foreach (var (action, title, button, autocomplete) in Forms)
+    {
+        <section class="silpo-card">
+            <h2>@title</h2>
+            <form class="silpo-form" method="post" action="@action" data-enhance="false">
+                <AntiforgeryToken />
+                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                <label class="silpo-field">Email
+                    <input class="input" type="email" name="email" autocomplete="email" required />
+                </label>
+                <label class="silpo-field">Пароль
+                    <input class="input" type="password" name="password" autocomplete="@autocomplete" minlength="@(action == "/account/register" ? 8 : null)" required />
+                </label>
+                <button class="btn primary">@button</button>
+            </form>
+            @if (action == "/account/register")
+            {
+                <p class="meta">Щонайменше 8 символів.</p>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private static readonly (string, string, string, string)[] Forms =
+    {
+        ("/account/login", "Увійти", "Увійти", "current-password"),
+        ("/account/register", "Новий акаунт", "Зареєструватися", "new-password")
+    };
+
+    [SupplyParameterFromQuery] private string? Error { get; set; }
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+}

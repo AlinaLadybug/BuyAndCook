@@ -1,0 +1,178 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+
+namespace BuyAndCook.Web.Tests;
+
+public sealed class ApiTests : IDisposable
+{
+    private const string Password = "Test-password-1";
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"api-{Guid.NewGuid():N}.db");
+    private readonly WebApplicationFactory<Program> _app;
+
+    public ApiTests() => _app = Start(authPerMinute: 100);
+
+    private WebApplicationFactory<Program> Start(int authPerMinute) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    {
+        builder.UseEnvironment("Development");
+        builder.UseSetting("Database:Path", _path);
+        builder.UseSetting("SilpoMcp:UseStub", "true");
+        builder.UseSetting("RateLimits:AuthPerMinute", authPerMinute.ToString());
+    });
+
+    public void Dispose()
+    {
+        _app.Dispose();
+        SqliteConnection.ClearAllPools();
+        File.Delete(_path);
+    }
+
+    private static async Task<JsonElement> JsonAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    private async Task<(HttpClient Client, JsonElement Tokens)> SignUpAsync(string email)
+    {
+        var client = _app.CreateClient();
+        var credentials = new { email, password = Password };
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/auth/register", credentials)).StatusCode);
+        var tokens = await JsonAsync(await client.PostAsJsonAsync("/api/auth/login", credentials));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("accessToken").GetString());
+        return (client, tokens);
+    }
+
+    private static string[] Ids(JsonElement plan) => plan.GetProperty("recipeIds").EnumerateArray().Select(id => id.GetString()!).ToArray();
+
+    [Fact]
+    public async Task Register_login_and_refresh_return_tokens()
+    {
+        var (client, tokens) = await SignUpAsync("a@example.com");
+        Assert.Equal("Bearer", tokens.GetProperty("tokenType").GetString());
+        Assert.True(tokens.GetProperty("expiresIn").GetInt32() > 0);
+
+        var refreshed = await JsonAsync(await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = tokens.GetProperty("refreshToken").GetString() }));
+        Assert.NotEqual("", refreshed.GetProperty("accessToken").GetString());
+    }
+
+    [Fact]
+    public async Task Bad_credentials_are_refused_with_json()
+    {
+        var client = _app.CreateClient();
+        var invalid = await client.PostAsJsonAsync("/api/auth/register", new { email = "a@example.com", password = "short" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.True((await invalid.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("errors", out _));
+
+        var login = await client.PostAsJsonAsync("/api/auth/login", new { email = "a@example.com", password = Password });
+        Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
+        Assert.NotEqual("text/html", login.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Recipes_are_public()
+    {
+        var client = _app.CreateClient();
+        var list = await JsonAsync(await client.GetAsync("/api/recipes"));
+        var first = list[0];
+        var recipe = await JsonAsync(await client.GetAsync("/api/recipes/plov-pork"));
+
+        Assert.True(first.GetProperty("ingredientCount").GetInt32() > 0);
+        Assert.True(first.TryGetProperty("imageUrl", out _));
+        Assert.True(recipe.GetProperty("ingredients")[0].TryGetProperty("unit", out _));
+        Assert.True(recipe.GetProperty("steps").GetArrayLength() > 0);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/recipes/nope")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Plan_and_shopping_list_belong_to_the_signed_in_user()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsync("/api/plan/plov-pork", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await first.PutAsync("/api/plan/nope", null)).StatusCode);
+
+        Assert.Equal(new[] { "plov-pork" }, Ids(await JsonAsync(await first.GetAsync("/api/plan"))));
+        Assert.Empty(Ids(await JsonAsync(await second.GetAsync("/api/plan"))));
+        var items = (await JsonAsync(await first.GetAsync("/api/shopping-list"))).GetProperty("items");
+        Assert.True(items.GetArrayLength() > 0);
+        Assert.True(items[0].TryGetProperty("quantity", out _));
+        Assert.Equal(0, (await JsonAsync(await second.GetAsync("/api/shopping-list"))).GetProperty("items").GetArrayLength());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await second.DeleteAsync("/api/plan/plov-pork")).StatusCode);
+        Assert.Single(Ids(await JsonAsync(await first.GetAsync("/api/plan"))));
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/plan/plov-pork")).StatusCode);
+        Assert.Empty(Ids(await JsonAsync(await first.GetAsync("/api/plan"))));
+    }
+
+    [Fact]
+    public async Task Deleting_the_account_ends_its_access()
+    {
+        var (client, tokens) = await SignUpAsync("a@example.com");
+        await client.PutAsync("/api/plan/plov-pork", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/account")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PutAsync("/api/plan/plov-pork", null)).StatusCode);
+        var refresh = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = tokens.GetProperty("refreshToken").GetString() });
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("DELETE", "/api/account", HttpStatusCode.Unauthorized)]
+    [InlineData("GET", "/api/plan", HttpStatusCode.Unauthorized)]
+    [InlineData("PUT", "/api/plan/plov-pork", HttpStatusCode.Unauthorized)]
+    [InlineData("DELETE", "/api/plan/plov-pork", HttpStatusCode.Unauthorized)]
+    [InlineData("GET", "/api/shopping-list", HttpStatusCode.Unauthorized)]
+    [InlineData("GET", "/api/auth/manage/info", HttpStatusCode.Unauthorized)]
+    [InlineData("GET", "/api/nope", HttpStatusCode.NotFound)]
+    public async Task Errors_are_never_html(string method, string url, HttpStatusCode expected)
+    {
+        var client = _app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
+
+        Assert.Equal(expected, response.StatusCode);
+        Assert.NotEqual("text/html", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task A_broken_body_is_a_400_without_html()
+    {
+        var response = await _app.CreateClient().PostAsync("/api/auth/login", new StringContent("{", null, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.NotEqual("text/html", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Sign_in_attempts_are_limited()
+    {
+        using var app = Start(authPerMinute: 2);
+        var client = app.CreateClient();
+        var body = new { email = "a@example.com", password = Password };
+        await client.PostAsJsonAsync("/api/auth/login", body);
+        await client.PostAsJsonAsync("/api/auth/login", body);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.PostAsJsonAsync("/api/auth/login", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/recipes")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:8081", true)]
+    [InlineData("https://elsewhere.example", false)]
+    public async Task Only_the_configured_origin_may_call_from_a_browser(string origin, bool allowed)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Options, "/api/plan");
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Access-Control-Request-Method", "GET");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization");
+
+        var response = await _app.CreateClient().SendAsync(request);
+
+        Assert.Equal(allowed, response.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+}

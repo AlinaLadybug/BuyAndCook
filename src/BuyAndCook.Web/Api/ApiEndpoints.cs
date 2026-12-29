@@ -1,0 +1,86 @@
+using BuyAndCook.Application.Abstractions;
+using BuyAndCook.Application.Services;
+using BuyAndCook.Web.Data;
+using BuyAndCook.Web.Silpo;
+using Microsoft.AspNetCore.Identity;
+
+namespace BuyAndCook.Web.Api;
+
+/// <summary>The routes of docs/CONTRACT.md.</summary>
+public static class ApiEndpoints
+{
+    public static void MapApi(this WebApplication app, bool useStub)
+    {
+        var api = app.MapGroup("/api").RequireCors(ApiSetup.Cors);
+        api.MapGroup("/auth").RequireRateLimiting(ApiSetup.AuthLimit).MapIdentityApi<IdentityUser>();
+
+        api.MapGet("/recipes", async (IRecipeProvider recipes) => (await recipes.GetRecipesAsync())
+            .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count }));
+
+        api.MapGet("/recipes/{id}", async (string id, IRecipeProvider recipes) =>
+            (await recipes.GetRecipesAsync()).FirstOrDefault(recipe => recipe.Id == id) is { } recipe
+                ? Results.Ok(recipe)
+                : Results.NotFound());
+
+        var signedIn = api.MapGroup("").RequireAuthorization();
+        // A bearer token outlives a deleted account by up to an hour.
+        signedIn.AddEndpointFilter(async (context, next) =>
+        {
+            var users = context.HttpContext.RequestServices.GetRequiredService<UserManager<IdentityUser>>();
+            return await users.GetUserAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
+        });
+
+        signedIn.MapDelete("/account", async (HttpContext context, UserManager<IdentityUser> users, SilpoOAuth oauth, SilpoTokenStore tokens) =>
+        {
+            var user = (await users.GetUserAsync(context.User))!;
+            // The plan and search words go with the account row; Silpo access is revoked first.
+            if (useStub)
+            {
+                tokens.SetStubConnected(user.Id, false);
+            }
+            else
+            {
+                await oauth.DisconnectAsync(user.Id, context.RequestAborted);
+            }
+
+            var result = await users.DeleteAsync(user);
+            return result.Succeeded ? Results.NoContent() : Results.Problem();
+        });
+
+        signedIn.MapGet("/plan", async (HttpContext context, UserStore store, IRecipeProvider recipes) =>
+            new { RecipeIds = (await PlannedAsync(context, store, recipes)).Select(recipe => recipe.Id) });
+
+        signedIn.MapPut("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        {
+            if ((await recipes.GetRecipesAsync()).All(recipe => recipe.Id != recipeId))
+            {
+                return Results.NotFound();
+            }
+
+            await store.AddToPlanAsync(UserId(context), recipeId);
+            return Results.NoContent();
+        });
+
+        signedIn.MapDelete("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store) =>
+        {
+            await store.RemoveFromPlanAsync(UserId(context), recipeId);
+            return Results.NoContent();
+        });
+
+        signedIn.MapGet("/shopping-list", async (HttpContext context, UserStore store, IRecipeProvider recipes, ShoppingListGenerator generator) =>
+            new
+            {
+                Items = generator.GenerateShoppingList(await PlannedAsync(context, store, recipes))
+                    .Select(item => new { item.Name, item.Quantity, item.Unit })
+            });
+    }
+
+    private static string UserId(HttpContext context) => SilpoSignInEndpoints.UserId(context.User)!;
+
+    // A recipe can leave the dataset; its plan entry is then ignored.
+    private static async Task<List<Domain.Models.Recipe>> PlannedAsync(HttpContext context, UserStore store, IRecipeProvider recipes)
+    {
+        var plan = (await store.GetPlanAsync(UserId(context))).ToHashSet();
+        return (await recipes.GetRecipesAsync()).Where(recipe => plan.Contains(recipe.Id)).ToList();
+    }
+}

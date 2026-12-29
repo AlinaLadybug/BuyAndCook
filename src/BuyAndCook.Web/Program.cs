@@ -1,0 +1,105 @@
+using BuyAndCook.Application.Abstractions;
+using BuyAndCook.Web.Api;
+using BuyAndCook.Application.Models.Metro;
+using BuyAndCook.Application.Services;
+using BuyAndCook.Infrastructure.Integrations;
+using BuyAndCook.Infrastructure.Services;
+using BuyAndCook.Web.Components;
+using BuyAndCook.Web.Data;
+using BuyAndCook.Web.Services;
+using BuyAndCook.Web.Silpo;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Add services to the container.
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents();
+
+builder.Services.AddSingleton<IRecipeDataSource, WebRecipeDataSource>();
+builder.Services.AddSingleton<IRecipeProvider, RecipeDataService>();
+builder.Services.AddSingleton<ShoppingListGenerator>();
+
+builder.Services.AddScoped<IExternalLinkService, WebExternalLinkService>();
+builder.Services.AddScoped<IClipboardService, WebClipboardService>();
+builder.Services.AddSingleton<IDatabasePathProvider, WebDatabasePathProvider>();
+builder.Services.AddAppDatabase();
+builder.Services.AddSingleton<UserStore>();
+
+builder.Services.AddSingleton<IGroceryProvider, MetroGroceryProvider>();
+builder.Services.AddSingleton<IGroceryProviderRegistry, GroceryProviderRegistry>();
+
+var metroSettings = builder.Configuration.GetSection("MetroApi").Get<MetroApiSettings>() ?? new MetroApiSettings();
+builder.Services.AddSingleton(metroSettings);
+
+var silpoSettings = builder.Configuration.GetSection("SilpoMcp").Get<SilpoMcpSettings>() ?? new SilpoMcpSettings();
+silpoSettings.UseStub &= builder.Environment.IsDevelopment();
+builder.Services.AddSingleton(silpoSettings);
+builder.Services.AddDataProtection().SetApplicationName("BuyAndCook").PersistKeysToDbContext<AppDbContext>();
+builder.AddApi();
+builder.Services.AddAuthentication().AddIdentityCookies();
+builder.Services.AddIdentityCore<IdentityUser>(options =>
+    {
+        options.User.RequireUniqueEmail = true;
+        // Length only: composition rules made sign-up fail for ordinary passwords.
+        options.Password.RequiredLength = 8;
+        options.Password.RequireDigit = false;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
+    })
+    .AddEntityFrameworkStores<AppDbContext>()
+    .AddSignInManager()
+    .AddApiEndpoints();
+builder.Services.ConfigureApplicationCookie(options =>
+{
+    options.Cookie.Name = "buyandcook-user";
+    options.ExpireTimeSpan = TimeSpan.FromDays(90);
+    options.LoginPath = "/login";
+});
+builder.Services.AddAuthorization();
+builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddSingleton<SilpoTokenStore>();
+builder.Services.AddSingleton(sp => new SilpoOAuth(new HttpClient(), silpoSettings, sp.GetRequiredService<SilpoTokenStore>()));
+if (silpoSettings.UseStub)
+{
+    builder.Services.AddSingleton<ISilpoMcp, StubSilpoMcp>();
+}
+else
+{
+    builder.Services.AddSingleton<ISilpoMcp>(sp => new SilpoMcp(new HttpClient(), silpoSettings, sp.GetRequiredService<SilpoOAuth>()));
+}
+
+builder.Services.AddSingleton<SilpoShop>();
+
+builder.Services.AddSingleton<MetroApiClient>(sp =>
+    new MetroApiClient(new HttpClient(), sp.GetRequiredService<MetroApiSettings>()));
+builder.Services.AddSingleton<IMetroCartService>(sp => sp.GetRequiredService<MetroApiClient>());
+
+var app = builder.Build();
+app.Services.InitializeDatabase();
+
+// Configure the HTTP request pipeline.
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Error", createScopeForErrors: true);
+    // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseApi();
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseAntiforgery();
+
+app.MapStaticAssets();
+app.MapAccount();
+app.MapApi(silpoSettings.UseStub);
+app.MapSilpoSignIn(silpoSettings.UseStub);
+app.MapRazorComponents<App>()
+    .AddInteractiveServerRenderMode();
+
+app.Run();
