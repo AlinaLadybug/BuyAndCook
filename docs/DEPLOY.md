@@ -17,6 +17,16 @@
 3. After the service exists, open **Environment → Secret Files → Add Secret File**: filename `recipes.json`, contents = your `artifacts/recipes.json`. Save and redeploy.
 4. Set `SilpoMcp__PublicUrl` to the address Render shows, if you left it empty.
 
+## Sign-in with Google and Facebook
+A button shows only when both values of its provider are set. Locally use `dotnet user-secrets`, on Render the environment variables. Never commit them.
+
+| Provider | Where to create | Variables | Redirect URI |
+|---|---|---|---|
+| Google | https://console.cloud.google.com → APIs & Services → Credentials → OAuth client ID (Web) | `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` | `<site>/signin-google` |
+| Facebook | https://developers.facebook.com → My Apps → Facebook Login | `Authentication__Facebook__AppId`, `Authentication__Facebook__AppSecret` | `<site>/signin-facebook` |
+
+`<site>` is `http://localhost:5165` locally, `https://<service>.onrender.com` on Render.
+
 ## recipes.json
 - Never commit it: the repository is public.
 - Render limit: all secret files of a service together must be under **1 MB**. Check with `wc -c artifacts/recipes.json` (limit about 1000000). To shrink: `jq -c . artifacts/recipes.json > artifacts/recipes.min.json`.

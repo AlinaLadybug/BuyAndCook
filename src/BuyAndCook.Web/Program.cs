@@ -39,6 +39,7 @@ builder.Services.AddSingleton(silpoSettings);
 builder.Services.AddDataProtection().SetApplicationName("BuyAndCook").PersistKeysToDbContext<AppDbContext>();
 builder.AddApi();
 builder.Services.AddAuthentication().AddIdentityCookies();
+builder.AddSocialSignIn();
 builder.Services.AddIdentityCore<IdentityUser>(options =>
     {
         options.User.RequireUniqueEmail = true;
