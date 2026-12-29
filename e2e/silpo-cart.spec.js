@@ -41,6 +41,10 @@ test('recipe to Silpo cart', async ({ page }) => {
   await expect(page.getByTestId('silpo-delivery')).toContainText('Вони залишаться');
   await expect(row(page, 'Рис')).toContainText('Уже в кошику: 1');
   await expect(page.getByRole('button', { name: 'Додати в кошик' })).toBeEnabled({ timeout: 5000 }); // raisins are still missing
+  // When the recipes need more than the cart holds, only the difference is offered.
+  await page.getByRole('button', { name: 'Більше: Рис' }).click();
+  await expect(row(page, 'Рис')).toContainText('Бракує 1 шт');
+  await page.getByRole('button', { name: 'Менше: Рис' }).click();
   await row(page, 'Рис').getByLabel(/Додати ще/).check();
   await page.getByRole('button', { name: 'Додати в кошик' }).click();
   await expect(page.getByTestId('silpo-result')).toContainText('Готово');

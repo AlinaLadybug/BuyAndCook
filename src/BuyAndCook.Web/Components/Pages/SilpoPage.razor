@@ -204,7 +204,14 @@
                                 }
                                 @if (InCart(choice) is { } line)
                                 {
-                                    <label><input type="checkbox" @bind="row.IncreaseExisting" /> Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). Додати ще?</label>
+                                    @if (row.Include && Shortfall(choice) is > 0 and var missing)
+                                    {
+                                        <p>Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). <strong>Бракує @missing.ToString("0.###", Ukrainian) @(choice.Product.Weighted ? "кг" : "шт"), додамо.</strong></p>
+                                    }
+                                    else
+                                    {
+                                        <label><input type="checkbox" @bind="row.IncreaseExisting" /> Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). Додати ще?</label>
+                                    }
                                 }
                             }
                             else
@@ -223,10 +230,10 @@
                 </div>
                 <div class="silpo">
                     <div>
-                        <h3>Разом приблизно @Money(ToAdd.Sum(row => row.Quantity * row.Choice!.Product.Price))</h3>
-                        <p class="meta">Позицій: @ToAdd.Count(). Доставка й знижки рахуються в Сільпо.</p>
+                        <h3>Разом приблизно @Money(Additions.Sum(item => item.Quantity * item.Product.Price))</h3>
+                        <p class="meta">Позицій: @Additions.Count. Доставка й знижки рахуються в Сільпо.</p>
                     </div>
-                    <button class="btn primary" disabled="@(IsBusy || !ToAdd.Any())" @onclick="AddToCartAsync">Додати в кошик</button>
+                    <button class="btn primary" disabled="@(IsBusy || Additions.Count == 0)" @onclick="AddToCartAsync">Додати в кошик</button>
                 </div>
             </section>
         }
@@ -296,7 +303,25 @@
 
     private bool IsBusy => _busy != "";
 
-    private IEnumerable<Row> ToAdd => _rows.Where(row => row.Include && row.Choice != null && (InCart(row.Choice) == null || row.IncreaseExisting));
+    // Two needs can resolve to the same product: it goes once. A product already in the cart is topped up
+    // only by what the recipes still miss, unless the guest asks for more.
+    private List<CartAddition> Additions => _rows
+        .Where(row => row.Include && row.Choice != null)
+        .GroupBy(row => row.Choice!.Product.Id)
+        .Select(group =>
+        {
+            var choice = group.First().Choice!;
+            var quantity = InCart(choice) == null || group.Any(row => row.IncreaseExisting)
+                ? group.Sum(row => row.Quantity)
+                : Shortfall(choice);
+            return new CartAddition(choice.Product, quantity, InCart(choice) != null);
+        })
+        .Where(item => item.Quantity > 0)
+        .ToList();
+
+    private decimal Shortfall(ProductChoice choice) => InCart(choice) is { } line
+        ? Math.Max(0, _rows.Where(row => row.Include && row.Choice?.Product.Id == choice.Product.Id).Sum(row => row.Quantity) - line.Quantity)
+        : 0;
 
     // Not in OnInitialized: that also runs during prerendering and would call Silpo twice.
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -463,11 +488,7 @@
 
     private Task AddToCartAsync() => RunAsync("Додаю в кошик…", async () =>
     {
-        // Two needs can resolve to the same product: send it once with the summed quantity.
-        var additions = ToAdd
-            .GroupBy(row => row.Choice!.Product.Id)
-            .Select(group => new CartAddition(group.First().Choice!.Product, group.Sum(row => row.Quantity), group.Any(row => row.IncreaseExisting)))
-            .ToList();
+        var additions = Additions;
         _result = await Shop.AddAsync(_userId!, _cart!, additions);
         _cart = _result.Cart;
         _rows.Clear();
