@@ -8,13 +8,22 @@ namespace BuyAndCook.Web.Services
     {
         private readonly IWebHostEnvironment _environment;
 
-        public WebRecipeDataSource(IWebHostEnvironment environment)
+        private readonly string? _path;
+
+        public WebRecipeDataSource(IWebHostEnvironment environment, IConfiguration configuration)
         {
             _environment = environment;
+            _path = configuration["Recipes:Path"];
         }
 
         public Task<Stream> OpenStreamAsync()
         {
+            // A configured file that is missing is an error, never a silent fall back to the samples.
+            if (!string.IsNullOrWhiteSpace(_path))
+            {
+                return Task.FromResult<Stream>(File.OpenRead(Path.GetFullPath(_path, _environment.ContentRootPath)));
+            }
+
             var fileInfo = _environment.WebRootFileProvider.GetFileInfo("data/recipes.json");
             if (!fileInfo.Exists)
             {

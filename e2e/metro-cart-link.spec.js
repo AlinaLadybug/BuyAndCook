@@ -1,12 +1,12 @@
 const { test, expect } = require('@playwright/test');
+const { register } = require('./account');
 
 test.skip(process.env.METRO_E2E !== 'true', 'Metro is hidden for now; set METRO_E2E=true to run');
 
 test('creates a live Metro cart and prepares a Metro restore handoff', async ({ page }) => {
   test.setTimeout(180000);
 
-  await page.goto('/');
-  await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+  await register(page);
 
   const addButtons = page.getByRole('button', { name: 'Add to plan' });
   const recipeCount = Math.min(await addButtons.count(), 2);

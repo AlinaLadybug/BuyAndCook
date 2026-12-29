@@ -1,15 +1,17 @@
 @page "/silpo"
+@attribute [Authorize]
 @using System.Globalization
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Application.Services
 @using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Silpo
+@using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @inject SilpoShop Shop
 @inject SilpoTokenStore Tokens
 @inject IRecipeProvider RecipeProvider
-@inject IMealPlanRepository MealPlanRepository
-@inject IIngredientMappingRepository SavedQueries
+@inject UserStore UserData
 @inject ShoppingListGenerator ShoppingListGenerator
 @inject AuthenticationStateProvider Authentication
 @inject SilpoMcpSettings Settings
@@ -289,7 +291,8 @@
 
     [SupplyParameterFromQuery(Name = "error")] private string? SignInError { get; set; }
 
-    private string? _userId;
+    private string _accountId = "";
+    private string? _userId; // the account, once Silpo is connected
     private bool _loaded;
     private string _busy = "Завантажую…";
     private string _error = "";
@@ -355,14 +358,15 @@
             _ => "Вхід у Сільпо не завершено. Спробуй ще раз."
         };
 
-        var plan = (await MealPlanRepository.GetMealPlanAsync()).Select(item => item.RecipeId).ToHashSet();
+        _accountId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
+        var plan = (await UserData.GetPlanAsync(_accountId)).ToHashSet();
         var recipes = (await RecipeProvider.GetRecipesAsync()).Where(recipe => plan.Contains(recipe.Id)).ToList();
         _recipeNames = string.Join(", ", recipes.Select(recipe => recipe.Name));
-        var saved = (await SavedQueries.GetMappingsAsync(SavedQueriesProvider)).ToDictionary(item => item.IngredientName, item => item.ProductName);
+        var saved = await UserData.GetSearchWordsAsync(_accountId, SavedQueriesProvider);
         _needs = IngredientNeeds.Build(ShoppingListGenerator.GenerateShoppingList(recipes), saved);
 
-        var userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User);
-        _userId = userId != null && (Settings.UseStub || Tokens.GetTokens(userId) != null) ? userId : null;
+        var connected = Settings.UseStub ? Tokens.IsStubConnected(_accountId) : Tokens.GetTokens(_accountId) != null;
+        _userId = connected ? _accountId : null;
         _loaded = true;
         _busy = "";
 
@@ -496,7 +500,7 @@
         if (row.Choice != null)
         {
             // Only the guest's own words are remembered; Silpo's terms forbid storing product data.
-            await SavedQueries.SaveMappingAsync(new IngredientMapping { ProviderId = SavedQueriesProvider, IngredientName = row.Need.Name, ProductName = row.Query.Trim() });
+            await UserData.SaveSearchWordAsync(_accountId, SavedQueriesProvider, row.Need.Name, row.Query.Trim());
         }
     });
 

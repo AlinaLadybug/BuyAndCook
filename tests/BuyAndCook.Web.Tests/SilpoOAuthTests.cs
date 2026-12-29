@@ -1,35 +1,27 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
-using BuyAndCook.Application.Abstractions;
-using BuyAndCook.Infrastructure.Persistence;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace BuyAndCook.Web.Tests;
 
-public sealed class SilpoOAuthTests : IDisposable, IDatabasePathProvider
+public sealed class SilpoOAuthTests : IDisposable
 {
     private const string Issuer = "https://mcp.silpo.ua";
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"silpo-{Guid.NewGuid():N}.db");
+    private readonly TestDatabase _database = new();
     private readonly FakeServer _server = new();
     private readonly SilpoTokenStore _store;
     private readonly SilpoOAuth _oauth;
 
     public SilpoOAuthTests()
     {
-        _store = new SilpoTokenStore(new SqliteConnectionFactory(this), new EphemeralDataProtectionProvider());
+        _store = new SilpoTokenStore(_database, new EphemeralDataProtectionProvider());
         _oauth = new SilpoOAuth(new HttpClient(_server), new SilpoMcpSettings(), _store);
     }
 
-    public string GetDatabasePath() => _path;
-
-    public void Dispose()
-    {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        File.Delete(_path);
-    }
+    public void Dispose() => _database.Dispose();
 
     private async Task<SilpoSignInAttempt> SignInAsync()
     {
@@ -50,7 +42,7 @@ public sealed class SilpoOAuthTests : IDisposable, IDatabasePathProvider
         Assert.Equal(attempt.Verifier, _server.LastForm["code_verifier"]);
         Assert.Equal("access-1", await _oauth.GetAccessTokenAsync("u", null, default));
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        var file = Encoding.UTF8.GetString(File.ReadAllBytes(_path));
+        var file = Encoding.UTF8.GetString(File.ReadAllBytes(_database.Path));
         Assert.DoesNotContain("access-1", file);
         Assert.DoesNotContain("refresh-1", file);
     }

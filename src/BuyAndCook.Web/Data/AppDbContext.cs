@@ -1,0 +1,49 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+
+namespace BuyAndCook.Web.Data;
+
+public sealed class PlanItem
+{
+    public required string UserId { get; set; }
+    public required string RecipeId { get; set; }
+}
+
+public sealed class SearchWord
+{
+    public required string UserId { get; set; }
+    public required string ProviderId { get; set; }
+    public required string Ingredient { get; set; }
+    public required string Query { get; set; }
+}
+
+public sealed class SilpoSecret
+{
+    public required string Id { get; set; }
+    public required string Payload { get; set; }
+}
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<IdentityUser>(options), IDataProtectionKeyContext
+{
+    public DbSet<PlanItem> PlanItems => Set<PlanItem>();
+    public DbSet<SearchWord> SearchWords => Set<SearchWord>();
+    public DbSet<SilpoSecret> SilpoSecrets => Set<SilpoSecret>();
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        base.OnModelCreating(builder);
+        builder.Entity<PlanItem>(item =>
+        {
+            item.HasKey(x => new { x.UserId, x.RecipeId });
+            item.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+        builder.Entity<SearchWord>(word =>
+        {
+            word.HasKey(x => new { x.UserId, x.ProviderId, x.Ingredient });
+            word.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+    }
+}

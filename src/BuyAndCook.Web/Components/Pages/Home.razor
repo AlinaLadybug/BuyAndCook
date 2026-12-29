@@ -1,8 +1,13 @@
 ﻿@page "/"
+@attribute [Authorize]
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Application.Models.Metro
 @using BuyAndCook.Application.Services
 @using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Silpo
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
 @using System.Globalization
 @using System.Linq
 @inject IRecipeProvider RecipeProvider
@@ -10,7 +15,8 @@
 @inject IGroceryProviderRegistry GroceryProviderRegistry
 @inject IExternalLinkService ExternalLinkService
 @inject IClipboardService ClipboardService
-@inject IMealPlanRepository MealPlanRepository
+@inject UserStore UserData
+@inject AuthenticationStateProvider Authentication
 @inject IMetroCartService MetroCartService
 @inject MetroApiSettings MetroApiSettings
 @inject NavigationManager NavigationManager
@@ -25,6 +31,10 @@
             <p class="subtitle">Curated Cookpad-inspired recipes for a fast, practical weekly menu.</p>
         </div>
         <div class="hero-chip">MVP</div>
+        <form method="post" action="/account/logout" data-enhance="false">
+            <AntiforgeryToken />
+            <button class="btn outline" lang="uk">Вийти</button>
+        </form>
     </header>
 
     @if (_isInteractive)
@@ -256,20 +266,15 @@
     private string _mealPlanError = string.Empty;
     private bool _isInteractive;
     private MetroCart? _metroCart;
+    private string _userId = string.Empty;
 
     protected override async Task OnInitializedAsync()
     {
         var recipes = await RecipeProvider.GetRecipesAsync();
         _recipes = recipes.ToList();
-        var mealPlan = await MealPlanRepository.GetMealPlanAsync();
-        foreach (var item in mealPlan)
-        {
-            if (!string.IsNullOrWhiteSpace(item.RecipeId))
-            {
-                _selectedIds.Add(item.RecipeId);
-            }
-        }
-
+        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
+        // A recipe can leave the dataset; its plan entry is then ignored.
+        _selectedIds.UnionWith((await UserData.GetPlanAsync(_userId)).Intersect(_recipes.Select(recipe => recipe.Id)));
     }
 
     protected override Task OnAfterRenderAsync(bool firstRender)
@@ -290,11 +295,8 @@
             return;
         }
 
-        if (_selectedIds.Contains(id))
-        {
-            _selectedIds.Remove(id);
-        }
-        else
+        var add = !_selectedIds.Remove(id);
+        if (add)
         {
             _selectedIds.Add(id);
         }
@@ -302,7 +304,7 @@
         _mealPlanError = string.Empty;
         try
         {
-            await SaveMealPlanAsync();
+            await (add ? UserData.AddToPlanAsync(_userId, id) : UserData.RemoveFromPlanAsync(_userId, id));
         }
         catch (Exception ex)
         {
@@ -327,15 +329,7 @@
         UpdateMetroExport();
     }
 
-    private static string FormatIngredient(Ingredient ingredient)
-    {
-        if (string.IsNullOrWhiteSpace(ingredient.Unit))
-        {
-            return $"{ingredient.Quantity} {ingredient.Name}".Trim();
-        }
-
-        return $"{ingredient.Quantity} {ingredient.Unit} {ingredient.Name}".Trim();
-    }
+    private static string FormatIngredient(Ingredient ingredient) => ingredient.ToString();
 
     private string GetToggleLabel(string id) => _selectedIds.Contains(id) ? "Remove" : "Add to plan";
 
@@ -554,24 +548,5 @@
         }
 
         await ClipboardService.SetTextAsync(MetroApiSettings.BasketUrl);
-    }
-
-    private Task SaveMealPlanAsync()
-    {
-        if (_recipes == null)
-        {
-            return Task.CompletedTask;
-        }
-
-        var planItems = _recipes
-            .Where(recipe => _selectedIds.Contains(recipe.Id))
-            .Select((recipe, index) => new MealPlanItem
-            {
-                RecipeId = recipe.Id,
-                SortOrder = index
-            })
-            .ToList();
-
-        return MealPlanRepository.SaveMealPlanAsync(planItems);
     }
 }

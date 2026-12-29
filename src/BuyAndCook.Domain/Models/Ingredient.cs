@@ -19,6 +19,12 @@ namespace BuyAndCook.Domain.Models
 
         public override string ToString()
         {
+            // 0 means the amount is unknown: show only the unit ("за смаком сіль").
+            if (Quantity <= 0)
+            {
+                return $"{Unit} {Name}".Trim();
+            }
+
             if (string.IsNullOrWhiteSpace(Unit))
             {
                 return $"{Quantity} {Name}".Trim();

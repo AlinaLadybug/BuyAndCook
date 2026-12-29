@@ -1,8 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace BuyAndCook.Web.Silpo;
@@ -17,11 +15,11 @@ public static class SilpoSignInEndpoints
         var protector = app.Services.GetRequiredService<IDataProtectionProvider>()
             .CreateProtector("BuyAndCook.Silpo.SignIn.v1").ToTimeLimitedDataProtector();
 
-        app.MapGet("/silpo/connect", async (HttpContext context, SilpoOAuth oauth, SilpoMcpSettings settings, ILoggerFactory loggers) =>
+        app.MapGet("/silpo/connect", async (HttpContext context, SilpoOAuth oauth, SilpoTokenStore store, SilpoMcpSettings settings, ILoggerFactory loggers) =>
         {
             if (useStub)
             {
-                await SignInAsync(context, UserId(context.User) ?? NewUserId());
+                store.SetStubConnected(UserId(context.User)!, true);
                 return Results.Redirect("/silpo");
             }
 
@@ -40,7 +38,7 @@ public static class SilpoSignInEndpoints
                 loggers.CreateLogger("Silpo").LogWarning("Silpo sign-in could not start: {Status}", ex.StatusCode);
                 return Results.Redirect("/silpo?error=unavailable");
             }
-        });
+        }).RequireAuthorization();
 
         app.MapGet(CallbackPath, async (HttpContext context, SilpoOAuth oauth, ILoggerFactory loggers, string? code, string? state, string? iss) =>
         {
@@ -54,13 +52,11 @@ public static class SilpoSignInEndpoints
             try
             {
                 var attempt = JsonSerializer.Deserialize<SilpoSignInAttempt>(protector.Unprotect(cookie))!;
-                var userId = UserId(context.User) ?? NewUserId();
-                if (!await oauth.CompleteAsync(userId, attempt, code, state, iss, context.RequestAborted))
+                if (!await oauth.CompleteAsync(UserId(context.User)!, attempt, code, state, iss, context.RequestAborted))
                 {
                     return Results.Redirect("/silpo?error=failed");
                 }
 
-                await SignInAsync(context, userId);
                 return Results.Redirect("/silpo");
             }
             catch (System.Security.Cryptography.CryptographicException)
@@ -72,9 +68,9 @@ public static class SilpoSignInEndpoints
                 loggers.CreateLogger("Silpo").LogWarning("Silpo sign-in could not finish: {Status}", ex.StatusCode);
                 return Results.Redirect("/silpo?error=unavailable");
             }
-        });
+        }).RequireAuthorization();
 
-        app.MapPost("/silpo/disconnect", async (HttpContext context, IAntiforgery antiforgery, SilpoOAuth oauth) =>
+        app.MapPost("/silpo/disconnect", async (HttpContext context, IAntiforgery antiforgery, SilpoOAuth oauth, SilpoTokenStore store) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
             {
@@ -82,26 +78,20 @@ public static class SilpoSignInEndpoints
             }
 
             // The stub must not touch real tokens.
-            if (!useStub && UserId(context.User) is { } userId)
+            if (useStub)
             {
-                await oauth.DisconnectAsync(userId, context.RequestAborted);
+                store.SetStubConnected(UserId(context.User)!, false);
+            }
+            else
+            {
+                await oauth.DisconnectAsync(UserId(context.User)!, context.RequestAborted);
             }
 
-            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Redirect("/silpo");
-        });
+        }).RequireAuthorization();
     }
 
     public static string? UserId(ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier);
-
-    private static string NewUserId() => Guid.NewGuid().ToString("N");
-
-    private static Task SignInAsync(HttpContext context, string userId) => context.SignInAsync(
-        CookieAuthenticationDefaults.AuthenticationScheme,
-        new ClaimsPrincipal(new ClaimsIdentity(
-            new[] { new Claim(ClaimTypes.NameIdentifier, userId) },
-            CookieAuthenticationDefaults.AuthenticationScheme)),
-        new AuthenticationProperties { IsPersistent = true });
 
     private static CookieOptions AttemptCookieOptions(HttpContext context) => new()
     {

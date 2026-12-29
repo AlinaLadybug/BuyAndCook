@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Domain.Models;
-using BuyAndCook.Infrastructure.Persistence;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -14,17 +12,15 @@ using Microsoft.Extensions.Logging;
 namespace BuyAndCook.Web.Tests;
 
 /// <summary>The real OAuth and MCP clients over HTTP against a local server, from sign-in to a filled cart.</summary>
-public sealed class SilpoWireTests : IAsyncLifetime, IDatabasePathProvider
+public sealed class SilpoWireTests : IAsyncLifetime
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"silpo-{Guid.NewGuid():N}.db");
+    private readonly TestDatabase _database = new();
     private readonly ConcurrentBag<string> _userAgents = new();
     private readonly StubSilpoMcp _store = new();
     private WebApplication _server = null!;
     private string _validToken = "";
     private int _issued;
     private int _refused;
-
-    public string GetDatabasePath() => _path;
 
     public async Task InitializeAsync()
     {
@@ -84,8 +80,7 @@ public sealed class SilpoWireTests : IAsyncLifetime, IDatabasePathProvider
     public async Task DisposeAsync()
     {
         await _server.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        File.Delete(_path);
+        _database.Dispose();
     }
 
     [Fact]
@@ -93,7 +88,7 @@ public sealed class SilpoWireTests : IAsyncLifetime, IDatabasePathProvider
     {
         var url = _server.Urls.Single();
         var settings = new SilpoMcpSettings { ServerUrl = url };
-        var oauth = new SilpoOAuth(new HttpClient(), settings, new SilpoTokenStore(new SqliteConnectionFactory(this), new EphemeralDataProtectionProvider()));
+        var oauth = new SilpoOAuth(new HttpClient(), settings, new SilpoTokenStore(_database, new EphemeralDataProtectionProvider()));
         var shop = new SilpoShop(new SilpoMcp(new HttpClient(), settings, oauth));
 
         var (_, attempt) = await oauth.StartAsync("http://localhost/silpo/callback", default);
