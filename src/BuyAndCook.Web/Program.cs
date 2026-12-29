@@ -1,4 +1,5 @@
 using BuyAndCook.Application.Abstractions;
+using BuyAndCook.Web.Api;
 using BuyAndCook.Application.Models.Metro;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Infrastructure.Integrations;
@@ -36,10 +37,12 @@ var silpoSettings = builder.Configuration.GetSection("SilpoMcp").Get<SilpoMcpSet
 silpoSettings.UseStub &= builder.Environment.IsDevelopment();
 builder.Services.AddSingleton(silpoSettings);
 builder.Services.AddDataProtection().SetApplicationName("BuyAndCook").PersistKeysToDbContext<AppDbContext>();
-builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies();
+builder.AddApi();
+builder.Services.AddAuthentication().AddIdentityCookies();
 builder.Services.AddIdentityCore<IdentityUser>(options => options.User.RequireUniqueEmail = true)
     .AddEntityFrameworkStores<AppDbContext>()
-    .AddSignInManager();
+    .AddSignInManager()
+    .AddApiEndpoints();
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = "buyandcook-user";
@@ -77,6 +80,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseApi();
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -84,6 +88,7 @@ app.UseAntiforgery();
 
 app.MapStaticAssets();
 app.MapAccount();
+app.MapApi(silpoSettings.UseStub);
 app.MapSilpoSignIn(silpoSettings.UseStub);
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
