@@ -24,7 +24,7 @@ namespace BuyAndCook.Web.Services
                 return _databasePath;
             }
 
-            return Path.Combine(_environment.ContentRootPath, "App_Data", "buyandcook.db");
+            return Path.Combine(_environment.ContentRootPath, "App_Data", "buyandcook-web.db");
         }
     }
 }

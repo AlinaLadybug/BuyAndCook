@@ -95,9 +95,13 @@ public static class IngredientNeeds
             var rule = FindRule(item.Name);
             var (amount, pieces) = ToBase(item, rule);
             return (item, rule, amount, pieces);
-        });
+        }).ToList();
+
+        // Different names can share a rule ("Сіль", "Сіль морська"): an unknown amount must not add a second line.
+        var quantified = parsed.Where(entry => entry.item.Quantity > 0).Select(entry => entry.rule.Key).ToHashSet();
 
         return parsed
+            .Where(entry => entry.item.Quantity > 0 || !quantified.Contains(entry.rule.Key))
             .GroupBy(entry => (entry.rule.Key, entry.pieces, known: entry.amount.HasValue))
             .Select(group =>
             {
@@ -169,5 +173,5 @@ public static class IngredientNeeds
     }
 
     private static string FormatAmount(Ingredient item) =>
-        $"{item.Quantity.ToString("0.##", CultureInfo.GetCultureInfo("uk-UA"))} {item.Unit}".Trim();
+        item.Quantity <= 0 ? item.Unit : $"{item.Quantity.ToString("0.##", CultureInfo.GetCultureInfo("uk-UA"))} {item.Unit}".Trim();
 }

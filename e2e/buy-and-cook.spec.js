@@ -1,8 +1,8 @@
 const { test, expect } = require('@playwright/test');
+const { register } = require('./account');
 
 test('builds a meal plan and generates a shopping list', async ({ page }) => {
-  await page.goto('/');
-  await page.waitForSelector('[data-testid=\"interactive-ready\"]', { state: 'attached' });
+  await register(page);
 
   await expect(page.getByRole('heading', { name: 'Recipes' })).toBeVisible();
   const cards = page.locator('.card');

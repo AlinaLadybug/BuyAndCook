@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { register } = require('./account');
 
 test.skip(process.env.SILPO_API_STUB !== 'true', 'The cart flow writes to a real cart; it only runs on the stub');
 
@@ -6,8 +7,7 @@ const row = (page, name) => page.getByTestId('silpo-row').filter({ has: page.loc
 
 test('recipe to Silpo cart', async ({ page }) => {
   page.setDefaultTimeout(10000);
-  await page.goto('/');
-  await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+  await register(page);
   const plov = page.locator('.card').filter({ hasText: 'Плов' });
   if (await plov.getByRole('button', { name: 'Add to plan' }).count()) {
     await plov.getByRole('button', { name: 'Add to plan' }).click();
@@ -61,6 +61,13 @@ test('recipe to Silpo cart', async ({ page }) => {
   await page.reload();
   await expect(row(page, 'Рис')).toContainText('Уже в кошику: 3');
 
+  // Disconnecting Silpo keeps the BuyAndCook sign-in and the plan.
   await page.getByRole('button', { name: 'Відключити акаунт Сільпо' }).click();
   await expect(page.getByRole('link', { name: 'Увійти в Сільпо' })).toBeVisible();
+  await page.goto('/');
+  await expect(page.locator('.plan')).toContainText('Плов');
+  await page.getByRole('button', { name: 'Вийти' }).click();
+  await expect(page.getByRole('heading', { name: 'Вхід у BuyAndCook' })).toBeVisible();
+  await page.goto('/silpo');
+  await expect(page).toHaveURL(/\/login/);
 });

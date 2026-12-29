@@ -34,7 +34,11 @@ namespace BuyAndCook.Application.Services
                 }
             }
 
-            return combinedIngredients.Values.ToList();
+            // An unknown amount (0) is covered by a known amount of the same ingredient.
+            var known = new HashSet<string>(
+                combinedIngredients.Values.Where(item => item.Quantity > 0).Select(item => item.Name),
+                StringComparer.OrdinalIgnoreCase);
+            return combinedIngredients.Values.Where(item => item.Quantity > 0 || !known.Contains(item.Name)).ToList();
         }
 
         public string FormatShoppingList(List<Ingredient> ingredients)

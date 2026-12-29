@@ -1,6 +1,7 @@
 using System.Text.Json;
-using BuyAndCook.Infrastructure.Persistence;
+using BuyAndCook.Web.Data;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
 
 namespace BuyAndCook.Web.Silpo;
 
@@ -9,14 +10,13 @@ public sealed record SilpoTokens(string ClientId, string AccessToken, string? Re
 /// <summary>Encrypted at rest, one row per user. Only the server reads it.</summary>
 public sealed class SilpoTokenStore
 {
-    private readonly SqliteConnectionFactory _connections;
+    private readonly IDbContextFactory<AppDbContext> _contexts;
     private readonly IDataProtector _protector;
 
-    public SilpoTokenStore(SqliteConnectionFactory connections, IDataProtectionProvider protection)
+    public SilpoTokenStore(IDbContextFactory<AppDbContext> contexts, IDataProtectionProvider protection)
     {
-        _connections = connections;
+        _contexts = contexts;
         _protector = protection.CreateProtector("BuyAndCook.Silpo.Tokens.v1");
-        Execute("CREATE TABLE IF NOT EXISTS silpo_secret (id TEXT PRIMARY KEY, payload TEXT NOT NULL)");
     }
 
     public SilpoTokens? GetTokens(string userId) =>
@@ -24,8 +24,22 @@ public sealed class SilpoTokenStore
 
     public void SaveTokens(string userId, SilpoTokens tokens) => Save("user:" + userId, JsonSerializer.Serialize(tokens));
 
-    public void DeleteTokens(string userId) =>
-        Execute("DELETE FROM silpo_secret WHERE id = $id", ("$id", "user:" + userId));
+    public void DeleteTokens(string userId) => Delete("user:" + userId);
+
+    // The stub has its own marker so that it never touches real tokens.
+    public bool IsStubConnected(string userId) => Get("stub:" + userId) != null;
+
+    public void SetStubConnected(string userId, bool connected)
+    {
+        if (connected)
+        {
+            Save("stub:" + userId, "");
+        }
+        else
+        {
+            Delete("stub:" + userId);
+        }
+    }
 
     public string? GetClientId(string redirectUri) => Get("client:" + redirectUri);
 
@@ -33,18 +47,15 @@ public sealed class SilpoTokenStore
 
     private string? Get(string id)
     {
-        using var connection = _connections.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT payload FROM silpo_secret WHERE id = $id";
-        command.Parameters.AddWithValue("$id", id);
-        if (command.ExecuteScalar() is not string payload)
+        using var db = _contexts.CreateDbContext();
+        if (db.SilpoSecrets.Find(id) is not { } secret)
         {
             return null;
         }
 
         try
         {
-            return _protector.Unprotect(payload);
+            return _protector.Unprotect(secret.Payload);
         }
         catch (System.Security.Cryptography.CryptographicException)
         {
@@ -53,21 +64,25 @@ public sealed class SilpoTokenStore
         }
     }
 
-    private void Save(string id, string value) => Execute(
-        "INSERT INTO silpo_secret (id, payload) VALUES ($id, $payload) ON CONFLICT(id) DO UPDATE SET payload = $payload",
-        ("$id", id),
-        ("$payload", _protector.Protect(value)));
-
-    private void Execute(string sql, params (string Name, string Value)[] parameters)
+    private void Save(string id, string value)
     {
-        using var connection = _connections.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
+        using var db = _contexts.CreateDbContext();
+        var payload = _protector.Protect(value);
+        if (db.SilpoSecrets.Find(id) is { } secret)
         {
-            command.Parameters.AddWithValue(name, value);
+            secret.Payload = payload;
+        }
+        else
+        {
+            db.SilpoSecrets.Add(new SilpoSecret { Id = id, Payload = payload });
         }
 
-        command.ExecuteNonQuery();
+        db.SaveChanges();
+    }
+
+    private void Delete(string id)
+    {
+        using var db = _contexts.CreateDbContext();
+        db.SilpoSecrets.Where(secret => secret.Id == id).ExecuteDelete();
     }
 }
