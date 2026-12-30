@@ -27,6 +27,14 @@ if (isolateDb && process.env.TEST_WORKER_INDEX === undefined && fs.existsSync(e2
   fs.rmSync(e2eDbPath);
 }
 
+// Extra engines on request: E2E_BROWSERS=webkit,firefox,iphone (needs `npx playwright install webkit firefox`).
+const extraBrowsers = { webkit: 'Desktop Safari', firefox: 'Desktop Firefox', iphone: 'iPhone 13' };
+const extraProjects = (process.env.E2E_BROWSERS || '').split(',').map((name) => name.trim()).filter(Boolean)
+  .map((name) => {
+    if (!extraBrowsers[name]) throw new Error(`E2E_BROWSERS: unknown browser "${name}"`);
+    return { name, use: { ...devices[extraBrowsers[name]] } };
+  });
+
 module.exports = defineConfig({
   testDir: './e2e',
   timeout: 60 * 1000,
@@ -43,7 +51,8 @@ module.exports = defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] }
-    }
+    },
+    ...extraProjects
   ],
   webServer: {
     command: 'dotnet run --project src/BuyAndCook.Web/BuyAndCook.Web.csproj --urls ' + baseURL + ' ' + webServerArgs,

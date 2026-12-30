@@ -225,7 +225,12 @@ for (const width of [320, 1440]) {
     }, { intervals: [100], timeout: 20000 }).toBe(true);
     await expectCard(page);
     await page.getByLabel('Страва або продукт').focus();
-    await page.evaluate(() => window.scrollTo(0, 600));
+    // Firefox scrolls to the focused field a moment later, which can undo this: repeat until it holds.
+    await expect(async () => {
+      await page.evaluate(() => window.scrollTo(0, 600));
+      await page.waitForTimeout(200);
+      expect(await page.evaluate(() => window.scrollY)).toBe(600);
+    }).toPass();
 
     const button = dialog(page).getByRole('button', { name: 'Спробувати ще раз' });
     await expect.poll(async () => {

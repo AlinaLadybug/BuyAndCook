@@ -15,4 +15,9 @@ async function signUp(page) {
   return account;
 }
 
-module.exports = { register, signUp };
+// Safari does not focus a button on click. Where a test then looks at the focus, WebKit presses it by keyboard.
+const activate = (button) => button.page().context().browser().browserType().name() === 'webkit'
+  ? button.press('Enter')
+  : button.click();
+
+module.exports = { register, signUp, activate };

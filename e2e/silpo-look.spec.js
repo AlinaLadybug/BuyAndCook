@@ -33,10 +33,12 @@ const ownSelect = async (select) => {
 
 // Tabs forward to the tab bar; nothing focused on the way may lie under a fixed bar.
 async function expectFocusClear(page, state) {
+  // Safari's Tab passes links by; Option+Tab visits them.
+  const tab = page.context().browser().browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
   await page.evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
   const covered = [];
   for (let step = 0; step < 300; step++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tab);
     const focus = await page.evaluate(() => {
       const el = document.activeElement;
       if (el.closest('.ui-tabbar')) return { end: true };

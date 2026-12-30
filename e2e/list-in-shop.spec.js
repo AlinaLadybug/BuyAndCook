@@ -151,7 +151,7 @@ test('forgets the ticks of a day taken off the list, however it is taken off', a
   await listDay();
 });
 
-test('groups the list, remembers the view and works from the keyboard', async ({ page }) => {
+test('groups the list, remembers the view and works from the keyboard', async ({ page, browserName }) => {
   await register(page);
   await add(page, 'Борщ', 'Плов', 'Сирники', 'Млинці', 'Грецький салат');
   await openList(page);
@@ -170,7 +170,10 @@ test('groups the list, remembers the view and works from the keyboard', async ({
   await expect(salt.locator('details')).toHaveAttribute('open', '');
 
   await expect(tick(page, 'Морква')).toHaveAccessibleDescription('450 г');
-  await list(page).locator('label', { hasText: 'Морква' }).click({ button: 'right', clickCount: 2 });
+  const label = list(page).locator('label', { hasText: 'Морква' });
+  // Playwright's WebKit keeps the context menu open and swallows the next click: send the press alone there.
+  if (browserName === 'webkit') await label.dispatchEvent('mousedown', { button: 2, detail: 2 });
+  else await label.click({ button: 'right', clickCount: 2 });
   await tick(page, 'Морква').focus();
   await page.keyboard.press('Space');
   await expect(tick(page, 'Морква')).toBeChecked();
@@ -213,8 +216,18 @@ test('a blocked localStorage breaks nothing', async ({ page }) => {
   await expect(tick(page, 'Морква')).toBeChecked();
 });
 
-test('copies the open lines, or shows them when the browser refuses', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('copies the open lines, or shows them when the browser refuses', async ({ page, context, browserName }) => {
+  // Safari lets a page copy only inside the click itself, and this button asks the server first.
+  test.fail(browserName === 'webkit', 'Product defect: "Скопіювати" in the list never copies in WebKit');
+  // Only Chromium can grant the clipboard; elsewhere keep what the real call managed to write.
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  } else {
+    await page.addInitScript(() => {
+      const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = (text) => write(text).then(() => { window.copied = text; });
+    });
+  }
   await register(page);
   await add(page, 'Борщ');
   await openList(page);
@@ -222,7 +235,7 @@ test('copies the open lines, or shows them when the browser refuses', async ({ p
   await expect(tick(page, 'Морква')).toBeChecked();
   const copy = view(page, 'Скопіювати');
   const copied = listPanel(page).getByRole('status').filter({ hasText: 'Список скопійовано.' });
-  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  const clipboard = () => page.evaluate((read) => read ? navigator.clipboard.readText() : window.copied, browserName === 'chromium');
   const [open] = await remaining(page);
 
   await copy.press('Enter');
@@ -252,7 +265,7 @@ test('copies the open lines, or shows them when the browser refuses', async ({ p
   await expect(listPanel(page)).toContainText('Браузер не дав скопіювати.');
 });
 
-test('prints the list and nothing else, over several pages when long', async ({ page }) => {
+test('prints the list and nothing else, over several pages when long', async ({ page, browserName }, info) => {
   await page.addInitScript(() => { window.print = () => { window.printed = (window.printed || 0) + 1; }; });
   await register(page);
   // Nothing to copy or print while there is no list.
@@ -282,6 +295,10 @@ test('prints the list and nothing else, over several pages when long', async ({ 
   const box = (name) => list(page).locator(".ui-tick", { hasText: name }).evaluate((el) => getComputedStyle(el, '::before').content);
   expect(await box('Морква')).toBe('"✓"');
   expect(await box('Цибуля')).toBe('""');
+  if (browserName !== 'chromium') {
+    info.annotations.push({ type: 'not checked', description: 'the number of sheets: page.pdf exists only in Chromium' });
+    return;
+  }
   const short = await pages();
 
   await page.emulateMedia({ media: 'screen' });
