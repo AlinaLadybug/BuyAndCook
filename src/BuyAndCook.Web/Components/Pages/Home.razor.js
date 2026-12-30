@@ -86,6 +86,17 @@ export function focusCard(grid, index) {
     card.querySelector('.ui-card-name').scrollIntoView({ block: 'nearest' });
 }
 
+// The call may come late: whoever has moved on from the pressed button keeps the focus.
+export function focusInstead(button, target) {
+    const active = document.activeElement;
+    if (active === button || active === document.body) target?.focus();
+}
+
+// An empty select here is the older answer: put the newer choice back.
+export function restoreChoice(select, value) {
+    if (select?.value === '') select.value = value;
+}
+
 // When the hero appears or disappears, the search field must not jump out of view.
 export function keepInView(element) {
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView({ block: 'start' });

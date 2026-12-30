@@ -1,0 +1,160 @@
+@page "/menus"
+@layout ShopLayout
+@* Static: the search is a plain form that works without a circuit. *@
+@attribute [ExcludeFromInteractiveRouting]
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Components
+@using BuyAndCook.Web.Services
+@using System.Globalization
+@inject IMenuProvider MenuProvider
+@inject IRecipeProvider RecipeProvider
+@inject NavigationManager Navigation
+@inject ILogger<MenusPage> Logger
+
+<PageTitle>Готові меню · BuyAndCook</PageTitle>
+
+<MenuFrame ReturnUrl="@(Query.Length == 0 ? "/menus" : $"/menus?q={Uri.EscapeDataString(Query)}")">
+    <div class="ui-finder">
+        <h1 class="ui-display">Готові меню</h1>
+    </div>
+
+    @if (_menus == null)
+    {
+        <div class="ui-empty">
+            <p role="alert">Не вдалося завантажити меню.</p>
+            <a class="ui-btn ui-btn-outline" href="@(new Uri(Navigation.Uri).PathAndQuery)">Спробувати ще</a>
+        </div>
+    }
+    else if (_menus.Count == 0)
+    {
+        <div class="ui-empty">
+            <p>Готових меню поки немає.</p>
+            <a class="ui-link" href="/">До рецептів</a>
+        </div>
+    }
+    else
+    {
+        var query = Query;
+        var found = _menus.Where(menu => Matches(menu, query)).ToList();
+
+        <form class="ui-menu-search" method="get" action="/menus" role="search">
+            <label class="ui-label">Назва, тема, автор або страва
+                <input class="ui-input" type="search" name="q" value="@query" maxlength="@MaxQuery" autocomplete="off" enterkeyhint="search" />
+            </label>
+            <button class="ui-btn ui-btn-lime">Шукати</button>
+        </form>
+
+        @if (found.Count == 0)
+        {
+            <div class="ui-empty">
+                <p>Нічого не знайшли за запитом «@query»</p>
+                <p class="ui-muted">Зміни запит або очисти пошук.</p>
+                <a class="ui-btn ui-btn-outline" href="/menus">Очистити пошук</a>
+            </div>
+        }
+        else
+        {
+            <p class="ui-muted">Знайдено @found.Count меню</p>
+            @if (query.Length > 0)
+            {
+                <a class="ui-link" href="/menus">Очистити пошук</a>
+            }
+            <ul class="ui-menus">
+                @foreach (var menu in found)
+                {
+                    var photos = Recipes(menu).OrderBy(recipe => string.IsNullOrWhiteSpace(recipe.ImageUrl)).Take(3).ToList();
+                    <li class="ui-menu-card">
+                        <span class="ui-menu-photos" aria-hidden="true">
+                            @if (photos.Count == 0)
+                            {
+                                <span class="ui-photo"><span class="ui-letter">@StringInfo.GetNextTextElement(menu.Title)</span></span>
+                            }
+                            @foreach (var recipe in photos)
+                            {
+                                <span class="ui-photo">
+                                    @if (string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                                    {
+                                        <span class="ui-letter">@recipe.Name.FirstOrDefault()</span>
+                                    }
+                                    else
+                                    {
+                                        <img src="@recipe.ImageUrl" alt="" loading="lazy" />
+                                    }
+                                </span>
+                            }
+                        </span>
+                        <h2><a href="@($"/menus/{Uri.EscapeDataString(menu.Id)}")">@menu.Title</a></h2>
+                        @if (menu.Topics.Count > 0)
+                        {
+                            <p class="ui-muted">@string.Join(", ", menu.Topics)</p>
+                        }
+                        <p class="ui-muted">@DishCount(menu.Dishes.Count)</p>
+                    </li>
+                }
+            </ul>
+        }
+    }
+</MenuFrame>
+
+@code {
+    [SupplyParameterFromQuery] private string? Q { get; set; }
+
+    private IReadOnlyList<Menu>? _menus; // null: loading failed
+    private Dictionary<string, Recipe> _recipes = new();
+
+    private const int MaxQuery = 200;
+
+    // Cut here too: a longer one in the address would make the sign-in address too long for the server.
+    private string Query
+    {
+        get
+        {
+            var query = Q?.Trim() ?? "";
+            if (query.Length <= MaxQuery)
+            {
+                return query;
+            }
+
+            // Never half of a surrogate pair.
+            return query[..(char.IsHighSurrogate(query[MaxQuery - 1]) ? MaxQuery - 1 : MaxQuery)].TrimEnd();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _recipes = (await RecipeProvider.GetRecipesAsync()).DistinctBy(recipe => recipe.Id).ToDictionary(recipe => recipe.Id);
+            _menus = await MenuProvider.GetMenusAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Menu loading failed");
+        }
+    }
+
+    private IEnumerable<Recipe> Recipes(Menu menu)
+    {
+        foreach (var dish in menu.Dishes)
+        {
+            if (_recipes.TryGetValue(dish.RecipeId, out var recipe))
+            {
+                yield return recipe;
+            }
+        }
+    }
+
+    // Ordinal case folding covers the Ukrainian letters too.
+    private bool Matches(Menu menu, string query) => query.Length == 0
+        || Recipes(menu).Select(recipe => recipe.Name)
+            .Concat(menu.Topics).Append(menu.Title).Append(menu.Author)
+            .Any(text => SearchText.Plain(text).Contains(SearchText.Plain(query), StringComparison.OrdinalIgnoreCase));
+
+    private static string DishCount(int count) => $"{count} " + (count % 10, count % 100) switch
+    {
+        (1, not 11) => "страва",
+        (>= 2 and <= 4, < 12 or > 14) => "страви",
+        _ => "страв"
+    };
+}

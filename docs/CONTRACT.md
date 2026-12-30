@@ -9,11 +9,29 @@ Path: `artifacts/recipes.json` (gitignored; the repo is public, never commit rec
 ```
 - `id`: from the source's own id, never the array index.
 - `author`: optional string (may be absent or null), here and in the API response.
+- `servings`: optional integer 1..100, only from a count of portions or persons; a range takes the upper bound. Pieces, weights and the like are left out, never guessed.
+- `totalMinutes`: optional integer 1..10080, the source's cooking time; a range takes the upper bound.
+- To add these three fields to an existing dataset without changing anything else: `python tools/recipe-import/update.py recipes.json recipes.new.json`.
 - `quantity`: number. `½` = 0.5; a range takes the upper bound; unknown amount = 0.
 - `unit`: `г кг мл л ч. л. ст. л. шт зубчик щіпка`, `за смаком`, or a passthrough (`пучок`, `банка`, `головка`, `пакетик`, `мг`). `склянка` = 250 `мл` for liquids, grams for dry goods.
 - `name`: nominative, capitalised, no preparation notes ("Олія", not "олії").
 - Lines that cannot be parsed are never dropped silently: print them.
 - quantity 0: show only the unit; the shopping list merges an unknown amount into a known one of the same name.
+
+### menus (optional)
+Curated weekly menus without dates, next to `recipes` in the same file; missing means no menus.
+
+```json
+{ "recipes": [ … ], "menus": [ { "id": "home-week", "title": "Домашній тиждень", "author": "BuyAndCook", "topics": ["Для родини"],
+  "dishes": [ { "day": 1, "meal": "dinner", "recipeId": "src-123" } ] } ] }
+```
+- `id`: unique, at most 60 characters, `^[a-z0-9]+(-[a-z0-9]+)*$` (it goes into the address of the menu). `title`: string. `author`: optional string. `topics`: optional array of strings.
+- `day`: integer 1..7, Monday first. `meal`: `breakfast`, `lunch` or `dinner`. A week may be partly empty.
+- A recipe appears once in a menu.
+- The backend never fails on bad menu data: a menu without id, title or a `dishes` array, with a bad or repeated id, a dish with a bad day or meal and a repeated recipe are left out and logged by menu id.
+- A dish with an unknown `recipeId` stays, marked unavailable (the page says "Рецепт недоступний"), and is logged.
+- Menus keep the file order; dishes are ordered by day, then meal.
+- `validate.py` reports all of the above; `crawl.py` keeps the existing `menus` when it writes the file again.
 
 ## API (JSON, `/api`)
 Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: Bearer <accessToken>`.
@@ -29,7 +47,7 @@ Creating a two-factor key through `/api/auth/manage/2fa` changes the account's s
 | POST /api/auth/refresh | no | {refreshToken} | 200, same as login |
 | DELETE /api/account | yes | | 204 |
 | GET /api/recipes | no | | 200 [{id,name,imageUrl,ingredientCount}] |
-| GET /api/recipes/{id} | no | | 200 full recipe as above, `steps` empty unless signed in (bearer or website cookie); 401 rejected token; 404 |
+| GET /api/recipes/{id} | no | | 200 full recipe as above (`servings` and `totalMinutes` are null when the dataset has none), `steps` empty unless signed in (bearer or website cookie); 401 rejected token; 404 |
 | GET /api/plan | yes | | 200 {recipeIds:[]} |
 | PUT /api/plan/{recipeId} | yes | | 204; 404 unknown |
 | DELETE /api/plan/{recipeId} | yes | | 204 |

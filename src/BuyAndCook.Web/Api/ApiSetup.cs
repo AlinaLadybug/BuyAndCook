@@ -22,7 +22,6 @@ public static class ApiSetup
         <title>Новий пароль · BuyAndCook</title>
         <link rel="stylesheet" href="/app.css">
         <link rel="stylesheet" href="/ui.css">
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geologica:wght@300;400;600&display=swap">
         </head>
         <body>
         <div class="ui">

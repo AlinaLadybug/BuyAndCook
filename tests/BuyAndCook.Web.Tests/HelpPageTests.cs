@@ -39,7 +39,7 @@ public sealed class HelpPageTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
-        foreach (var heading in new[] { "Як знайти рецепт", "Коли потрібен акаунт", "План і календар", "Список покупок", "Кошик Сільпо", "Звідки рецепти" })
+        foreach (var heading in new[] { "Як знайти рецепт", "Готові меню", "Коли потрібен акаунт", "План і календар", "Список покупок", "Кошик Сільпо", "Звідки рецепти" })
         {
             Assert.Matches($"<h2[^>]*>{heading}</h2>", html);
         }

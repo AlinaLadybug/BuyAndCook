@@ -21,7 +21,9 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddSingleton<IRecipeDataSource, WebRecipeDataSource>();
-builder.Services.AddSingleton<IRecipeProvider, RecipeDataService>();
+builder.Services.AddSingleton<RecipeDataService>();
+builder.Services.AddSingleton<IRecipeProvider>(sp => sp.GetRequiredService<RecipeDataService>());
+builder.Services.AddSingleton<IMenuProvider>(sp => sp.GetRequiredService<RecipeDataService>());
 builder.Services.AddSingleton<ShoppingListGenerator>();
 
 builder.Services.AddScoped<IExternalLinkService, WebExternalLinkService>();
