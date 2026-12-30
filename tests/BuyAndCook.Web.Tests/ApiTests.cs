@@ -3,9 +3,12 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using BuyAndCook.Application.Abstractions;
+using BuyAndCook.Infrastructure.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -89,6 +92,7 @@ public sealed class ApiTests : IDisposable
         Assert.True(first.TryGetProperty("imageUrl", out _));
         Assert.True(recipe.GetProperty("ingredients")[0].TryGetProperty("unit", out _));
         Assert.NotEqual("", recipe.GetProperty("sourceUrl").GetString());
+        Assert.Equal("Світлана Ярова", recipe.GetProperty("author").GetString());
         Assert.Equal(0, recipe.GetProperty("steps").GetArrayLength());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/recipes/nope")).StatusCode);
 
@@ -96,6 +100,29 @@ public sealed class ApiTests : IDisposable
         Assert.True(await StepsAsync(signedIn) > 0);
         Assert.Equal(0, await StepsAsync(client));
         Assert.True(await StepsAsync(signedIn) > 0);
+    }
+
+    [Fact]
+    public async Task Every_bundled_recipe_has_an_author()
+    {
+        var recipes = await _app.Services.GetRequiredService<IRecipeProvider>().GetRecipesAsync();
+
+        Assert.NotEmpty(recipes);
+        Assert.All(recipes, recipe => Assert.False(string.IsNullOrWhiteSpace(recipe.Author)));
+    }
+
+    [Fact]
+    public async Task A_recipe_without_an_author_still_loads()
+    {
+        var recipes = await new RecipeDataService(new NoAuthor()).GetRecipesAsync();
+
+        Assert.Null(Assert.Single(recipes).Author);
+    }
+
+    private sealed class NoAuthor : IRecipeDataSource
+    {
+        public Task<Stream> OpenStreamAsync() => Task.FromResult<Stream>(
+            new MemoryStream("""{ "recipes": [ { "id": "src-1", "name": "Борщ" } ] }"""u8.ToArray()));
     }
 
     [Fact]

@@ -41,6 +41,7 @@ public static class ApiEndpoints
                 Name = recipe.Name,
                 ImageUrl = recipe.ImageUrl,
                 SourceUrl = recipe.SourceUrl,
+                Author = recipe.Author,
                 Ingredients = recipe.Ingredients
             });
         });

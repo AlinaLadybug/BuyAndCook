@@ -5,6 +5,7 @@
       "name": "Борщ \"Наш\"",
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/13866129",
+      "author": "Інна",
       "ingredients": [
         { "name": "Вода", "quantity": 2, "unit": "л" },
         { "name": "Квасоля", "quantity": 500, "unit": "г" },
@@ -33,6 +34,7 @@
       "name": "Плов",
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/14521456",
+      "author": "Світлана Ярова",
       "ingredients": [
         { "name": "Свиняча підчеревина", "quantity": 800, "unit": "г" },
         { "name": "Цибуля", "quantity": 200, "unit": "г" },
@@ -57,6 +59,7 @@
       "name": "Сирники",
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/17150293",
+      "author": "Ольга Головко",
       "ingredients": [
         { "name": "Сир 5%", "quantity": 200, "unit": "г" },
         { "name": "Яйце", "quantity": 1, "unit": "шт" },
@@ -79,6 +82,7 @@
       "name": "Млинці на молоці (тоненькі млинці)",
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/16389217",
+      "author": "Anastasiia Kalina",
       "ingredients": [
         { "name": "Борошно", "quantity": 200, "unit": "г" },
         { "name": "Молоко", "quantity": 500, "unit": "мл" },
@@ -100,6 +104,7 @@
       "name": "Грецький салат",
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/25020130",
+      "author": "Rita Istomina",
       "ingredients": [
         { "name": "Помідори", "quantity": 3, "unit": "шт" },
         { "name": "Огірки", "quantity": 3, "unit": "шт" },
@@ -126,6 +131,7 @@
       "name": "Американське печиво",
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/24236789",
+      "author": "Oleksandrochka ta Ivasyk",
       "ingredients": [
         { "name": "Борошно", "quantity": 250, "unit": "г" },
         { "name": "Вершкове масло", "quantity": 140, "unit": "г" },
