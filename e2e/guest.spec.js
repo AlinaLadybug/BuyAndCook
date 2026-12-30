@@ -27,6 +27,64 @@ test('guest browses and searches recipes', async ({ page }) => {
   await expect(page.getByTestId('recipe-card')).toContainText(plov.name);
 });
 
+test('guest search by name or ingredient lives in the address', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await openHome(page);
+  const search = page.getByLabel('Страва або продукт');
+  const cards = page.getByTestId('recipe-card');
+  const query = 'свиняча підчеревина';
+  const address = (q) => expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(q);
+
+  // The first letter hides the hero and may move the page; nothing after it should.
+  await search.pressSequentially(query[0]);
+  await expect(page.getByTestId('hero')).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 100));
+  await search.pressSequentially(query.slice(1));
+  await address(query);
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText(plov.name); // found by ingredient
+  await expect(search).toHaveValue(query);
+  await expect(search).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(100);
+  expect(new URL(page.url()).pathname).toBe('/');
+
+  await page.reload();
+  await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+  await expect(search).toHaveValue(query);
+  await expect(cards).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Стерти пошук' }).click();
+  await address(null);
+  await expect(cards).toHaveCount(recipes.length);
+
+  await search.fill(plov.name);
+  await address(plov.name);
+  await page.getByRole('link', { name: 'Рецепти', exact: true }).filter({ visible: true }).click();
+  await address(null);
+  await expect(search).toHaveValue('');
+  await expect(cards).toHaveCount(recipes.length);
+
+  await search.fill('ананас');
+  const status = page.getByRole('status');
+  await expect(status).toContainText('Нічого не знайшли за запитом «ананас»');
+  await expect(status).toContainText('Перевір написання або спробуй інший продукт.');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(cards).toHaveCount(0);
+});
+
+test('a long plain dish of the day keeps its label inside the hero', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await openHome(page);
+  const hero = page.getByTestId('hero');
+  await hero.evaluate((el) => {
+    el.classList.add('ui-hero-plain');
+    el.querySelector('img')?.remove();
+    el.querySelector('h2').textContent = 'Дуже довга назва страви дня '.repeat(8);
+  });
+  const top = (locator) => locator.evaluate((el) => el.getBoundingClientRect().top);
+  expect(await top(hero.getByText('Страва дня', { exact: true }))).toBeGreaterThanOrEqual(await top(hero));
+});
+
 test('guest sees a recipe without the cooking steps', async ({ page }) => {
   await openHome(page);
   const panel = await openRecipe(page);
