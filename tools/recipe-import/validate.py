@@ -13,10 +13,13 @@ if len({r["id"] for r in recipes}) != len(recipes):
     errors.append("duplicate ids")
 for r in recipes:
     where = r.get("id")
-    if set(r) - {"author"} != {"id", "name", "imageUrl", "sourceUrl", "ingredients", "steps"}:
+    if set(r) - {"author", "servings", "totalMinutes"} != {"id", "name", "imageUrl", "sourceUrl", "ingredients", "steps"}:
         errors.append(f"{where}: wrong fields")
     if not isinstance(r.get("author"), (str, type(None))):
         errors.append(f"{where}: author is not a string")
+    for field, top in (("servings", 100), ("totalMinutes", 10080)):
+        if field in r and not (type(r[field]) is int and 1 <= r[field] <= top):
+            errors.append(f"{where}: {field} is not an integer 1..{top}")
     if not r["name"] or "/" in r["name"] or not r["ingredients"] or not r["steps"]:
         errors.append(f"{where}: bad name, or no ingredients or steps")
     if any(unicodedata.category(c) == "So" for c in r["name"]):

@@ -113,20 +113,31 @@ namespace BuyAndCook.Application.Services
                 {
                     (quantity, unit) = (quantity / 1000, unit == "г" ? "кг" : "л");
                 }
-                else if (quantity > 0 && CountedUnits.FirstOrDefault(forms => forms[0] == unit) is { } forms)
+                else if (quantity > 0)
                 {
                     // The form fits the number as it is shown: at most two decimals.
-                    var shown = Math.Round(quantity, 2, MidpointRounding.AwayFromZero);
-                    unit = forms[shown % 1 != 0 ? 3 : (shown % 10, shown % 100) switch
-                    {
-                        (1, not 11) => 0,
-                        ( >= 2 and <= 4, < 12 or > 14) => 1,
-                        _ => 2
-                    }];
+                    unit = UnitFor(unit, Math.Round(quantity, 2, MidpointRounding.AwayFromZero));
                 }
 
                 return new Ingredient(_name, (double)quantity, unit);
             }
+        }
+
+        /// <summary>The form of a counted unit that fits the number; any other unit as it is.</summary>
+        public static string UnitFor(string unit, decimal shown)
+        {
+            var lower = unit.Trim().ToLowerInvariant();
+            if (CountedUnits.FirstOrDefault(forms => forms.Contains(lower)) is not { } forms)
+            {
+                return unit;
+            }
+
+            return forms[shown % 1 != 0 ? 3 : (shown % 10, shown % 100) switch
+            {
+                (1, not 11) => 0,
+                ( >= 2 and <= 4, < 12 or > 14) => 1,
+                _ => 2
+            }];
         }
 
         public string FormatShoppingList(List<Ingredient> ingredients)
