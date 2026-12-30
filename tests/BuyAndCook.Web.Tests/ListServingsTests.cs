@@ -98,4 +98,49 @@ public sealed class ListServingsTests
         Assert.True(await TickedAsync(2));
         Assert.False(await TickedAsync(5));
     }
+
+    // What goes to the cart, through the list and the store needs as the Silpo page does it.
+    private static decimal Bought(SilpoProduct product, int written, int chosen, params Ingredient[] ingredients)
+    {
+        var recipes = ingredients.Select((item, i) => Dish($"d{i}", written, item)).ToList();
+        var lines = List(recipes, [], recipes.Select(recipe => Entry(recipe.Id, chosen)).ToArray());
+        return ProductMatcher.Rank(Assert.Single(IngredientNeeds.Build(lines)), [product]).Single().Quantity;
+    }
+
+    private static SilpoProduct Weighted(string name, decimal step) => new(name, name, 100, 1000, true, true, step, "100г", "c", "b");
+
+    private static SilpoProduct Pack(string name, string size) => new(name, name, 10, 1000, true, false, 1, size, "c", "b");
+
+    [Fact]
+    public void Noise_of_a_scaled_amount_buys_nothing_more()
+    {
+        // 2 × 5/6 = 1⅔ tomatoes of 120 g: 200 g.
+        Assert.Equal(0.2m, Bought(Weighted("Помідор", 0.1m), 6, 5, new Ingredient("Помідори", 2, "шт")));
+        // ⅔ of a 15 g spoon: 10 g.
+        Assert.Equal(1m, Bought(Pack("Розпушувач тіста", "10г"), 6, 4, new Ingredient("Розпушувач", 1, "ст. л.")));
+        // Three thirds of 200 g under three names of one product.
+        Assert.Equal(0.2m, Bought(Weighted("Цибуля ріпчаста", 0.2m), 3, 1, new Ingredient("Цибуля", 200, "г"),
+            new Ingredient("Цибуля біла", 200, "г"), new Ingredient("Цибуля жовта", 200, "г")));
+        // A real need above the step still takes the next one.
+        Assert.Equal(0.4m, Bought(Weighted("Цибуля ріпчаста", 0.2m), 1, 1, new Ingredient("Цибуля", 200.001, "г")));
+    }
+
+    [Fact]
+    public void Whole_pieces_for_any_servings_buy_what_the_exact_fraction_needs()
+    {
+        for (var pieces = 1; pieces <= 12; pieces++)
+        for (var written = 1; written <= 12; written++)
+        for (var chosen = 1; chosen <= 12; chosen++)
+        {
+            // pieces × chosen / written tomatoes of 120 g, in steps of 100 g and packs of 3.
+            var grams = 120 * pieces * chosen;
+            var steps = (grams + 100 * written - 1) / (100 * written);
+            var packs = (pieces * chosen + 3 * written - 1) / (3 * written);
+            var tomatoes = new Ingredient("Помідори", pieces, "шт");
+            var at = $"{pieces} шт, {written} -> {chosen}";
+
+            Assert.True(steps * 0.1m == Bought(Weighted("Помідор", 0.1m), written, chosen, tomatoes), at);
+            Assert.True(packs == Bought(Pack("Помідор", "3шт"), written, chosen, tomatoes), at);
+        }
+    }
 }

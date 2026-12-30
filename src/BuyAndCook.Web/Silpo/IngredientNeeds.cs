@@ -134,7 +134,9 @@ public static class IngredientNeeds
                     rule,
                     rule.Key,
                     string.Join(" + ", group.Select(entry => FormatAmount(entry.item))),
-                    group.Key.known ? group.Sum(entry => entry.amount) : null,
+                    // A scaled third is 1.666666666667 pieces: without the rounding 200 g would read as a bit more
+                    // and take one more step or pack.
+                    group.Key.known ? Math.Round(group.Sum(entry => entry.amount!.Value), 6) : null,
                     group.Key.pieces);
             })
             .ToList();

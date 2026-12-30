@@ -121,7 +121,7 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
                   />
                 ) : null}
               </View>
-              {changed ? <Note>У плані та списку покупок кількість лишається як у рецепті.</Note> : null}
+              {changed ? <Note>Ці порції лише для перегляду рецепта. Порції для списку покупок задаються в календарі.</Note> : null}
             </>
           ) : null}
           {data.ingredients.map((item, i) => {
