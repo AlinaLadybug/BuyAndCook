@@ -1,3 +1,5 @@
+using System.Data.Common;
+using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +17,13 @@ public sealed record ToBuy(IReadOnlyCollection<string> Plan, IReadOnlyList<Calen
         var ids = RecipeIds.ToLookup(id => id);
         return recipes.SelectMany(recipe => Enumerable.Repeat(recipe, ids[recipe.Id].Count())).ToList();
     }
+}
+
+public enum CalendarMove
+{
+    Moved,
+    Missing,
+    Occupied
 }
 
 /// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days and ticks of the shopping list and its own product search words.</summary>
@@ -134,6 +143,39 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         await DropEmptyListDayAsync(db, userId, date);
     }
 
+    /// <summary>Moves a dish with its servings. The new day is not put on the shopping list.</summary>
+    public async Task<CalendarMove> MoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, DateOnly toDate, Meal toMeal)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        try
+        {
+            // The cleanup belongs to the move: a dish is never moved by a call that reports a failure.
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            // One statement: the entry is never lost or doubled, and of two moves at once only one finds it.
+            var moved = await db.CalendarEntries
+                .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
+                .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Date, toDate).SetProperty(entry => entry.Meal, toMeal));
+            if (moved == 0)
+            {
+                return CalendarMove.Missing;
+            }
+
+            await DropEmptyListDayAsync(db, userId, date);
+            await transaction.CommitAsync();
+            return CalendarMove.Moved;
+        }
+        catch (DbException)
+        {
+            // The transaction is rolled back by now: PostgreSQL takes no query in a failed one.
+            if (!await db.CalendarEntries.AnyAsync(entry => entry.UserId == userId && entry.Date == toDate && entry.Meal == toMeal && entry.RecipeId == recipeId))
+            {
+                throw;
+            }
+
+            return CalendarMove.Occupied;
+        }
+    }
+
     // A day without dishes leaves the shopping list.
     private static Task<int> DropEmptyListDayAsync(AppDbContext db, string userId, DateOnly date) => db.ListDays
         .Where(day => day.UserId == userId && day.Date == date
@@ -234,7 +276,10 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         var quantity = ShoppingListGenerator.BaseQuantityOf(line);
         await using var db = await contexts.CreateDbContextAsync();
         var stored = db.ListTicks.Where(tick => tick.UserId == userId && tick.Product == product && tick.Unit == unit);
-        if (await stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity, quantity)) > 0)
+        // Never lowered: a tab that still shows a smaller amount must not undo a later tick.
+        Task<int> RaiseAsync() => stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity,
+            tick => tick.Quantity > quantity ? tick.Quantity : quantity));
+        if (await RaiseAsync() > 0)
         {
             return;
         }
@@ -246,8 +291,8 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         }
         catch (DbUpdateException)
         {
-            // Another write added the row first: this one still sets the amount.
-            if (await stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity, quantity)) == 0)
+            // Another write added the row first: this one still counts.
+            if (await RaiseAsync() == 0)
             {
                 throw;
             }
@@ -269,6 +314,24 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         foreach (var key in (await GetTicksAsync(userId)).Keys.Where(key => !keep.Contains(key)))
         {
             await RemoveTickAsync(userId, key);
+        }
+    }
+
+    /// <summary>
+    /// For after a removal, or a read of the list: forgets the ticks of lines that what is stored no longer has.
+    /// A failure is only logged: the removal or the read it follows has succeeded.
+    /// </summary>
+    public async Task ForgetStaleTicksAsync(string userId, IRecipeProvider recipes, ILogger logger, ToBuy? stored = null)
+    {
+        try
+        {
+            var lines = new ShoppingListGenerator().GenerateShoppingList(
+                (stored ?? await GetToBuyAsync(userId)).Of(await recipes.GetRecipesAsync()));
+            await RemoveStaleTicksAsync(userId, lines.Select(ShoppingListGenerator.KeyOf));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Stale list ticks removal failed");
         }
     }
 }
