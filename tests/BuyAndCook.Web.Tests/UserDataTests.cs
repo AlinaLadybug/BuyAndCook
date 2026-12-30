@@ -64,16 +64,103 @@ public sealed class UserDataTests : IDisposable
         Assert.Empty(await _store.GetSavedAsync("a"));
     }
 
+    private static readonly DateOnly Day = new(2026, 12, 31);
+
+    private async Task<string[]> CalendarAsync(string userId, DateOnly from, DateOnly to) =>
+        (await _store.GetCalendarAsync(userId, from, to))
+        .Select(entry => $"{entry.Date:MM-dd} {entry.Meal} {entry.RecipeId} {entry.Servings}").ToArray();
+
+    [Fact]
+    public async Task Each_user_has_their_own_calendar_and_a_second_write_updates_the_servings()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 20);
+        await _store.SetCalendarEntryAsync("b", Day, Meal.Lunch, "plov", 1);
+        await _store.RemoveCalendarEntryAsync("b", Day, Meal.Dinner, "plov");
+
+        Assert.Equal(new[] { "12-31 Lunch plov 20" }, await CalendarAsync("a", Day, Day));
+        Assert.Equal(new[] { "12-31 Lunch plov 1" }, await CalendarAsync("b", Day, Day));
+
+        await _store.RemoveCalendarEntryAsync("b", Day, Meal.Lunch, "plov");
+        await _store.RemoveCalendarEntryAsync("b", Day, Meal.Lunch, "plov");
+        Assert.Empty(await CalendarAsync("b", Day, Day));
+        Assert.Single(await CalendarAsync("a", Day, Day));
+        Assert.Empty(await _store.GetPlanAsync("a"));
+    }
+
+    [Fact]
+    public async Task The_calendar_range_is_inclusive_and_ordered_by_date_meal_and_recipe()
+    {
+        foreach (var (days, meal, recipe) in new[]
+        {
+            (2, Meal.Breakfast, "plov"), (1, Meal.Dinner, "plov"), (1, Meal.Lunch, "plov"), (1, Meal.Lunch, "borscht"),
+            (1, Meal.Breakfast, "plov"), (0, Meal.Dinner, "plov"), (-1, Meal.Dinner, "plov"), (3, Meal.Breakfast, "plov")
+        })
+        {
+            await _store.SetCalendarEntryAsync("a", Day.AddDays(days), meal, recipe, 1);
+        }
+
+        Assert.Equal(new[]
+        {
+            "12-31 Dinner plov 1", "01-01 Breakfast plov 1", "01-01 Lunch borscht 1", "01-01 Lunch plov 1",
+            "01-01 Dinner plov 1", "01-02 Breakfast plov 1"
+        }, await CalendarAsync("a", Day, Day.AddDays(2)));
+    }
+
+    [Fact]
+    public async Task Changing_the_servings_never_brings_a_removed_dish_back()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+
+        Assert.True(await _store.UpdateCalendarServingsAsync("a", Day, Meal.Lunch, "plov", 3));
+        Assert.False(await _store.UpdateCalendarServingsAsync("b", Day, Meal.Lunch, "plov", 5));
+        Assert.Equal(new[] { "12-31 Lunch plov 3" }, await CalendarAsync("a", Day, Day));
+
+        await _store.RemoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov");
+
+        Assert.False(await _store.UpdateCalendarServingsAsync("a", Day, Meal.Lunch, "plov", 4));
+        Assert.Empty(await CalendarAsync("a", Day, Day));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(21)]
+    public async Task Servings_outside_the_limits_are_refused(int servings)
+    {
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", servings));
+        Assert.Empty(await CalendarAsync("a", Day, Day));
+    }
+
+    [Fact]
+    public async Task The_same_calendar_write_twice_at_once_succeeds()
+    {
+        var ids = Enumerable.Range(0, 50).Select(i => $"r{i}").ToList();
+
+        await Task.WhenAll(ids.SelectMany(id => new[]
+        {
+            Task.Run(() => _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 3)),
+            Task.Run(() => _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 3))
+        }));
+
+        var entries = await _store.GetCalendarAsync("a", Day, Day);
+        Assert.Equal(ids.Count, entries.Count);
+        Assert.All(entries, entry => Assert.Equal(3, entry.Servings));
+    }
+
+    [Fact]
+    public async Task A_calendar_write_for_a_missing_account_still_fails() =>
+        await Assert.ThrowsAsync<DbUpdateException>(() => _store.SetCalendarEntryAsync("nobody", Day, Meal.Lunch, "plov", 1));
+
     [Fact]
     public async Task A_save_for_a_missing_account_still_fails() =>
         await Assert.ThrowsAsync<DbUpdateException>(() => _store.SaveRecipeAsync("nobody", "plov"));
 
     [Fact]
-    public async Task An_older_sqlite_file_keeps_its_data_and_gets_the_new_table()
+    public async Task An_older_sqlite_file_keeps_its_data_and_gets_the_new_tables()
     {
         using (var db = _database.CreateDbContext())
         {
-            await db.Database.ExecuteSqlRawAsync("DROP TABLE \"SavedRecipes\"");
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE \"SavedRecipes\"; DROP TABLE \"CalendarEntries\"");
         }
 
         await _store.AddToPlanAsync("a", "plov");
@@ -82,10 +169,12 @@ public sealed class UserDataTests : IDisposable
 
         services.InitializeDatabase();
         await _store.SaveRecipeAsync("a", "borscht");
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "plov", 4);
         services.InitializeDatabase();
 
         Assert.Equal(new[] { "plov" }, await _store.GetPlanAsync("a"));
         Assert.Equal(new[] { "borscht" }, await _store.GetSavedAsync("a"));
+        Assert.Equal(new[] { "12-31 Dinner plov 4" }, await CalendarAsync("a", Day, Day));
     }
 
     [Fact]
