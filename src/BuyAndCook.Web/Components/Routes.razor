@@ -1,5 +1,6 @@
 ﻿@using Microsoft.AspNetCore.Components.Authorization
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
     <Found Context="routeData">
@@ -11,3 +12,28 @@
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>
+
+@code {
+    // The circuit gets the address once, when it starts, and hears of later moves only after it
+    // answers. A link pressed in between would be drawn over with the old page: take it up here.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            var address = await JS.GetValueAsync<string>("location.href");
+            if (address != Navigation.Uri)
+            {
+                Navigation.NavigateTo(address, replace: true);
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page is gone already.
+        }
+    }
+}
