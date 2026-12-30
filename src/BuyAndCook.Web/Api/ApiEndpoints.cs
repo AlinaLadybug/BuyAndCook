@@ -27,7 +27,21 @@ public static class ApiEndpoints
                 var signIn = context.HttpContext.RequestServices.GetRequiredService<SignInManager<IdentityUser>>();
                 return await signIn.ValidateSecurityStampAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
             })
-            .MapIdentityApi<IdentityUser>();
+            .MapIdentityApi<IdentityUser>()
+            // The password is restored only on the website: these would take the code of its letter past its
+            // clean-up, and even with the feature off.
+            .Add(endpoint =>
+            {
+                if (((RouteEndpointBuilder)endpoint).RoutePattern.RawText is { } route
+                    && (route.EndsWith("/forgotPassword") || route.EndsWith("/resetPassword")))
+                {
+                    endpoint.RequestDelegate = context =>
+                    {
+                        context.Response.StatusCode = StatusCodes.Status404NotFound;
+                        return Task.CompletedTask;
+                    };
+                }
+            });
 
         api.MapGet("/recipes", async (IRecipeProvider recipes) => (await recipes.GetRecipesAsync())
             .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count }));

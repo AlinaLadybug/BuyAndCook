@@ -2,21 +2,26 @@
 @inject NavigationManager Navigation
 @inject AuthenticationStateProvider Authentication
 @inject ILogger<Routes> Logger
+@inject BuyAndCook.Web.Services.CircuitRevocation Circuit
 @implements IDisposable
 
-<Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
-    <Found Context="routeData">
-        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
-            <NotAuthorized>
-                @{ Navigation.NavigateTo("/login", forceLoad: true); }
-            </NotAuthorized>
-        </AuthorizeRouteView>
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
-    </Found>
-</Router>
+@if (!_revoked)
+{
+    <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+        <Found Context="routeData">
+            <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+                <NotAuthorized>
+                    @{ Navigation.NavigateTo("/login", forceLoad: true); }
+                </NotAuthorized>
+            </AuthorizeRouteView>
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+    </Router>
+}
 
 @code {
     private bool _signedIn; // whether this page started with an account
+    private bool _revoked; // and has lost it: nothing of it is rendered any more
 
     protected override async Task OnInitializedAsync()
     {
@@ -28,8 +33,9 @@
         }
     }
 
-    // The page's account stopped being valid: a full load starts again as a guest. A reconnect raises this
-    // event too, so a page that had no account to lose stays as it is.
+    // The page's account stopped being valid. The server drops the page itself first, then asks for a full load,
+    // which starts again as a guest. A reconnect raises
+    // this event too, so a page that had no account to lose stays as it is.
     private async void OnAuthenticationChanged(Task<AuthenticationState> state)
     {
         try
@@ -37,7 +43,14 @@
             if (_signedIn && (await state).User.Identity?.IsAuthenticated != true)
             {
                 _signedIn = false;
-                await InvokeAsync(() => Navigation.Refresh(forceReload: true));
+                Circuit.Revoke();
+                await InvokeAsync(() =>
+                {
+                    _revoked = true;
+                    // Disposes the page's components, and with them their handlers, before the browser is asked.
+                    StateHasChanged();
+                    Navigation.Refresh(forceReload: true);
+                });
             }
         }
         catch (Exception exception)

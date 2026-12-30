@@ -178,3 +178,97 @@ test.describe('with scripts off', () => {
     await expect(page).toHaveURL(/\/login\?reset=done$/);
   });
 });
+
+// Two copies of the page that do not behave: neither reloads when asked, and both stop confirming renders, so the
+// server keeps the handler of an old press. The second sends so many that the server's renderer stalls.
+test('a page that ignores the reload can change nothing after a password reset', async ({ page, context, browser, baseURL }) => {
+  test.setTimeout(180 * 1000);
+  const account = await register(page);
+
+  async function hostile(tab) {
+    const copy = { confirms: true, reloadsIgnored: 0, press: undefined };
+    await tab.routeWebSocket(/_blazor/, (ws) => {
+      const server = ws.connectToServer();
+      copy.replay = () => server.send(copy.press);
+      ws.onMessage((message) => {
+        const text = Buffer.from(message).toString('latin1');
+        if (!copy.confirms && text.includes('DispatchEventAsync') && text.includes('"click"')) copy.press ??= message;
+        if (copy.confirms || !text.includes('OnRenderCompleted')) server.send(message);
+      });
+    });
+    await tab.goto('/');
+    await ready(tab);
+    // A navigation answered with 204 leaves the page and its connection where they are.
+    await tab.route((url) => url.pathname === '/', (route) => {
+      if (!route.request().isNavigationRequest()) return route.fallback();
+      copy.reloadsIgnored++;
+      return route.fulfill({ status: 204 });
+    });
+    return copy;
+  }
+
+  // What the account holds: [saved recipes, whether there is a plan], as a new page shows it.
+  const holds = async (tab) => {
+    await tab.goto('/');
+    await ready(tab);
+    await expect(tab.getByTestId('recipe-card').first()).toBeVisible();
+    return [
+      await tab.getByRole('button', { name: /^Збережено: / }).count(),
+      await tab.getByTestId('plan-bar').count()
+    ];
+  };
+
+  const card = (tab, index) => tab.getByTestId('recipe-card').nth(index);
+  const second = await context.newPage();
+  const watcher = await context.newPage();
+  const first = await hostile(page);
+  const stalled = await hostile(second);
+
+  // The first saves a recipe, and its press can be sent again: it takes the recipe off and puts it back.
+  await page.bringToFront();
+  first.confirms = false;
+  await card(page, 0).getByRole('button', { name: /^Зберегти: / }).click();
+  await expect.poll(() => holds(watcher)).toEqual([1, 0]);
+  first.replay();
+  await expect.poll(() => holds(watcher)).toEqual([0, 0]);
+  first.replay();
+  await expect.poll(() => holds(watcher)).toEqual([1, 0]);
+
+  // The second adds to the plan and sends that 13 more times: every one is handled, so the plan ends empty.
+  await second.bringToFront();
+  stalled.confirms = false;
+  await card(second, 1).getByRole('button', { name: /^Додати: / }).click();
+  await expect(second.getByTestId('plan-bar')).toBeVisible();
+  for (let i = 0; i < 13; i++) {
+    stalled.replay();
+    await second.waitForTimeout(150);
+  }
+  await expect.poll(() => holds(watcher)).toEqual([1, 0]);
+  await watcher.close();
+
+  const other = await browser.newContext({ baseURL });
+  const reset = await other.newPage();
+  await reset.goto('/forgot-password');
+  await reset.getByLabel('Email').fill(account.email);
+  await reset.getByRole('button', { name: 'Надіслати листа' }).click();
+  await reset.goto(await letterLink(reset, account.email));
+  await reset.getByLabel('Новий пароль').fill('New-password-2');
+  await reset.getByRole('button', { name: 'Змінити пароль' }).click();
+  await expect(reset).toHaveURL(/reset=done/);
+  const signIn = reset.locator('form[action="/account/login"]');
+  await signIn.getByLabel('Email').fill(account.email);
+  await signIn.getByLabel('Пароль').fill('New-password-2');
+  await signIn.getByRole('button', { name: 'Увійти' }).click();
+  await ready(reset);
+
+  // Both are asked to reload and stay. The first, whose renderer still runs, has had its page taken away.
+  await expect.poll(() => first.reloadsIgnored, { timeout: 120 * 1000, intervals: [1000] }).toBeGreaterThan(0);
+  await expect.poll(() => stalled.reloadsIgnored, { timeout: 120 * 1000, intervals: [1000] }).toBeGreaterThan(0);
+  await expect(page.getByTestId('recipe-card')).toHaveCount(0);
+
+  first.replay();
+  stalled.replay();
+  await reset.waitForTimeout(3000);
+  expect(await holds(reset)).toEqual([1, 0]);
+  await other.close();
+});

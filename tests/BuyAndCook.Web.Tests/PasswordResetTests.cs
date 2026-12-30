@@ -488,7 +488,8 @@ public sealed class PasswordResetTests : IDisposable
         var limited = await PostAsync(client, url, ("email", Email), ("id", "a"), ("code", "secret-code"), ("password", NewPassword));
 
         Assert.Equal(expected, limited.Headers.Location!.OriginalString);
-        var page = await PageAsync(client, expected);
+        // The reset page is under the same limit, so it answers 429 with the same words.
+        var page = WebUtility.HtmlDecode(await (await client.GetAsync(expected)).Content.ReadAsStringAsync());
         Assert.Contains("Забагато спроб. Спробуй за хвилину.", page);
         Assert.DoesNotContain("Посилання не діє", page);
         Assert.Equal(expected.StartsWith("/reset"), page.Contains("відкрий посилання з листа ще раз"));
@@ -517,12 +518,102 @@ public sealed class PasswordResetTests : IDisposable
         var client = _app.CreateClient();
 
         await client.PostAsJsonAsync("/api/auth/register", new { email = "api@example.com", password = Password });
-        await client.PostAsJsonAsync("/api/auth/forgotPassword", new { email = Email });
         await client.PostAsJsonAsync("/api/auth/resendConfirmationEmail", new { email = Email });
 
         await CreateAsync(_app, "last@example.com");
         await RequestLinkAsync(_app, "last@example.com");
         Assert.Single(_app.Services.GetRequiredService<StubMailer>().Letters);
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task The_identity_api_cannot_restore_a_password(string featureOn)
+    {
+        using var app = Start(builder => builder.UseSetting("Email:UseStub", featureOn));
+        var user = await CreateAsync(app);
+        // What the code of a letter is, for an account the Identity route would accept.
+        var code = await UsersAsync(app, async users =>
+        {
+            var stored = (await users.FindByIdAsync(user.Id))!;
+            stored.EmailConfirmed = true;
+            await users.UpdateAsync(stored);
+            return Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
+                System.Text.Encoding.UTF8.GetBytes(await users.GeneratePasswordResetTokenAsync(stored)));
+        });
+        var client = app.CreateClient();
+
+        foreach (var url in new[] { "/api/auth/resetPassword", "/api/auth/ResetPassword/" })
+        {
+            var response = await client.PostAsJsonAsync(url, new { email = Email, resetCode = code, newPassword = NewPassword });
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/auth/forgotPassword", new { email = Email })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/auth/resetPassword", new StringContent("{", System.Text.Encoding.UTF8, "application/json"))).StatusCode);
+        Assert.Equal("/", (await SignInAsync(Client(app), Password)).Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task An_ordinary_person_stays_well_within_the_limit()
+    {
+        using var app = Start(builder => builder.UseSetting("RateLimits:AuthPerMinute", "20"));
+        await CreateAsync(app);
+        var link = await RequestLinkAsync(app);
+        var client = Client(app);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(ResetUrl(link))).StatusCode);
+        var failed = await ResetAsync(client, link, "short");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(failed.Headers.Location)).StatusCode);
+        Assert.Equal("/login?reset=done", (await ResetAsync(client, link)).Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task Opening_a_link_is_limited_and_a_limited_visit_asks_nothing()
+    {
+        var logs = new Logs();
+        using var app = Start(builder =>
+        {
+            builder.UseSetting("RateLimits:AuthPerMinute", "2");
+            builder.ConfigureLogging(logging => logging.AddProvider(logs));
+        });
+        var user = await CreateAsync(app);
+        var url = ResetUrl((user.Id, "YWJj"));
+        var client = Client(app);
+        int Queries() => logs.Lines.Count(line => line.Contains("Executed DbCommand"));
+
+        logs.Lines.Clear();
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(url)).StatusCode);
+        Assert.True(Queries() > 0);
+        await client.GetAsync(url);
+
+        logs.Lines.Clear();
+        var limited = await client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Equal("no-referrer", limited.Headers.GetValues("Referrer-Policy").Single());
+        Assert.True(limited.Headers.CacheControl!.NoStore);
+        var page = WebUtility.HtmlDecode(await limited.Content.ReadAsStringAsync());
+        Assert.Contains("Забагато спроб. Спробуй за хвилину.", page);
+        Assert.DoesNotContain("YWJj", page);
+        Assert.Equal(0, Queries());
+    }
+
+    [Fact]
+    public async Task A_link_without_a_readable_id_and_code_asks_the_database_nothing()
+    {
+        var logs = new Logs();
+        using var app = Start(builder => builder.ConfigureLogging(logging => logging.AddProvider(logs)));
+        var client = Client(app);
+        await client.GetAsync("/login");
+        logs.Lines.Clear();
+
+        foreach (var query in new[] { "", "?id=a", "?code=YWJj", "?id=a&code=%25%25%25" })
+        {
+            Assert.Contains(InvalidLink, await PageAsync(client, "/reset-password" + query));
+        }
+
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("Executed DbCommand"));
     }
 
     [Fact]

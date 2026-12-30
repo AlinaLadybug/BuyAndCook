@@ -9,6 +9,7 @@ using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Services;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
@@ -59,6 +60,8 @@ identity.AddPasswordReset(builder, silpoSettings.PublicUrl);
 // How long an old cookie or open page lives on after a password reset; the default is 30 minutes.
 builder.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = StampAuthenticationStateProvider.Interval);
 builder.Services.AddScoped<AuthenticationStateProvider, StampAuthenticationStateProvider>();
+builder.Services.AddScoped<CircuitRevocation>();
+builder.Services.AddScoped<CircuitHandler>(sp => sp.GetRequiredService<CircuitRevocation>());
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = "buyandcook-user";
