@@ -28,7 +28,7 @@
     "web": "expo start --web",
     "export": "expo export --platform web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/api.test.ts test/servings.test.ts",
+    "test": "node --test test/api.test.ts test/servings.test.ts test/draft.test.ts",
     "mock": "node mock/server.mjs"
   },
   "private": true
