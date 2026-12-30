@@ -409,6 +409,10 @@
                         }
                         else
                         {
+                            @if (active.Ingredients.Count > 0 && active.Servings is > 0 && _servings is { } picked && picked != active.Servings)
+                            {
+                                <p class="ui-muted">Кількість у кроках не перераховано: вона на @Plural(active.Servings.Value, "порцію", "порції", "порцій"), як у рецепті.</p>
+                            }
                             <ol class="ui-steps">
                                 @foreach (var step in active.Steps)
                                 {

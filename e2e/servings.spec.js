@@ -7,6 +7,8 @@ const mlynci = sample('mlynci-milk'); // 6 servings, 90 minutes
 const borscht = sample('borscht-ua'); // servings and time unknown
 const note = 'У плані, календарі та списку покупок кількість лишається як у рецепті.';
 
+const stepsNote = 'Кількість у кроках не перераховано: вона на 6 порцій, як у рецепті.';
+
 async function openRecipe(page, recipe) {
   await page.goto(`/?recipe=${recipe.id}`);
   await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
@@ -81,18 +83,37 @@ test('goes to 20 and back from the written amounts', async ({ page }) => {
 });
 
 test('prints the chosen amounts and keeps the plain address', async ({ page }) => {
-  await page.addInitScript(() => { window.print = () => {}; });
+  await page.addInitScript(() => { window.print = () => { window.printed = (window.printed || 0) + 1; }; });
   const panel = await openRecipe(page, mlynci);
   expect(await paper(page)).toContain('Порції: 6');
 
   await more(panel).click();
   await more(panel).click();
   await expect(stepper(panel).getByRole('status')).toHaveText('8 порцій');
+  await panel.getByRole('button', { name: 'Надрукувати' }).click();
+  expect(await page.evaluate(() => window.printed)).toBe(1);
+  // A guest has no steps, so nothing is said about them.
+  await expect(panel.getByText(stepsNote)).toHaveCount(0);
   const text = await paper(page);
   for (const shown of ['Порції: 8', '1 год 30 хв', '≈266,67 г']) expect(text).toContain(shown);
   for (const hidden of [note, 'Як у рецепті', '8 порцій']) expect(text).not.toContain(hidden);
   expect(new URL(page.url()).search).toBe(`?recipe=${mlynci.id}`);
   await expect(panel.locator('[data-share]')).toHaveAttribute('data-url', new RegExp(`/\\?recipe=${mlynci.id}$`));
+});
+
+test('the steps say their amounts are not recalculated, on screen and on paper', async ({ page }) => {
+  await register(page);
+  const panel = await openRecipe(page, mlynci);
+  await expect(panel.locator('.ui-steps li').first()).toBeVisible();
+  await expect(panel.getByText(stepsNote)).toHaveCount(0);
+  expect(await paper(page)).not.toContain(stepsNote);
+
+  await more(panel).click();
+  await expect(panel.getByText(stepsNote)).toBeVisible();
+  expect(await paper(page)).toContain(stepsNote);
+
+  await back(panel).click();
+  await expect(panel.getByText(stepsNote)).toHaveCount(0);
 });
 
 test('closing the panel and opening another recipe reset the servings', async ({ page }) => {

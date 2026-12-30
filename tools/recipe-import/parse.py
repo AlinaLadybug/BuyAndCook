@@ -262,9 +262,9 @@ def author_name(author):
 
 
 # A count of portions or persons only; pieces, weights and cakes are not servings.
-SERVINGS = re.compile(r"(?:на\s+)?(\d+)(?:\s*[-–—]\s*(\d+))?\s*(?:порці[яїй]|особ[аиу]?|осіб|персон[аиу]?)\.?", re.I)
+SERVINGS = re.compile(r"(?:на\s+)?(\d+)(?:\s*[-–—]\s*(\d+))?\s*(?:порці[яїюй]|особ[аиу]?|осіб|люд(?:ин[аиу]|ей)|персон[аиу]?)\.?", re.I)
 MINUTES = re.compile(r"(?:час приготування:\s*)?"
-                     r"(?:(\d+)\s*(?:годин[аиу]?|год\.?)\s*)?"
+                     r"(?:(?:\d+\s*[-–—]\s*)?(\d+(?:[.,]\d+)?)\s*(?:годин[аиу]?|год\.?)\s*)?"
                      r"(?:(?:(\d+)\s*[-–—]\s*)?(\d+)\s*(?:хвилин[аиу]?|хв\.?))?", re.I)
 
 
@@ -278,7 +278,7 @@ def servings(text):
 def total_minutes(text):
     """Minutes 1..10080, or None; a range takes the upper bound."""
     m = MINUTES.fullmatch(clean(text))
-    total = int(m[1] or 0) * 60 + int(m[3] or 0) if m else 0
+    total = round(float((m[1] or "0").replace(",", ".")) * 60) + int(m[3] or 0) if m else 0
     return total if 1 <= total <= 10080 else None
 
 
