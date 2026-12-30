@@ -17,6 +17,7 @@
 @inject IJSRuntime JS
 @inject ILogger<CalendarPage> Logger
 @inject NavigationManager Navigation
+@inject TimeProvider Clock
 
 <PageTitle>Календар · BuyAndCook</PageTitle>
 <HeadContent>
@@ -54,7 +55,7 @@
                 @if (_entries != null && !_loadFailed && _today >= _monday && _today <= _monday.AddDays(6))
                 {
                     <button type="button" class="ui-btn ui-btn-outline ui-btn-small ui-to-today" disabled="@(!_isInteractive)"
-                            @onclick="async () => await TodaySection.FocusAsync()">До сьогодні</button>
+                            @onclick="FocusTodayAsync">До сьогодні</button>
                 }
             </div>
             <nav class="ui-actions ui-weeks" aria-label="Тижні">
@@ -425,7 +426,8 @@
 
     [SupplyParameterFromQuery] private string? Week { get; set; }
 
-    private DateOnly _today;
+    // Read at every use: the tab may have been open since yesterday.
+    private DateOnly _today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(Clock.GetUtcNow().UtcDateTime, "Europe/Kyiv"));
     private DateOnly _monday;
     private DateOnly? _shownMonday;
     private Dictionary<string, Recipe> _recipes = new();
@@ -477,6 +479,8 @@
     private sealed record WeekPreview(DateOnly To, List<CalendarEntry> Moving, List<CalendarEntry> Staying, bool FromListedDay, List<DateOnly> Unlisted);
 
     private IJSObjectReference? _module;
+    private IJSObjectReference? _returns; // tells when the person is back at the tab
+    private DotNetObjectReference<CalendarPage>? _self;
     private bool _left; // the page was left
     private ElementReference _dialog;
     private ElementReference _moveDialog;
@@ -485,14 +489,25 @@
     private readonly ElementReference[] _daySections = new ElementReference[7];
     private readonly Dictionary<(DateOnly, Meal), ElementReference> _addButtons = new();
 
-    private ElementReference TodaySection => _daySections[_today.DayNumber - _monday.DayNumber];
+    // The button may be from before midnight: on a Monday today is no longer in the shown week.
+    private async Task FocusTodayAsync()
+    {
+        var index = _today.DayNumber - _monday.DayNumber;
+        if (index is >= 0 and < 7)
+        {
+            await _daySections[index].FocusAsync();
+        }
+    }
+
+    // Draws the page with the current day. Nothing is read: an idle or returning tab costs no queries.
+    [JSInvokable]
+    public void Returned() => StateHasChanged();
 
     protected override async Task OnInitializedAsync() =>
         _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
 
     protected override async Task OnParametersSetAsync()
     {
-        _today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "Europe/Kyiv"));
         var date = DateOnly.TryParseExact(Week, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var asked)
             && asked >= FirstDate && asked <= LastDate ? asked : _today;
         _monday = Monday(date);
@@ -534,20 +549,28 @@
             _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
             _isInteractive = true;
             StateHasChanged();
+            _self = DotNetObjectReference.Create(this);
+            var returns = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/CalendarPage.razor.js");
+            _returns = await returns.InvokeAsync<IJSObjectReference>("watch", _self);
         }
     }
 
     public async ValueTask DisposeAsync()
     {
         _left = true;
-        if (_module == null)
-        {
-            return;
-        }
-
+        _self?.Dispose();
         try
         {
-            await _module.DisposeAsync();
+            if (_returns != null)
+            {
+                await _returns.InvokeVoidAsync("stop");
+                await _returns.DisposeAsync();
+            }
+
+            if (_module != null)
+            {
+                await _module.DisposeAsync();
+            }
         }
         catch (JSDisconnectedException)
         {

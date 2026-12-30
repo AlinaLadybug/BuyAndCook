@@ -218,3 +218,19 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   // The reload after the failure shows what the store has now: nothing.
   await expect(page.locator('.ui-meal li')).toHaveCount(0);
 });
+
+// The new day itself is covered by the unit tests: a browser cannot move the server's clock.
+test('tells the page that the person is back at the tab, and nothing while it is left alone', async ({ page }) => {
+  const sent = [];
+  page.on('websocket', (socket) => socket.on('framesent', (frame) => sent.push(String(frame.payload))));
+  await register(page);
+  await page.goto('/calendar');
+  await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+  const returns = () => sent.filter((frame) => frame.includes('Returned')).length;
+  await page.waitForTimeout(500);
+  const idle = returns();
+
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+  await expect.poll(returns).toBe(idle + 1);
+});

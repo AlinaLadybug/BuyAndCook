@@ -138,39 +138,39 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         }
     }
 
-    public async Task RemoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId)
+    public Task RemoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId) => SerializableAsync(async db =>
     {
-        await using var db = await contexts.CreateDbContextAsync();
         await db.CalendarEntries
             .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
             .ExecuteDeleteAsync();
-        await DropEmptyListDayAsync(db, userId, date);
-    }
+        return await DropEmptyListDayAsync(db, userId, date);
+    });
 
     /// <summary>Moves a dish with its servings. The new day is not put on the shopping list.</summary>
     public async Task<CalendarMove> MoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, DateOnly toDate, Meal toMeal)
     {
-        await using var db = await contexts.CreateDbContextAsync();
         try
         {
             // The cleanup belongs to the move: a dish is never moved by a call that reports a failure.
-            await using var transaction = await db.Database.BeginTransactionAsync();
-            // One statement: the entry is never lost or doubled, and of two moves at once only one finds it.
-            var moved = await db.CalendarEntries
-                .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
-                .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Date, toDate).SetProperty(entry => entry.Meal, toMeal));
-            if (moved == 0)
+            return await SerializableAsync(async db =>
             {
-                return CalendarMove.Missing;
-            }
+                // One statement: the entry is never lost or doubled, and of two moves at once only one finds it.
+                var moved = await db.CalendarEntries
+                    .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
+                    .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Date, toDate).SetProperty(entry => entry.Meal, toMeal));
+                if (moved == 0)
+                {
+                    return CalendarMove.Missing;
+                }
 
-            await DropEmptyListDayAsync(db, userId, date);
-            await transaction.CommitAsync();
-            return CalendarMove.Moved;
+                await DropEmptyListDayAsync(db, userId, date);
+                return CalendarMove.Moved;
+            });
         }
-        catch (DbException)
+        catch (Exception ex) when (DatabaseError(ex) != null)
         {
             // The transaction is rolled back by now: PostgreSQL takes no query in a failed one.
+            await using var db = await contexts.CreateDbContextAsync();
             if (!await db.CalendarEntries.AnyAsync(entry => entry.UserId == userId && entry.Date == toDate && entry.Meal == toMeal && entry.RecipeId == recipeId))
             {
                 throw;
@@ -191,25 +191,41 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         var monday = Monday(from);
         var shift = Monday(to).DayNumber - monday.DayNumber;
         ArgumentOutOfRangeException.ThrowIfZero(shift, nameof(to));
+        return await SerializableAsync(db => MoveWeekAsync(db, userId, monday, shift), retryTaken: true);
+    }
+
+    /// <summary>
+    /// Runs a write in a serializable transaction: two writes at once must not both leave the day they emptied
+    /// on the shopping list.
+    /// </summary>
+    private async Task<T> SerializableAsync<T>(Func<AppDbContext, Task<T>> write, bool retryTaken = false)
+    {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                return await TryMoveWeekAsync(userId, monday, shift);
+                await using var db = await contexts.CreateDbContextAsync();
+                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                var result = await write(db);
+                await transaction.CommitAsync();
+                return result;
             }
-            // Another write got in the way: a place was taken, or PostgreSQL could not serialize the two.
-            // EF wraps the latter, so the cause is looked at too. The next try sees what the other one did.
-            catch (Exception ex) when (attempt < 3 && (ex is DbException || ex.InnerException is DbException))
+            // Another write got in the way: PostgreSQL could not serialize the two, or a place was taken meanwhile.
+            // The next try sees what the other one did. The random pause keeps the two from meeting again.
+            catch (Exception ex) when (attempt < 10 && (DatabaseError(ex) is { IsTransient: true }
+                || retryTaken && DatabaseError(ex) is { SqlState: "23505" }))
             {
+                await Task.Delay(Random.Shared.Next(10 * attempt));
             }
         }
     }
 
-    private async Task<WeekMove> TryMoveWeekAsync(string userId, DateOnly monday, int shift)
+    // EF wraps some of them, a serialization failure among these, so the cause is looked at too.
+    private static DbException? DatabaseError(Exception ex) =>
+        ex as DbException ?? ex.InnerException as DbException ?? ex.InnerException?.InnerException as DbException;
+
+    private static async Task<WeekMove> MoveWeekAsync(AppDbContext db, string userId, DateOnly monday, int shift)
     {
-        await using var db = await contexts.CreateDbContextAsync();
-        // Serializable: two moves at once must not both leave the day they emptied on the shopping list.
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var sunday = monday.AddDays(6);
         var week = db.CalendarEntries.AsNoTracking()
             .Where(entry => entry.UserId == userId && entry.Date >= monday && entry.Date <= sunday);
@@ -236,9 +252,7 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
             await DropEmptyListDayAsync(db, userId, day);
         }
 
-        var stayed = Ordered(await week.ToListAsync());
-        await transaction.CommitAsync();
-        return new WeekMove(moved, stayed);
+        return new WeekMove(moved, Ordered(await week.ToListAsync()));
     }
 
     // A day without dishes leaves the shopping list.
