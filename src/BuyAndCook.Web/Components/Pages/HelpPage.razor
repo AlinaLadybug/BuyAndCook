@@ -1,9 +1,11 @@
 @page "/help"
 @layout ShopLayout
+@using BuyAndCook.Web.Services
 @using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Identity
 @inject SignInManager<IdentityUser> SignIn
+@inject PasswordResetSettings Reset
 @inject ILogger<HelpPage> Logger
 
 <PageTitle>Допомога · BuyAndCook</PageTitle>
@@ -82,7 +84,16 @@
                         }
                     }
                     <p>Після кількох невдалих спроб вхід блокується на 5 хвилин. Зачекай і спробуй ще раз.</p>
-                    <p>Відновити забутий пароль поки що не можна. Зареєструватися ще раз із тим самим email теж не вийде.</p>
+                    @if (Reset.Enabled)
+                    {
+                        <p>Не пам'ятаєш пароль? Натисни «Не пам'ятаєш пароль?» на сторінці входу й напиши email акаунта. Надішлемо листа з посиланням, воно діє 1 годину. Перевір і спам. Так можна додати пароль і до акаунта, створеного без нього.</p>
+                        <a class="ui-link" href="/forgot-password" target="_top">Задати новий пароль</a>
+                        <p>Зареєструватися ще раз із тим самим email не вийде.</p>
+                    }
+                    else
+                    {
+                        <p>Відновити забутий пароль поки що не можна. Зареєструватися ще раз із тим самим email теж не вийде.</p>
+                    }
                 </section>
 
                 <section>

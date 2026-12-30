@@ -13,6 +13,27 @@ public static class ApiSetup
     public const string AuthLimit = "auth";
     public const string Cors = "api";
     private const string Scheme = "app";
+    private const string ResetLimitPage = """
+        <!DOCTYPE html>
+        <html lang="uk">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Новий пароль · BuyAndCook</title>
+        <link rel="stylesheet" href="/app.css">
+        <link rel="stylesheet" href="/ui.css">
+        </head>
+        <body>
+        <div class="ui">
+        <header class="ui-header"><a class="ui-wordmark" href="/">BuyAndCook</a></header>
+        <main class="ui-wrap ui-auth">
+        <h1 class="ui-display">Новий пароль</h1>
+        <p class="ui-error" role="alert">Забагато спроб. Спробуй за хвилину. Потім відкрий посилання з листа ще раз.</p>
+        </main>
+        </div>
+        </body>
+        </html>
+        """;
 
     public static void AddApi(this WebApplicationBuilder builder)
     {
@@ -34,7 +55,21 @@ public static class ApiSetup
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.OnRejected = async (context, cancellationToken) =>
             {
-                if (!IsApi(context.HttpContext))
+                // The password reset forms answer on their own pages, with nothing of the form in the address.
+                var target = context.HttpContext.Request.Path.Value!.TrimEnd('/').ToLowerInvariant();
+                if (target is "/reset-password")
+                {
+                    // Answered here: a redirect to the same page would be limited again.
+                    context.HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+                    context.HttpContext.Response.Headers.CacheControl = "no-store";
+                    context.HttpContext.Response.ContentType = "text/html; charset=utf-8";
+                    await context.HttpContext.Response.WriteAsync(ResetLimitPage, cancellationToken);
+                }
+                else if (target is "/account/forgot-password" or "/account/reset-password")
+                {
+                    context.HttpContext.Response.Redirect($"{target["/account".Length..]}?error=limit");
+                }
+                else if (!IsApi(context.HttpContext))
                 {
                     var request = context.HttpContext.Request;
                     var address = AccountEndpoints.LoginAddress("limit", null);

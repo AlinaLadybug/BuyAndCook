@@ -19,5 +19,9 @@ services:
         sync: false
       - key: Authentication__Facebook__AppSecret
         sync: false
+      - key: Email__BrevoApiKey
+        sync: false
+      - key: Email__From
+        sync: false
       - key: Recipes__Path
         value: /etc/secrets/recipes.json

@@ -53,6 +53,8 @@ module.exports = defineConfig({
     env: {
       ASPNETCORE_ENVIRONMENT: 'Development',
       SilpoMcp__UseStub: useStub ? 'true' : 'false',
+      // Letters stay in memory (Development only): see e2e/password-reset.spec.js.
+      Email__UseStub: 'true',
       Database__Path: e2eDbPath,
       BUYANDCOOK_DB_PATH: e2eDbPath
     }
