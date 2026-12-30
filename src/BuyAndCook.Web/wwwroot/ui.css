@@ -301,6 +301,7 @@ details.ui-sources { display: block; }
 .ui-rows li small { display: block; font-size: 14px; }
 .ui-products { align-self: stretch; display: flex; flex-direction: column; gap: 12px; }
 .ui-products p { margin: 0; }
+.ui-products > [data-copy-result] { display: contents; }
 .ui .ui-rows li.ui-group { padding: 20px 0 0; border: 0; }
 .ui-products .ui-rows li > span:last-child { align-self: flex-start; }
 .ui .ui-group h4 { margin: 0; font-family: inherit; font-size: 18px; font-weight: 600; line-height: 1.25; }
@@ -345,6 +346,12 @@ details.ui-sources { display: block; }
 .ui-menu-about { margin-top: 16px; }
 .ui .ui-menu-about p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .ui .ui-menu-title { min-width: 0; overflow-wrap: anywhere; }
+.ui .ui-menu-take { margin-top: 16px; }
+.ui-menu-add { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; max-width: 560px; margin-bottom: 24px; }
+.ui-menu-add .ui-preview { overflow-wrap: anywhere; }
+.ui-menu-add .ui-preview li + li { margin-top: 6px; }
+.ui-menu-add .ui-tick { margin: 0; }
+.ui .ui-menu-add .ui-btn:disabled { opacity: .5; }
 .ui-day-empty { grid-column: 1 / -1; }
 .ui .ui-meal p { margin: 0; }
 @media (min-width: 1100px) { .ui-day-empty { grid-column: 2 / -1; } }

@@ -158,6 +158,8 @@ for (const width of [320, 360, 768, 1440]) {
   });
 }
 
+// page.pdf, and so the number of sheets, exists only in Chromium.
+const hasPdf = (page) => page.context().browser().browserType().name() === 'chromium';
 const pageCount = async (page, options) => (await page.pdf(options)).toString('latin1').match(/\/Type\s*\/Page\b/g).length;
 
 // What the paper carries: the text that is displayed in the print media.
@@ -179,7 +181,8 @@ async function expectOnlyRecipe(page, info, name) {
     expect(text).not.toContain(hidden);
   }
   await expect(page.getByRole('dialog', { name: plov.name }).locator('.ui-panel-photo')).toBeHidden();
-  await page.pdf({ path: info.outputPath(`${name}.pdf`), format: 'A5' });
+  if (hasPdf(page)) await page.pdf({ path: info.outputPath(`${name}.pdf`), format: 'A5' });
+  else info.annotations.push({ type: 'not checked', description: 'the number of sheets: page.pdf exists only in Chromium' });
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
   return text;
 }
@@ -212,9 +215,11 @@ test('a signed-in person prints the steps, over several pages, also from the lis
   // Step numbers are black on paper too.
   expect(await panel.locator('.ui-steps li').first().evaluate((el) => getComputedStyle(el, '::before').color)).toBe('rgb(0, 0, 0)');
   // A long recipe is not cut off: the sheets are added.
-  const sheets = await pageCount(page, { format: 'A5' });
-  await panel.locator('.ui-steps li').first().evaluate((el) => el.textContent = 'Довгий крок приготування. '.repeat(600));
-  expect(await pageCount(page, { format: 'A5' })).toBeGreaterThan(sheets + 5);
+  if (hasPdf(page)) {
+    const sheets = await pageCount(page, { format: 'A5' });
+    await panel.locator('.ui-steps li').first().evaluate((el) => el.textContent = 'Довгий крок приготування. '.repeat(600));
+    expect(await pageCount(page, { format: 'A5' })).toBeGreaterThan(sheets + 5);
+  }
   await page.emulateMedia({ media: 'screen' });
 
   // Opened from the list, the recipe lies over it: the paper gets the recipe.

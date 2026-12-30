@@ -9,8 +9,9 @@ export function open(dialog) {
         });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
-            const button = event.target.closest('[data-share], [data-print]');
+            const button = event.target.closest('[data-share], [data-copy], [data-print]');
             if (button?.hasAttribute('data-share')) share(button);
+            else if (button?.hasAttribute('data-copy')) copyList(button);
             else if (button) window.print();
         });
     }
@@ -34,15 +35,36 @@ async function share(button) {
             if (error.name === 'AbortError' || error.name === 'InvalidStateError') return;
         }
     }
+    await copy(url, status, field, field.querySelector('input'),
+        'Посилання скопійовано', 'Браузер не дав скопіювати. Адресу вже виділено: скопіюй її сам.');
+}
+
+function copyList(button) {
+    const result = button.closest('.ui-products').querySelector('[data-copy-result]');
+    const status = result.querySelector('[role="status"]');
+    const field = result.querySelector('textarea');
+    const text = button.dataset.copy;
+    status.textContent = '';
+    field.hidden = true;
+    if (!text) {
+        status.textContent = 'Усе вже куплено, копіювати нічого.';
+        return;
+    }
+    field.value = text;
+    copy(text, status, field, field,
+        'Список скопійовано.', 'Браузер не дав скопіювати. Текст уже виділено: скопіюй його сам.');
+}
+
+// Copies the text; a browser that refuses gets the hidden block with it, selected.
+async function copy(text, status, block, field, done, refused) {
     try {
-        await navigator.clipboard.writeText(url);
-        status.textContent = 'Посилання скопійовано';
+        await navigator.clipboard.writeText(text);
+        status.textContent = done;
     } catch {
-        field.hidden = false;
-        const input = field.querySelector('input');
-        input.focus();
-        input.select();
-        status.textContent = 'Браузер не дав скопіювати. Адресу вже виділено: скопіюй її сам.';
+        block.hidden = false;
+        field.focus();
+        field.select();
+        status.textContent = refused;
     }
 }
 
@@ -117,11 +139,6 @@ export function saveListView(view) {
     } catch {
         // Not remembered.
     }
-}
-
-export function select(field) {
-    field?.focus();
-    field?.select();
 }
 
 export function printPage() {

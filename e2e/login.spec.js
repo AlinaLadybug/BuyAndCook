@@ -79,9 +79,12 @@ test('text typed before the scripts arrive is not lost', async ({ page }) => {
 });
 
 // Both leave with a full load: the interactive router does not know the static page's route.
-test('interactive pages lead to the static login page and Back returns', async ({ page }) => {
+test('interactive pages lead to the static login page and Back returns', async ({ page, browserName }) => {
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // Firefox closes the socket before the full load leaves the page, and Blazor's pending send reports it.
+  page.on('pageerror', (error) => {
+    if (browserName !== 'firefox' || error.message !== 'WebSocket is not in the OPEN state') errors.push(error.message);
+  });
   const ready = () => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
   const expectLogin = async () => {
     await expect(page).toHaveURL(/\/login(\?|$)/);

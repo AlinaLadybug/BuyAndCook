@@ -216,7 +216,8 @@ for (const width of [360, 1440]) {
       const lines = page.locator('.ui-card-meta');
       await expect(lines.nth(0)).toHaveText('1 інгредієнт · 30 хв');
       await expect(lines.nth(2)).toHaveText('1 інгредієнт');
-      const heights = await lines.evaluateAll((all) => all.map((line) => line.getBoundingClientRect().height));
+      // Firefox gives equal lines heights that differ in the fifth decimal.
+      const heights = await lines.evaluateAll((all) => all.map((line) => line.getBoundingClientRect().height.toFixed(2)));
       expect(new Set(heights).size).toBe(1);
       const [card, line, part] = await lines.nth(3).evaluate((meta) =>
         [meta.closest('.ui-card'), meta, meta.lastElementChild].map((e) => e.getBoundingClientRect().toJSON()));

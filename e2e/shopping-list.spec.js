@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, activate } = require('./account');
 
 const card = (page, name) => page.getByTestId('recipe-card').filter({ hasText: name });
 const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
@@ -40,7 +40,7 @@ test('shows the dishes a product is for, and opens them', async ({ page }) => {
   await expectUiRules(page);
 
   const link = carrot.getByRole('button', { name: 'Плов', exact: true });
-  await link.click();
+  await activate(link);
   const recipe = page.getByRole('dialog', { name: 'Плов' });
   await expect(recipe).toContainText('Інгредієнти');
   await page.keyboard.press('Escape');
