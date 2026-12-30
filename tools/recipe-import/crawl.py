@@ -52,7 +52,7 @@ def main():
                     break
 
     OUT.write_text(json.dumps({"recipes": recipes}, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\nUnparsed ingredient lines: {sum(unparsed.values())}")
+    print(f"\nUnparsed lines and values: {sum(unparsed.values())}")
     for line, n in unparsed.items():
         print(f"  {n}x {line!r}")
     print(f"Wrote {len(recipes)} recipes to {OUT}")

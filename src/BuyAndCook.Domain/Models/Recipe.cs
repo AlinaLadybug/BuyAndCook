@@ -9,6 +9,12 @@ namespace BuyAndCook.Domain.Models
         public string? ImageUrl { get; set; }
         public string SourceUrl { get; set; } = string.Empty;
         public string? Author { get; set; }
+
+        // Null when the source does not tell.
+        public int? Servings { get; set; }
+
+        public int? TotalMinutes { get; set; }
+
         public List<Ingredient> Ingredients { get; set; } = new();
         public List<string> Steps { get; set; } = new();
 
