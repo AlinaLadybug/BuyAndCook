@@ -111,7 +111,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 24px; }
 .ui-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .ui-card h3 { width: 100%; margin: 0 0 4px; font-size: inherit; }
-.ui .ui-card-open { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 20px; }
+.ui .ui-card-open { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 20px; scroll-margin-bottom: calc(96px + var(--tabbar)); }
 .ui-photo { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 20px; background: var(--sage); }
 .ui-photo img, .ui-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .ui-photo img { transition: transform 300ms ease; }
@@ -126,7 +126,8 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui [aria-pressed="true"] > .ui-bookmark { fill: currentColor; }
 .ui-toggle { min-width: 128px; }
 .ui-toggle svg { width: 20px !important; height: 20px !important; }
-.ui-more { display: flex; justify-content: center; margin-top: 60px; }
+.ui-more { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 60px; }
+.ui-more p { margin: 0; }
 .ui-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; padding: 40px 0; font-size: 24px; font-weight: 300; }
 .ui-empty p { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .ui-empty .ui-btn { font-size: 16px; }

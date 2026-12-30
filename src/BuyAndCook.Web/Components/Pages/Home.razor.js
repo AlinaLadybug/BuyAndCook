@@ -32,6 +32,13 @@ export function replaceAddress(address) {
     history.replaceState(null, '', address);
 }
 
+// The button that added cards moves away or disappears, so the first new card takes the focus.
+export function focusCard(grid, index) {
+    const card = grid?.children[index]?.querySelector('.ui-card-open');
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: 'nearest' });
+}
+
 // When the hero appears or disappears, the search field must not jump out of view.
 export function keepInView(element) {
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView({ block: 'start' });
