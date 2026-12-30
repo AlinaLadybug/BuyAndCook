@@ -1,9 +1,11 @@
-import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Client } from '../api';
 import { addRow, addStep, checkDraft, saveProblem, type Draft, type Errors, type Row } from '../draft';
 import { color, font } from '../theme';
 import { Button, Field, Note, Title } from '../ui';
+
+const question = 'Покинути сторінку? Набраний рецепт не збережеться.';
 
 type Props = {
   client: Client;
@@ -32,6 +34,22 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
   const count = Object.keys(errors).length;
   const summary = problem?.text ?? (count ? `Перевір форму, помилок: ${count}. ${Object.values(errors)[0]}` : '');
   const editable = !sending;
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // Counts the failed saves: each one brings the summary into view.
+  const [failures, setFailures] = useState(0);
+
+  useEffect(() => {
+    if (!failures) return;
+    // VoiceOver has no live regions.
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(summary);
+    // The errors above push the summary down: scroll once they are laid out. It is at the end, with the button.
+    const frame = requestAnimationFrame(() => scroll.current?.scrollToEnd());
+    return () => cancelAnimationFrame(frame);
+  }, [failures]);
+
+  useEffect(() => {
+    if (leaving && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(question);
+  }, [leaving]);
 
   function change(next: Draft) {
     setProblem(undefined);
@@ -46,7 +64,7 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
     setProblem(undefined);
     const { recipe, errors: now } = checkDraft(draft);
     setWrong(Object.keys(now));
-    if (Object.keys(now).length) return;
+    if (Object.keys(now).length) return setFailures((n) => n + 1);
     sent.current = true;
     setSending(true);
     onBusy(true);
@@ -59,12 +77,13 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
       setSending(false);
       onBusy(false);
       setProblem(saveProblem(error));
+      setFailures((n) => n + 1);
     }
   }
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scroll} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
         <Pressable accessibilityRole="button" disabled={sending} onPress={onClose} style={styles.back}>
           <Text style={styles.backText}>← Усі рецепти</Text>
         </Pressable>
@@ -170,7 +189,7 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
           onChangeText={(sourceUrl) => set({ sourceUrl })}
         />
         {summary ? (
-          <Text accessibilityRole="alert" style={styles.summary}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.summary}>
             {summary}
           </Text>
         ) : null}
@@ -178,8 +197,8 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
       </ScrollView>
       {leaving ? (
         <View style={styles.leave}>
-          <Text accessibilityRole="alert" style={styles.question}>
-            Покинути сторінку? Набраний рецепт не збережеться.
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.question}>
+            {question}
           </Text>
           <Button label="Залишитися" tone="plain" onPress={onStay} />
           <Button label="Так, покинути" onPress={onLeave} />

@@ -1,7 +1,7 @@
 // In-memory stand-in for the API in docs/CONTRACT.md, for app development only.
 // DELAY_MS simulates a sleeping host; POST /mock/expire invalidates access tokens.
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const port = Number(process.env.PORT ?? 5170);
 const delay = Number(process.env.DELAY_MS ?? 0);
@@ -86,8 +86,12 @@ createServer(async (req, res) => {
   if (route === 'DELETE /api/account') { users.delete(email); return reply(204); }
   if (route === 'POST /api/own-recipes') {
     if (!body.name?.trim()) return reply(400, { errors: { InvalidName: ['name is required.'] } });
-    const id = `own-${randomUUID().replaceAll('-', '')}`;
-    user.own.push({ ...body, id, imageUrl: null, isOwn: true });
+    const { submissionId, ...recipe } = body;
+    // As the server: the same content with the same submissionId is the same recipe.
+    const id = `own-${/^[0-9a-f]{32}$/i.test(submissionId)
+      ? createHash('sha256').update(JSON.stringify([submissionId.toLowerCase(), recipe])).digest('hex').slice(0, 32)
+      : randomUUID().replaceAll('-', '')}`;
+    if (!user.own.some((r) => r.id === id)) user.own.push({ ...recipe, id, imageUrl: null, isOwn: true });
     return reply(201, { id });
   }
   const own = path.match(/^\/api\/own-recipes\/([^/]+)$/);

@@ -59,7 +59,7 @@ export default function App() {
             Сервер прокидається… Це може тривати до хвилини.
           </Text>
         ) : null}
-        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           {signedIn ? (
             <Main client={client} />
           ) : (
@@ -145,7 +145,10 @@ function Main({ client }: { client: Client }) {
             client={client}
             draft={draft}
             onChange={setDraft}
-            onBusy={setBusy}
+            onBusy={(on) => {
+              setBusy(on);
+              if (on) setLeaving(null);
+            }}
             onSaved={(id) => {
               closeForm();
               setRecipeId(id);

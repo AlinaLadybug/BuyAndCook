@@ -16,6 +16,8 @@ export type Draft = {
   author: string;
   sourceUrl: string;
   lastId: number;
+  /** One per filled form, so a retry after a lost reply adds nothing. */
+  submissionId: string;
 };
 
 export type NewRecipe = {
@@ -26,6 +28,7 @@ export type NewRecipe = {
   totalMinutes: number | null;
   author: string;
   sourceUrl: string;
+  submissionId: string;
 };
 
 /** Error texts by field: "name", "ing-{id}-name|amount|unit", "ingredients", "step-{id}", "steps", "servings", "time", "source". */
@@ -41,6 +44,8 @@ export const emptyDraft = (): Draft => ({
   author: '',
   sourceUrl: '',
   lastId: 2,
+  // 32 hex digits. Not a secret, so Math.random will do.
+  submissionId: Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(''),
 });
 
 export const addRow = (d: Draft): Draft => ({
@@ -159,7 +164,7 @@ export function checkDraft(d: Draft): { recipe: NewRecipe; errors: Errors } {
   if (sourceUrl && !/^https?:\/\/[^\s/?#]+\S*$/i.test(sourceUrl)) errors.source = messages.InvalidSourceUrl;
 
   return {
-    recipe: { name, ingredients, steps, servings, totalMinutes, author: d.author.trim(), sourceUrl },
+    recipe: { name, ingredients, steps, servings, totalMinutes, author: d.author.trim(), sourceUrl, submissionId: d.submissionId },
     errors,
   };
 }

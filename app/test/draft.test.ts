@@ -19,6 +19,14 @@ test('an empty form needs only a name', () => {
   assert.deepEqual(Object.keys(checkDraft(emptyDraft()).errors), ['name']);
 });
 
+test('each form has its own submission id, sent again on a retry', () => {
+  const form = draft();
+  assert.match(form.submissionId, /^[0-9a-f]{32}$/);
+  assert.notEqual(form.submissionId, emptyDraft().submissionId);
+  assert.equal(checkDraft(form).recipe.submissionId, form.submissionId);
+  assert.equal(checkDraft(addRow(form)).recipe.submissionId, form.submissionId);
+});
+
 test('what is sent', () => {
   const { recipe, errors } = checkDraft(
     draft({

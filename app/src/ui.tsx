@@ -126,7 +126,7 @@ export function Picture({ uri, name, height }: { uri: string | null; name: strin
   return (
     <View style={[styles.placeholder, { height, backgroundColor: tone }]}>
       <Text style={[styles.letter, { fontSize: height * 0.5 }, tone === color.yolk && { color: color.ink }]}>
-        {name.charAt(0)}
+        {[...name][0]}
       </Text>
     </View>
   );

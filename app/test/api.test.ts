@@ -118,7 +118,7 @@ test('an own recipe is sent again, body and all, after a refresh', async () => {
     if (path === '/api/auth/refresh') return refreshed();
     return token === 'new' ? json(201, { id: 'own-1' }) : json(401);
   });
-  const recipe = { name: 'x', ingredients: [], steps: [], servings: null, totalMinutes: null, author: '', sourceUrl: '' };
+  const recipe = { name: 'x', ingredients: [], steps: [], servings: null, totalMinutes: null, author: '', sourceUrl: '', submissionId: '0'.repeat(32) };
   assert.equal(await s.client.addRecipe(recipe), 'own-1');
   assert.deepEqual(s.calls, ['POST /api/own-recipes', 'POST /api/auth/refresh', 'POST /api/own-recipes']);
 });
