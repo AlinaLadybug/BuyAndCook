@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { AccessibilityInfo, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { sourceName, type Client } from '../api';
-import { duration, known, mostServings, scale, stepsNote } from '../servings';
+import { duration, known, mostServings, resetTarget, scale, stepsNote } from '../servings';
 import { amount, errorText, plural } from '../text';
 import { color, font } from '../theme';
 import { Button, Loading, Note, Picture, Title, useLoad } from '../ui';
@@ -25,6 +25,7 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
   // Chosen on this screen; null: as the recipe is written.
   const [servings, setServings] = useState<number | null>(null);
   const fewer = useRef<ComponentRef<typeof View>>(null);
+  const more = useRef<ComponentRef<typeof View>>(null);
   const written = known(data?.servings); // 0: unknown
   const chosen = servings ?? written;
   const changed = chosen !== written;
@@ -35,6 +36,21 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
     setServings(next);
     // VoiceOver has no live regions.
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(portions(next));
+  }
+
+  // "Як у рецепті" goes away when pressed, so the focus moves to a stepper button.
+  function reset() {
+    setServings(null);
+    // After the render: a disabled button cannot take focus.
+    requestAnimationFrame(() => {
+      const target = (resetTarget(written) === 'fewer' ? fewer : more).current;
+      if (!target) return;
+      if (Platform.OS === 'web') return target.focus();
+      // focus() does not move VoiceOver or TalkBack.
+      AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      // Queued, so that the focus move does not cut it off.
+      if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(portions(written), { queue: true });
+    });
   }
 
   async function toggle() {
@@ -90,6 +106,7 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
                     {portions(chosen)}
                   </Text>
                   <Step
+                    ref={more}
                     glyph="+"
                     label="Більше порцій"
                     disabled={chosen >= mostServings(written)}
@@ -100,11 +117,7 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
                   <Button
                     label={`Як у рецепті (${written})`}
                     tone="plain"
-                    onPress={() => {
-                      choose(written);
-                      // The pressed button goes away. After the render: a disabled button cannot take focus.
-                      requestAnimationFrame(() => fewer.current?.focus());
-                    }}
+                    onPress={reset}
                   />
                 ) : null}
               </View>
@@ -187,7 +200,7 @@ const styles = StyleSheet.create({
   },
   glyph: { fontFamily: font.strong, fontSize: 22, color: color.ink },
   count: { fontFamily: font.strong, fontSize: 16, color: color.ink, minWidth: 96, flexShrink: 1, textAlign: 'center' },
-  amounts: { flexShrink: 1, alignItems: 'flex-end' },
+  amounts: { flexShrink: 0, maxWidth: '60%', alignItems: 'flex-end' },
   amount: { fontFamily: font.strong, fontSize: 15, color: color.ink },
   step: { flexDirection: 'row', gap: 12 },
   number: { fontFamily: font.display, fontSize: 18, color: color.beet, minWidth: 24 },

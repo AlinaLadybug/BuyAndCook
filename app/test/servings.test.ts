@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { duration, known, mostServings, scale, stepsNote } from '../src/servings.ts';
+import { duration, known, mostServings, resetTarget, scale, stepsNote } from '../src/servings.ts';
 import { amount } from '../src/text.ts';
 
 const text = (quantity: number, unit: string, written: number, chosen: number) => {
@@ -63,4 +63,23 @@ test('the note above the steps is in the accusative', () => {
     '11 порцій, як у рецепті.',
     '21 порцію, як у рецепті.',
   ]);
+});
+
+test('an amount as written rounds in decimal, like the website', () => {
+  const cases: [number, string, string][] = [
+    [0.145, 'кг', '0,15 кг'],
+    [1.005, 'л', '1,01 л'],
+    [2.675, 'ст. л.', '2,68 ст. л.'],
+    [0.144999, 'кг', '0,14 кг'],
+    [0.1 + 0.2, 'кг', '0,3 кг'],
+    [500, 'г', '500 г'],
+    [2, 'зубчики', '2 зубчики'],
+    [0, 'за смаком', 'за смаком'],
+  ];
+  for (const [quantity, unit, expected] of cases) assert.equal(amount(quantity, unit), expected, String(quantity));
+  assert.equal(text(0.145, 'кг', 4, 4), '0,15 кг');
+});
+
+test('the focus after a reset never goes to a disabled button', () => {
+  assert.deepEqual([1, 2, 24].map(resetTarget), ['more', 'fewer', 'fewer']);
 });
