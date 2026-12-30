@@ -142,6 +142,37 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-saved .ui-muted { display: block; }
 .ui-saved .ui-link { min-width: 44px; }
 
+/* Calendar */
+.ui-range-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 12px; }
+.ui-range { margin: 0; font-size: 24px; font-weight: 300; text-wrap: balance; }
+.ui .ui-to-today { display: none; }
+.ui .ui-note { margin-top: 16px; }
+.ui-week { margin-top: 24px; }
+.ui-day { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 20px 14px; border: 2px solid transparent; border-top-color: rgba(14, 21, 14, .12); }
+.ui-day[aria-current] { border-color: var(--forest); border-radius: 24px; }
+.ui-day-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 8px; }
+.ui-day h2 { margin: 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui-today { padding: 4px 12px; border-radius: 9999px; background: var(--forest); color: var(--cream); font-size: 14px; font-weight: 600; }
+.ui-meal { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.ui-meal h3 { margin: 0; color: var(--muted); font-size: 14px; font-weight: 400; }
+.ui-meal ul { align-self: stretch; }
+.ui-meal li + li { margin-top: 8px; }
+.ui-meal .ui-link { min-width: 44px; line-height: 1.25; }
+.ui-stepper { display: flex; align-items: center; gap: 4px; }
+.ui-stepper > span { min-width: 80px; text-align: center; font-variant-numeric: tabular-nums; }
+.ui-stepper .ui-icon-btn { border: 1px solid var(--line); }
+.ui-stepper .ui-remove { margin-left: 8px; border-color: transparent; }
+.ui .ui-stepper [aria-disabled="true"] { opacity: .4; cursor: default; }
+.ui-panel-search { flex: none; align-self: stretch; }
+.ui-panel-body > .ui-choices { align-self: stretch; }
+.ui-choices label { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); font-weight: 600; line-height: 1.25; cursor: pointer; }
+.ui .ui-choices input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--forest); }
+.ui-choices .ui-muted { display: block; font-weight: 400; }
+.ui-panel-foot .ui-stepper { justify-content: center; margin-bottom: 12px; }
+.ui .ui-panel-foot .ui-error { margin-bottom: 12px; }
+.ui .ui-panel-foot p { margin: 0 0 8px; }
+.ui .ui-panel-foot .ui-btn:disabled { opacity: .5; }
+
 /* Errors */
 .ui-error { padding: 12px 16px; border: 1px solid var(--error); border-radius: 8px; background: #fff; color: var(--error); font-size: 14px; }
 .ui-toast { position: fixed; z-index: 12; left: 50%; bottom: calc(104px + var(--tabbar)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); box-shadow: var(--shadow); }
@@ -205,11 +236,22 @@ details.ui-sources { display: block; }
     .ui .ui-finder h1, .ui .ui-auth h1 { max-width: none; font-size: 56px; }
 }
 
+/* The day beside its three meals: from here each column holds the servings controls, a scrollbar included. */
+@media (min-width: 1100px) {
+    .ui-day { grid-template-columns: 240px repeat(3, minmax(0, 1fr)); }
+    .ui-day-head { grid-column: 1; flex-direction: column; align-items: flex-start; }
+}
+
 @media (max-width: 999px) {
     .ui .ui-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .ui-finder { flex-direction: column; align-items: stretch; gap: 32px; }
     .ui-search { flex: none; max-width: 480px; }
     .ui-header-nav { gap: 16px; }
+    /* Three meals side by side are narrow here: the servings controls close up. */
+    .ui-day { gap: 8px; padding-left: 8px; padding-right: 8px; }
+    .ui-meal .ui-stepper { gap: 0; }
+    .ui-meal .ui-stepper > span { min-width: 68px; font-size: 14px; }
+    .ui-meal .ui-remove { margin-left: 0; }
 }
 
 @media (max-width: 699px) {
@@ -246,7 +288,7 @@ details.ui-sources { display: block; }
     .ui-planbar .ui-thumb + .ui-thumb { margin-left: -18px; }
     .ui-toast { bottom: calc(92px + var(--tabbar)); }
 
-    .ui-tabbar { position: fixed; z-index: 11; inset: auto 0 0; display: grid; grid-template-columns: repeat(3, 1fr); height: var(--tabbar); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid rgba(14, 21, 14, .12); background: var(--cream); }
+    .ui-tabbar { position: fixed; z-index: 11; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); height: var(--tabbar); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid rgba(14, 21, 14, .12); background: var(--cream); }
     .ui .ui-tabbar > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: none; }
     .ui .ui-tabbar > [aria-current] { color: var(--forest); font-weight: 600; }
 
@@ -255,6 +297,27 @@ details.ui-sources { display: block; }
     .ui-panel-body { padding: 24px 16px 32px; }
     .ui-panel-title { font-size: 32px; }
     .ui-panel-foot { padding-left: 16px; padding-right: 16px; }
+
+    .ui .ui-to-today { display: inline-flex; flex: none; }
+    .ui-range { font-size: 20px; }
+    .ui-weeks { flex-wrap: nowrap; gap: 8px; }
+    .ui-weeks .ui-btn { flex: auto; padding: 6px 8px; font-size: 14px; }
+    .ui-weeks span span { display: none; }
+    .ui .ui-week { margin-top: 12px; }
+    .ui-day { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px 8px; }
+    /* The meal's name and its add button share a row, the dishes go below. */
+    .ui-meal { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; }
+    .ui-meal h3 { grid-area: 1 / 1; }
+    .ui-meal > .ui-btn { grid-area: 1 / 2; }
+    .ui-meal ul { grid-column: 1 / -1; }
+    .ui-meal ul:not(:has(li)) { display: none; }
+    .ui-meal li:last-child { padding-bottom: 8px; }
+}
+
+/* 320px: the three week links need less padding to stay in one row. */
+@media (max-width: 339px) {
+    .ui-weeks { gap: 4px; }
+    .ui .ui-weeks .ui-btn { padding-left: 2px; padding-right: 2px; }
 }
 
 /* Very narrow phones: the thumbnails make way for the text. */

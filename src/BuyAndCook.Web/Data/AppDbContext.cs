@@ -17,6 +17,22 @@ public sealed class SavedRecipe
     public required string RecipeId { get; set; }
 }
 
+public enum Meal
+{
+    Breakfast,
+    Lunch,
+    Dinner
+}
+
+public sealed class CalendarEntry
+{
+    public required string UserId { get; set; }
+    public required DateOnly Date { get; set; }
+    public required Meal Meal { get; set; }
+    public required string RecipeId { get; set; }
+    public required int Servings { get; set; }
+}
+
 public sealed class SearchWord
 {
     public required string UserId { get; set; }
@@ -35,6 +51,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
 {
     public DbSet<PlanItem> PlanItems => Set<PlanItem>();
     public DbSet<SavedRecipe> SavedRecipes => Set<SavedRecipe>();
+    public DbSet<CalendarEntry> CalendarEntries => Set<CalendarEntry>();
     public DbSet<SearchWord> SearchWords => Set<SearchWord>();
     public DbSet<SilpoSecret> SilpoSecrets => Set<SilpoSecret>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
@@ -51,6 +68,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
         {
             saved.HasKey(x => new { x.UserId, x.RecipeId });
             saved.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+        builder.Entity<CalendarEntry>(entry =>
+        {
+            entry.HasKey(x => new { x.UserId, x.Date, x.Meal, x.RecipeId });
+            // By name, so that reordering the enum does not change stored rows.
+            entry.Property(x => x.Meal).HasConversion<string>();
+            entry.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
         });
         builder.Entity<SearchWord>(word =>
         {

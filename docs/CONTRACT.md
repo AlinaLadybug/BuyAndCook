@@ -32,9 +32,14 @@ Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: 
 | GET /api/saved | yes | | 200 {recipeIds:[]} |
 | PUT /api/saved/{recipeId} | yes | | 204; 404 unknown |
 | DELETE /api/saved/{recipeId} | yes | | 204 |
+| GET /api/calendar?from=2026-12-28&to=2027-01-03 | yes | | 200 {entries:[{date,meal,recipeId,servings}]}; 400 |
+| PUT /api/calendar/{date}/{meal}/{recipeId} | yes | {servings} | 204; 400; 404 unknown recipe or meal |
+| DELETE /api/calendar/{date}/{meal}/{recipeId} | yes | | 204; 400 bad date; 404 unknown meal |
 | GET /api/shopping-list | yes | | 200 {items:[{name,quantity,unit}]} |
 
-Errors: 400 `{errors:{Code:[..]}}` on registration, 401, 429 on rate limit. `/api` never returns HTML.
+Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` or `dinner`; `from`..`to` is inclusive, at most 31 days; entries are ordered by date, meal, recipe. `servings` is 1..20 and is only stored: amounts are not scaled. PUT adds the recipe to the meal or replaces its servings. Recipes no longer in the dataset are left out. The calendar is separate from the plan and the shopping list.
+
+Errors: 400 `{errors:{Code:[..]}}` on registration and the calendar, 401, 429 on rate limit. `/api` never returns HTML.
 Client: on 401 refresh once and retry, then show login. Ticked items stay on the device.
 
 ## Web pages

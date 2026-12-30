@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BuyAndCook.Web.Data;
 
-/// <summary>What each account keeps: the recipe plan, saved recipes and its own product search words.</summary>
+/// <summary>What each account keeps: the recipe plan, saved recipes, the calendar and its own product search words.</summary>
 public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
 {
     public async Task<IReadOnlyList<string>> GetPlanAsync(string userId)
@@ -60,6 +60,59 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
     {
         await using var db = await contexts.CreateDbContextAsync();
         await db.SavedRecipes.Where(item => item.UserId == userId && item.RecipeId == recipeId).ExecuteDeleteAsync();
+    }
+
+    public async Task<IReadOnlyList<CalendarEntry>> GetCalendarAsync(string userId, DateOnly from, DateOnly to)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        var entries = await db.CalendarEntries
+            .Where(entry => entry.UserId == userId && entry.Date >= from && entry.Date <= to)
+            .ToListAsync();
+        // Sorted here: the database would order the meals by name.
+        return entries.OrderBy(entry => entry.Date).ThenBy(entry => entry.Meal)
+            .ThenBy(entry => entry.RecipeId, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>Changes the servings of a dish that is still in the calendar; false when it is not.</summary>
+    public async Task<bool> UpdateCalendarServingsAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(servings, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(servings, 20);
+        await using var db = await contexts.CreateDbContextAsync();
+        return await db.CalendarEntries
+            .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
+            .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Servings, servings)) > 0;
+    }
+
+    public async Task SetCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
+    {
+        if (await UpdateCalendarServingsAsync(userId, date, meal, recipeId, servings))
+        {
+            return;
+        }
+
+        await using var db = await contexts.CreateDbContextAsync();
+        db.CalendarEntries.Add(new CalendarEntry { UserId = userId, Date = date, Meal = meal, RecipeId = recipeId, Servings = servings });
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // Another write added the row first: this one still sets the servings.
+            if (!await UpdateCalendarServingsAsync(userId, date, meal, recipeId, servings))
+            {
+                throw;
+            }
+        }
+    }
+
+    public async Task RemoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        await db.CalendarEntries
+            .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
+            .ExecuteDeleteAsync();
     }
 
     public async Task<IReadOnlyDictionary<string, string>> GetSearchWordsAsync(string userId, string providerId)

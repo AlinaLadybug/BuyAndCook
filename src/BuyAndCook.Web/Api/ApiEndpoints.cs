@@ -1,3 +1,4 @@
+using System.Globalization;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Web.Data;
@@ -118,6 +119,60 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
+        signedIn.MapGet("/calendar", async (string? from, string? to, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        {
+            if (!TryDate(from, out var first) || !TryDate(to, out var last) || first > last || last.DayNumber - first.DayNumber >= 31)
+            {
+                return Invalid("InvalidRange", "from and to must be dates (yyyy-MM-dd), from not after to, at most 31 days.");
+            }
+
+            var known = (await recipes.GetRecipesAsync()).Select(recipe => recipe.Id).ToHashSet();
+            var entries = await store.GetCalendarAsync(UserId(context), first, last);
+            return Results.Ok(new
+            {
+                Entries = entries.Where(entry => known.Contains(entry.RecipeId))
+                    .Select(entry => new { entry.Date, Meal = entry.Meal.ToString().ToLowerInvariant(), entry.RecipeId, entry.Servings })
+            });
+        });
+
+        signedIn.MapPut("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, ServingsRequest body,
+            HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        {
+            if (ParseMeal(meal) is not { } parsed || (await recipes.GetRecipesAsync()).All(recipe => recipe.Id != recipeId))
+            {
+                return Results.NotFound();
+            }
+
+            if (!TryDate(date, out var day))
+            {
+                return InvalidDate();
+            }
+
+            if (body.Servings is < 1 or > 20)
+            {
+                return Invalid("InvalidServings", "servings must be from 1 to 20.");
+            }
+
+            await store.SetCalendarEntryAsync(UserId(context), day, parsed, recipeId, body.Servings);
+            return Results.NoContent();
+        });
+
+        signedIn.MapDelete("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, HttpContext context, UserStore store) =>
+        {
+            if (ParseMeal(meal) is not { } parsed)
+            {
+                return Results.NotFound();
+            }
+
+            if (!TryDate(date, out var day))
+            {
+                return InvalidDate();
+            }
+
+            await store.RemoveCalendarEntryAsync(UserId(context), day, parsed, recipeId);
+            return Results.NoContent();
+        });
+
         signedIn.MapGet("/shopping-list", async (HttpContext context, UserStore store, IRecipeProvider recipes, ShoppingListGenerator generator) =>
             new
             {
@@ -125,6 +180,25 @@ public static class ApiEndpoints
                     .Select(item => new { item.Name, item.Quantity, item.Unit })
             });
     }
+
+    private sealed record ServingsRequest(int Servings);
+
+    private static bool TryDate(string? value, out DateOnly date) =>
+        DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+
+    // Not Enum.TryParse: it also takes numbers.
+    private static Meal? ParseMeal(string value) => value switch
+    {
+        "breakfast" => Meal.Breakfast,
+        "lunch" => Meal.Lunch,
+        "dinner" => Meal.Dinner,
+        _ => null
+    };
+
+    private static IResult Invalid(string code, string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [code] = [message] });
+
+    private static IResult InvalidDate() => Invalid("InvalidDate", "date must be yyyy-MM-dd.");
 
     private static string UserId(HttpContext context) => SilpoSignInEndpoints.UserId(context.User)!;
 
