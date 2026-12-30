@@ -36,3 +36,29 @@ export function replaceAddress(address) {
 export function keepInView(element) {
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView({ block: 'start' });
 }
+
+// A view setting of the device. Storage may be blocked: the list then starts grouped.
+export function readListView() {
+    try {
+        return localStorage.getItem('list-view');
+    } catch {
+        return null;
+    }
+}
+
+export function saveListView(view) {
+    try {
+        localStorage.setItem('list-view', view);
+    } catch {
+        // Not remembered.
+    }
+}
+
+export function select(field) {
+    field?.focus();
+    field?.select();
+}
+
+export function printPage() {
+    window.print();
+}

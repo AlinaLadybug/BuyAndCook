@@ -1,0 +1,222 @@
+const { test, expect } = require('@playwright/test');
+const { register } = require('./account');
+
+const card = (page, name) => page.getByTestId('recipe-card').filter({ hasText: name });
+const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+const listPanel = (page) => page.getByRole('dialog', { name: 'Список покупок' });
+const list = (page) => page.getByTestId('shopping-list');
+const products = (page) => list(page).getByRole('listitem');
+const tick = (page, name) => list(page).getByRole('checkbox', { name, exact: true });
+const line = (page, name) => products(page).filter({ has: page.getByRole('checkbox', { name, exact: true }) });
+const left = (page) => listPanel(page).getByRole('status').filter({ hasText: 'Лишилося' });
+const view = (page, name) => listPanel(page).getByRole('button', { name, exact: true });
+const groups = (page) => list(page).getByRole('heading', { level: 4 });
+
+async function add(page, ...names) {
+  for (const name of names) {
+    await card(page, name).getByRole('button', { name: /^Додати: / }).click();
+    await expect(card(page, name).getByRole('button', { name: /^У плані: / })).toBeVisible();
+  }
+}
+
+async function openList(page) {
+  await page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' }).click();
+  await expect(tick(page, 'Морква')).toBeEnabled();
+}
+
+async function reopen(page) {
+  await page.reload();
+  await ready(page);
+  await openList(page);
+}
+
+async function remaining(page) {
+  const [, open, all] = (await left(page).textContent()).match(/Лишилося (\d+) з (\d+)/);
+  return [Number(open), Number(all)];
+}
+
+test('ticks a product off, keeps it, and opens it again when more is needed', async ({ page }) => {
+  await register(page);
+  await add(page, 'Борщ');
+  await openList(page);
+
+  const count = await products(page).count();
+  expect(await remaining(page)).toEqual([count, count]);
+
+  await tick(page, 'Морква').click();
+  await expect(tick(page, 'Морква')).toBeChecked();
+  await expect(line(page, 'Морква').locator('.ui-tick span')).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(left(page)).toHaveText(`Лишилося ${count - 1} з ${count}`);
+
+  // The name is the label. Quick presses on other lines are not lost, a double click does not undo.
+  await list(page).locator('label', { hasText: 'Цибуля' }).dblclick();
+  await tick(page, 'Буряк').click();
+  await expect(tick(page, 'Цибуля')).toBeChecked();
+  await expect(tick(page, 'Буряк')).toBeChecked();
+  await expect(left(page)).toHaveText(`Лишилося ${count - 3} з ${count}`);
+  await tick(page, 'Буряк').click();
+  await expect(tick(page, 'Буряк')).not.toBeChecked();
+
+  await reopen(page);
+  await expect(tick(page, 'Морква')).toBeChecked();
+  await expect(tick(page, 'Цибуля')).toBeChecked();
+  await expect(tick(page, 'Буряк')).not.toBeChecked();
+
+  // Read again when the panel is opened again: unticked in another tab meanwhile.
+  const other = await page.context().newPage();
+  await other.goto('/');
+  await ready(other);
+  await openList(other);
+  await tick(other, 'Цибуля').click();
+  await expect(tick(other, 'Цибуля')).not.toBeChecked();
+  await other.close();
+  await listPanel(page).getByRole('button', { name: 'Закрити' }).click();
+  await openList(page);
+  await expect(tick(page, 'Цибуля')).not.toBeChecked();
+
+  // The pilaf needs more carrot than was ticked.
+  await listPanel(page).getByRole('button', { name: 'Закрити' }).click();
+  await add(page, 'Плов');
+  await openList(page);
+  await expect(line(page, 'Морква')).toContainText('450 г');
+  await expect(tick(page, 'Морква')).not.toBeChecked();
+});
+
+test('groups the list, remembers the view and works from the keyboard', async ({ page }) => {
+  await register(page);
+  await add(page, 'Борщ', 'Плов', 'Сирники', 'Млинці', 'Грецький салат');
+  await openList(page);
+
+  await expect(view(page, 'За групами')).toHaveAttribute('aria-pressed', 'true');
+  await expect(groups(page).first()).toHaveText('Овочі та фрукти');
+  const count = await products(page).count();
+
+  const salt = products(page).filter({ hasText: 'Сіль' }).filter({ has: page.locator('details') });
+  await salt.locator('summary').click();
+  await view(page, 'За порядком').focus();
+  await page.keyboard.press('Enter');
+  await expect(view(page, 'За порядком')).toHaveAttribute('aria-pressed', 'true');
+  await expect(groups(page)).toHaveCount(0);
+  await expect(products(page)).toHaveCount(count);
+  await expect(salt.locator('details')).toHaveAttribute('open', '');
+
+  await tick(page, 'Морква').focus();
+  await page.keyboard.press('Space');
+  await expect(tick(page, 'Морква')).toBeChecked();
+  await expect(tick(page, 'Морква')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(tick(page, 'Морква')).not.toBeChecked();
+
+  await reopen(page);
+  await expect(view(page, 'За порядком')).toHaveAttribute('aria-pressed', 'true');
+  await expect(groups(page)).toHaveCount(0);
+  await view(page, 'За групами').press('Enter');
+  await expect(groups(page).first()).toBeVisible();
+  await reopen(page);
+  await expect(groups(page).first()).toBeVisible();
+
+  for (const width of [360, 768, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const area of [page.locator('html'), listPanel(page).locator('.ui-panel-scroll')]) {
+      expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    }
+    const small = await listPanel(page).locator('button, a, summary, label.ui-tick').filter({ visible: true })
+      .evaluateAll((elements) => elements
+        .filter((el) => el.getBoundingClientRect().height < 43.9 || el.getBoundingClientRect().width < 43.9)
+        .map((el) => `${el.textContent.trim()}: ${el.getBoundingClientRect().height}`));
+    expect(small).toEqual([]);
+    await expect(listPanel(page).locator('.ui-btn-lime')).toHaveCount(1);
+  }
+});
+
+test('a blocked localStorage breaks nothing', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } }));
+  await register(page);
+  await add(page, 'Борщ');
+  await openList(page);
+
+  await expect(groups(page).first()).toBeVisible();
+  await view(page, 'За порядком').click();
+  await expect(groups(page)).toHaveCount(0);
+  await tick(page, 'Морква').click();
+  await expect(tick(page, 'Морква')).toBeChecked();
+});
+
+test('copies the open lines, or shows them when the browser refuses', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await register(page);
+  await add(page, 'Борщ');
+  await openList(page);
+  await tick(page, 'Морква').click();
+  await expect(tick(page, 'Морква')).toBeChecked();
+  const copy = view(page, 'Скопіювати');
+  const copied = listPanel(page).getByRole('status').filter({ hasText: 'Список скопійовано.' });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  const [open] = await remaining(page);
+
+  await copy.press('Enter');
+  await expect(copied).toBeVisible();
+  const grouped = await clipboard();
+  expect(grouped).toMatch(/^Овочі та фрукти\n/);
+  expect(grouped).toMatch(/\nЦибуля: \d+ /);
+  expect(grouped).not.toContain('Морква');
+
+  await view(page, 'За порядком').click();
+  await expect(copied).toHaveCount(0);
+  await copy.click();
+  await expect(copied).toBeVisible();
+  const flat = await clipboard();
+  expect(flat).not.toContain('Овочі та фрукти');
+  expect(flat.split('\n')).toHaveLength(open);
+
+  // Blazor keeps the function it called first: a reload, then a clipboard that refuses.
+  await reopen(page);
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); });
+  await copy.click();
+  const field = listPanel(page).getByRole('textbox', { name: 'Список для копіювання' });
+  await expect(field).toHaveValue(flat);
+  await expect(field).toHaveAttribute('readonly', '');
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(flat);
+  await expect(listPanel(page)).toContainText('Браузер не дав скопіювати.');
+});
+
+test('prints the list and nothing else, over several pages when long', async ({ page }) => {
+  await page.addInitScript(() => { window.print = () => { window.printed = (window.printed || 0) + 1; }; });
+  await register(page);
+  // Nothing to copy or print while there is no list.
+  await page.getByRole('navigation', { name: 'Розділи' }).getByRole('button', { name: 'Список' }).click();
+  await expect(listPanel(page)).toContainText('Додай страву');
+  await expect(view(page, 'Скопіювати')).toHaveCount(0);
+  await expect(view(page, 'Надрукувати')).toHaveCount(0);
+  await listPanel(page).getByRole('button', { name: 'Закрити' }).click();
+
+  await add(page, 'Борщ');
+  await openList(page);
+  await tick(page, 'Морква').click();
+  await expect(tick(page, 'Морква')).toBeChecked();
+  await view(page, 'Надрукувати').click();
+  await expect.poll(() => page.evaluate(() => window.printed)).toBe(1);
+
+  const pages = async () => (await page.pdf({ format: 'A5' })).toString('latin1').match(/\/Type\s*\/Page\b/g).length;
+  await page.emulateMedia({ media: 'print' });
+  const text = await page.locator('body').innerText();
+  for (const shown of ['Список покупок', 'Овочі та фрукти', 'Морква', 'Цибуля']) {
+    expect(text).toContain(shown);
+  }
+  for (const hidden of ['Що готуємо', 'Страва дня', 'Сирники', 'Скопіювати', 'За групами', 'Лишилося', 'Сільпо', 'Борщ', 'Допомога']) {
+    expect(text).not.toContain(hidden);
+  }
+  // The box is drawn on paper: empty, or ticked.
+  const box = (name) => list(page).locator(".ui-tick", { hasText: name }).evaluate((el) => getComputedStyle(el, '::before').content);
+  expect(await box('Морква')).toBe('"✓"');
+  expect(await box('Цибуля')).toBe('""');
+  const short = await pages();
+
+  await page.emulateMedia({ media: 'screen' });
+  await listPanel(page).getByRole('button', { name: 'Закрити' }).click();
+  await add(page, 'Плов', 'Сирники', 'Млинці', 'Грецький салат');
+  await openList(page);
+  await page.emulateMedia({ media: 'print' });
+  expect(await pages()).toBeGreaterThan(Math.max(1, short));
+});

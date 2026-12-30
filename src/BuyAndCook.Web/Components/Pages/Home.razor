@@ -5,6 +5,7 @@
 @using BuyAndCook.Application.Models.Metro
 @using BuyAndCook.Application.Services
 @using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Components
 @using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Silpo
 @using Microsoft.AspNetCore.Components.Authorization
@@ -333,7 +334,7 @@
         </div>
     </dialog>
 
-    <dialog class="ui-panel" @ref="_listDialog" aria-labelledby="ui-list-title">
+    <dialog class="ui-panel ui-list-panel" @ref="_listDialog" aria-labelledby="ui-list-title">
         <div class="ui-panel-box">
             @CloseForm
             <div class="ui-panel-scroll" tabindex="-1">
@@ -388,28 +389,7 @@
                         }
                         else
                         {
-                            <ul class="ui-rows" data-testid="shopping-list">
-                                @foreach (var (item, dishes) in _listLines)
-                                {
-                                    <li @key="(item.Name, item.Unit)">
-                                        <div class="ui-product">
-                                            @item.Name
-                                            @if (dishes.Count > 3)
-                                            {
-                                                <details class="ui-sources">
-                                                    <summary>Для @Plural(dishes.Count, "страви", "страв", "страв")</summary>
-                                                    @DishLinks(dishes)
-                                                </details>
-                                            }
-                                            else
-                                            {
-                                                <div class="ui-sources">@DishLinks(dishes)</div>
-                                            }
-                                        </div>
-                                        <span>@Amount(item)</span>
-                                    </li>
-                                }
-                            </ul>
+                            <ProductList @ref="_products" UserId="@_userId" Lines="_listLines" Sources="Sources" Module="_module" />
                         }
                     }
 
@@ -552,6 +532,7 @@
     private ElementReference _listDialog;
     private ElementReference _listTitle;
     private ElementReference _finder;
+    private ProductList? _products;
 
     private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory;
     private bool SavedUnknown => _userId != null && _savedIds == null;
@@ -706,6 +687,21 @@
         _selectedIds.Clear();
         _selectedIds.UnionWith(plan);
         _listDays = toBuy.Days.Where(entry => known.Contains(entry.RecipeId) && !_removedDays.Contains(entry.Date)).ToList();
+        await ForgetStaleTicksAsync(toBuy, recipes);
+    }
+
+    // Only after a successful read, and by what is stored: a change not yet saved must not cost a tick.
+    private async Task ForgetStaleTicksAsync(ToBuy stored, List<Recipe> recipes)
+    {
+        try
+        {
+            var lines = ShoppingListGenerator.GenerateShoppingList(stored.Of(recipes));
+            await UserData.RemoveStaleTicksAsync(_userId!, lines.Select(ShoppingListGenerator.KeyOf));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Stale list ticks removal failed");
+        }
     }
 
     // The plan or a listed day may have changed in another tab or on the phone since the page was opened.
@@ -944,6 +940,10 @@
 
         await _module!.InvokeVoidAsync("open", _listDialog);
         await RefreshListAsync();
+        if (_products != null)
+        {
+            await _products.ReadTicksAsync();
+        }
     }
 
     private async Task ToggleRecipeAsync(string id)
@@ -1102,6 +1102,20 @@
         UpdateMetroExport();
     }
 
+    private RenderFragment Sources(List<Recipe> dishes) => @<text>
+        @if (dishes.Count > 3)
+        {
+            <details class="ui-sources">
+                <summary>Для @Plural(dishes.Count, "страви", "страв", "страв")</summary>
+                @DishLinks(dishes)
+            </details>
+        }
+        else
+        {
+            <div class="ui-sources">@DishLinks(dishes)</div>
+        }
+    </text>;
+
     private RenderFragment DishLinks(List<Recipe> dishes) => @<text>
         @foreach (var dish in dishes)
         {
@@ -1110,7 +1124,7 @@
     </text>;
 
     // 0 means the amount is unknown: show only the unit.
-    private static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
+    internal static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
         ? ingredient.Unit
         : $"{ingredient.Quantity.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
 
