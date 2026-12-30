@@ -144,13 +144,13 @@ test('a late address write does not overwrite the address of another page', asyn
 
   server.hold();
   await page.getByLabel('Страва або продукт').fill('ананас');
-  await page.evaluate(() => Blazor.navigateTo('/counter'));
+  await page.evaluate(() => Blazor.navigateTo('/help'));
   await expect.poll(() => server.count()).toBeGreaterThan(1);
   server.release();
 
   // The write was sent before the page, so it has run by now.
-  await expect(page.getByRole('heading', { name: 'Counter' })).toBeVisible();
-  expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/counter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Допомога' })).toBeVisible();
+  expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/help');
 });
 
 test('the late close of one recipe does not clear the next one', async ({ page }) => {
