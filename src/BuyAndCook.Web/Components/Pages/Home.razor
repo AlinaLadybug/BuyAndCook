@@ -139,7 +139,7 @@
                         @if (noMatch)
                         {
                             <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
-                            <p class="ui-muted">Перевір написання або спробуй інший продукт.</p>
+                            <p class="ui-muted">@(_category == AllCategory ? "Перевір написання або спробуй інший продукт." : "Спробуй категорію «Усі» або інший продукт.")</p>
                         }
                     </div>
                     @if (noMatch)
@@ -478,6 +478,13 @@
         ResetShown();
         StateHasChanged();
         _ = InvokeAsync(ShowRecipeFromAddressAsync);
+
+        // A late write from before this navigation may have put old parameters back.
+        // Never on the way to another page.
+        if (NavigationManager.ToBaseRelativePath(e.Location).Split('?', '#')[0].Length == 0)
+        {
+            _ = InvokeAsync(WriteAddressAsync);
+        }
     }
 
     // The address is changed by the browser alone: a Blazor navigation would echo an older
@@ -490,7 +497,14 @@
             ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
             ["recipe"] = _recipeId
         });
-        await JS.InvokeVoidAsync("history.replaceState", null, "", url);
+        try
+        {
+            await JS.InvokeVoidAsync("history.replaceState", null, "", url);
+        }
+        catch (JSException)
+        {
+            // WebKit and Firefox throw when it is called too often; a stale address is better than a dead page.
+        }
     }
 
     private Task OnQueryChanged()

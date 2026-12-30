@@ -72,6 +72,62 @@ test('guest search by name or ingredient lives in the address', async ({ page })
   await expect(cards).toHaveCount(0);
 });
 
+test('no results inside a category points to all recipes', async ({ page }) => {
+  await openHome(page);
+  await page.getByRole('button', { name: 'Супи', exact: true }).click();
+  await page.getByLabel('Страва або продукт').fill(plov.name);
+  const status = page.getByRole('status');
+  await expect(status).toContainText('Спробуй категорію «Усі» або інший продукт.');
+  await expect(status).not.toContainText('Перевір написання');
+});
+
+test('a browser that refuses to change the address keeps the page alive', async ({ page }) => {
+  await openHome(page);
+  await page.evaluate(() => {
+    history.replaceState = () => {
+      window.refused = (window.refused || 0) + 1;
+      throw new DOMException('Attempt to use history.replaceState() too often', 'SecurityError');
+    };
+  });
+  const search = page.getByLabel('Страва або продукт');
+  const cards = page.getByTestId('recipe-card');
+
+  await search.fill(plov.name);
+  await expect(cards).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => window.refused)).toBeGreaterThan(0);
+  await search.fill('ананас');
+  await expect(cards).toHaveCount(0);
+  await search.fill(plov.name);
+  await expect(cards).toHaveCount(1);
+  await expect(page.locator('#blazor-error-ui')).toBeHidden();
+});
+
+test('a late address write does not bring the old search back', async ({ page }) => {
+  // Holds what the server sends, so the address write for the query arrives after the navigation.
+  let held = null;
+  let release;
+  await page.routeWebSocket(/_blazor/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => (held ? held.push(message) : ws.send(message)));
+    release = () => {
+      held.forEach((message) => ws.send(message));
+      held = null;
+    };
+  });
+  await openHome(page);
+  const search = page.getByLabel('Страва або продукт');
+
+  held = [];
+  await search.fill('ананас');
+  await page.getByRole('link', { name: 'Рецепти', exact: true }).filter({ visible: true }).click();
+  await expect.poll(() => held.length).toBeGreaterThan(1);
+  release();
+
+  await expect(search).toHaveValue('');
+  await expect(page.getByTestId('recipe-card')).toHaveCount(recipes.length);
+  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(null);
+});
+
 test('a long plain dish of the day keeps its label inside the hero', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 });
   await openHome(page);
