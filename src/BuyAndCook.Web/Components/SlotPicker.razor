@@ -3,20 +3,20 @@
 
 @if (Slots.Count == 0)
 {
-    <p class="meta">Вільного часу немає.</p>
+    <p class="ui-muted">Вільного часу немає.</p>
 }
 else
 {
-    <div class="silpo-form">
-        <label class="silpo-field">Час
-            <select class="input" @bind="_index">
+    <div class="ui-silpo-form">
+        <label class="ui-label">Час
+            <select class="ui-input" @bind="_index">
                 @for (var i = 0; i < Slots.Count; i++)
                 {
                     <option value="@i">@Format(Slots[i])</option>
                 }
             </select>
         </label>
-        <button class="btn primary" disabled="@Disabled" @onclick="() => OnPick.InvokeAsync(Slots[Math.Min(_index, Slots.Count - 1)])">Підтвердити час</button>
+        <button class="ui-btn ui-btn-lime" disabled="@Disabled" @onclick="() => OnPick.InvokeAsync(Slots[Math.Min(_index, Slots.Count - 1)])">Підтвердити час</button>
     </div>
 }
 
