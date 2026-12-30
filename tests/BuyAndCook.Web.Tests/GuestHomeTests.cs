@@ -49,6 +49,15 @@ public sealed class GuestHomeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_guest_cannot_download_the_dataset()
+    {
+        var response = await _app.CreateClient().GetAsync("/data/recipes.json");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain("\"steps\"", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task A_search_address_renders_only_matching_recipes()
     {
         var html = await HomeAsync(_app, $"/?q={Uri.EscapeDataString("фета")}");
