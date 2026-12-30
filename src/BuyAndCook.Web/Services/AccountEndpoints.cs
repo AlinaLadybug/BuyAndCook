@@ -95,6 +95,13 @@ public static class AccountEndpoints
                 return Results.LocalRedirect(Local(returnUrl));
             }
 
+            // Already linked, so there is nothing to link: refused as the password form refuses it.
+            if (known.IsLockedOut || known.RequiresTwoFactor)
+            {
+                await ForgetProviderAsync();
+                return Results.LocalRedirect(LoginAddress("login", asked, action));
+            }
+
             // An existing account is never linked by email alone: sign-up does not confirm addresses and Facebook
             // does not vouch for them, so the person proves the account's password once, on /link-account.
             var user = new IdentityUser { UserName = email, Email = email };
@@ -154,7 +161,8 @@ public static class AccountEndpoints
         limited.MapPost("/set-password", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
             [FromForm] string? password) =>
         {
-            if (await users.GetUserAsync(context.User) is not { } user)
+            // Checked against the database now: a revoked cookie lives on for a minute, too long to add a password with.
+            if (await signIn.ValidateSecurityStampAsync(context.User) is not { } user)
             {
                 return Results.LocalRedirect("/login?returnUrl=%2Fset-password");
             }

@@ -411,6 +411,28 @@ public sealed class PasswordResetTests : IDisposable
         Assert.Equal((true, true, 3, true), await FactorsAsync(_app));
     }
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task A_first_proof_of_the_address_removes_the_linked_providers(bool confirmed, int left)
+    {
+        await CreateAsync(_app);
+        await UsersAsync(_app, async users =>
+        {
+            var user = (await users.FindByEmailAsync(Email))!;
+            user.EmailConfirmed = confirmed;
+            return await users.AddLoginAsync(user, new UserLoginInfo("Facebook", "stranger", "Facebook"));
+        });
+        Task<int> LoginsAsync() => UsersAsync(_app, async users => (await users.GetLoginsAsync((await users.FindByEmailAsync(Email))!)).Count);
+        var link = await RequestLinkAsync(_app);
+
+        await ResetAsync(Client(_app), link, "short");
+        Assert.Equal(1, await LoginsAsync());
+
+        await ResetAsync(Client(_app), link);
+        Assert.Equal(left, await LoginsAsync());
+    }
+
     private static Task<bool> ValidAsync(StampAuthenticationStateProvider provider, ClaimsPrincipal principal) =>
         (Task<bool>)typeof(StampAuthenticationStateProvider)
             .GetMethod("ValidateAuthenticationStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!

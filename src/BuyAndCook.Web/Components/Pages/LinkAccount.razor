@@ -40,7 +40,7 @@
             {
                 <a class="ui-link ui-auth-help" href="/forgot-password" target="_top">Не пам'ятаєш пароль?</a>
             }
-            <a class="ui-link ui-auth-help" href="/login" target="_top">Назад до входу</a>
+            <a class="ui-link ui-auth-help" href="@backUrl" target="_top">Назад до входу</a>
         }
 
         <HelpFooter Target="_top" />
@@ -52,6 +52,7 @@
 
     private string? email;
     private string? provider;
+    private string? backUrl; // keeps what the guest came for
 
     protected override async Task OnInitializedAsync()
     {
@@ -62,5 +63,7 @@
         }
 
         (email, provider) = (user.Email, info.ProviderDisplayName);
+        var properties = info.AuthenticationProperties;
+        backUrl = AccountEndpoints.LoginAddress("exists-external", properties?.GetString("returnUrl"), GuestAction.From(properties));
     }
 }

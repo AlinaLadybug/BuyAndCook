@@ -219,11 +219,12 @@ public sealed class LoginIntentTests : IDisposable
     }
 
     [Fact]
-    public async Task Linking_a_provider_finishes_the_action_once()
+    public async Task Linking_a_provider_completes_the_guest_action()
     {
         await SubmitAsync(Client(), "/account/register", Fields(add: null));
         var client = Client();
         Assert.Equal("/link-account", await GoogleAsync(client));
+        Assert.Contains($"href=\"/login?error=exists-external&{Intent}\"", await PageAsync(client, "/link-account"));
 
         Assert.Equal(Catalogue, await SubmitAsync(client, "/account/link", new() { ["password"] = Password }));
 

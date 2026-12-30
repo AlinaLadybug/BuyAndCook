@@ -228,10 +228,58 @@ public sealed class SocialSignInTests : IDisposable
         Assert.Empty(await LoginsAsync());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_linked_account_that_is_refused_never_reaches_the_link_page(bool locked)
+    {
+        await RegisterAsync();
+        var linking = Client();
+        await SignInWithGoogleAsync(linking);
+        await LinkAsync(linking);
+        if (locked)
+        {
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                await PostAsync(Client(), "/account/login", new() { ["email"] = Email, ["password"] = "wrong-password" });
+            }
+        }
+        else
+        {
+            await UsersAsync(async users =>
+            {
+                var user = (await users.FindByEmailAsync(Email))!;
+                await users.ResetAuthenticatorKeyAsync(user);
+                return await users.SetTwoFactorEnabledAsync(user, true);
+            });
+        }
+
+        var client = Client();
+
+        Assert.Equal("/login?error=login&returnUrl=%2Fsilpo", await SignInWithGoogleAsync(client));
+        // The provider's cookie is gone: the link page has nothing to wait for.
+        Assert.Equal("/login?error=external", (await client.GetAsync("/link-account")).Headers.Location?.OriginalString.Replace("https://localhost", ""));
+    }
+
+    [Fact]
+    public async Task A_revoked_cookie_cannot_add_a_password()
+    {
+        var client = Client();
+        await SignInWithGoogleAsync(client);
+        await UsersAsync(async users => await users.UpdateSecurityStampAsync(Assert.Single(users.Users.ToList())));
+
+        Assert.Equal("/login?returnUrl=%2Fset-password", await SubmitAsync(client, "/account/set-password", Password));
+
+        Assert.False(await UsersAsync(users => users.HasPasswordAsync(Assert.Single(users.Users.ToList()))));
+    }
+
     [Fact]
     public async Task A_Google_account_gets_a_password_that_is_never_replaced()
     {
-        var client = Client();
+        // Every request checks the security stamp, so a session that was not renewed would end at once.
+        using var app = _app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.Zero)));
+        var client = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
         await SignInWithGoogleAsync(client);
         var id = await UserIdAsync();
         Assert.Contains("action=\"/account/set-password\"", await PageAsync(client, "/set-password"));
