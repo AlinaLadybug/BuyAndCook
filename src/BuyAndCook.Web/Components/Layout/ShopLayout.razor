@@ -2,8 +2,10 @@
 
 @Body
 
-<div id="blazor-error-ui" data-nosnippet>
-    An unhandled error has occurred.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
+<div id="blazor-error-ui" class="ui-system" aria-live="assertive" data-nosnippet>
+    <p>Щось пішло не так. Онови сторінку, щоб продовжити.</p>
+    <button type="button" class="dismiss ui-icon-btn" aria-label="Закрити повідомлення">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+    </button>
+    <a href="." class="reload ui-btn ui-btn-lime">Оновити сторінку</a>
 </div>
