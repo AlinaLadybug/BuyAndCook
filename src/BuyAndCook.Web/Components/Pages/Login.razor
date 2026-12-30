@@ -1,4 +1,6 @@
 @page "/login"
+@using Microsoft.AspNetCore.Identity
+@inject SignInManager<IdentityUser> SignIn
 
 <PageTitle>Вхід</PageTitle>
 
@@ -15,13 +17,32 @@
         }
         else if (Error == "exists")
         {
-            <div class="error" role="alert">Такий email уже зареєстрований. Увійди з паролем.</div>
+            <div class="error" role="alert">Такий email уже зареєстрований. Увійди тим способом, яким реєструвався.</div>
         }
         else if (Error == "register")
         {
             <div class="error" role="alert">Не вдалося зареєструватися. Пароль має містити щонайменше 8 символів.</div>
         }
+        else if (Error == "external")
+        {
+            <div class="error" role="alert">Вхід не вдався: провайдер не підтвердив доступ або не передав email.</div>
+        }
     </section>
+
+    @if (providers.Count > 0)
+    {
+        <section class="silpo-card">
+            <h2>Без пароля</h2>
+            <form class="silpo-form" method="post" action="/account/external" data-enhance="false">
+                <AntiforgeryToken />
+                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                @foreach (var provider in providers)
+                {
+                    <button class="btn primary" name="provider" value="@provider.Name">Увійти через @provider.DisplayName</button>
+                }
+            </form>
+        </section>
+    }
 
     @foreach (var (action, title, button, autocomplete) in Forms)
     {
@@ -55,4 +76,9 @@
 
     [SupplyParameterFromQuery] private string? Error { get; set; }
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    private IReadOnlyList<Microsoft.AspNetCore.Authentication.AuthenticationScheme> providers = [];
+
+    protected override async Task OnInitializedAsync() =>
+        providers = [.. await SignIn.GetExternalAuthenticationSchemesAsync()];
 }

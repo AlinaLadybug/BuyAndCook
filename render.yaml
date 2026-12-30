@@ -11,5 +11,13 @@ services:
         sync: false
       - key: Cors__Origins
         sync: false
+      - key: Authentication__Google__ClientId
+        sync: false
+      - key: Authentication__Google__ClientSecret
+        sync: false
+      - key: Authentication__Facebook__AppId
+        sync: false
+      - key: Authentication__Facebook__AppSecret
+        sync: false
       - key: Recipes__Path
         value: /etc/secrets/recipes.json
