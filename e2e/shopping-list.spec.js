@@ -2,6 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { register } = require('./account');
 
 const card = (page, name) => page.getByTestId('recipe-card').filter({ hasText: name });
+const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
 const listPanel = (page) => page.getByRole('dialog', { name: 'Список покупок' });
 const products = (page) => page.getByTestId('shopping-list').getByRole('listitem');
 
@@ -82,4 +83,15 @@ test('collapses the dishes of a product used by more than three', async ({ page 
   await expect(salt).toContainText('Сіль');
   await expect(salt.locator('details')).toHaveAttribute('open', '');
   await expect(salt.getByRole('button', { name: 'Плов' })).toBeVisible();
+
+  // A double click removes the dish; the second click must not put it back.
+  const dishes = page.getByTestId('plan-dishes').getByRole('listitem');
+  await expect(dishes).toHaveCount(4);
+  await listPanel(page).getByRole('button', { name: /^Прибрати: Борщ/ }).dblclick();
+  await expect(dishes.filter({ hasText: 'Борщ' })).toHaveCount(0);
+  await page.reload();
+  await ready(page);
+  await page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' }).click();
+  await expect(listPanel(page)).toBeVisible();
+  await expect(dishes.filter({ hasText: 'Борщ' })).toHaveCount(0);
 });

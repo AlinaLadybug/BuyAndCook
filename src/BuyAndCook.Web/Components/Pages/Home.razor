@@ -547,6 +547,7 @@
     private string? _userId; // null for a guest
     private bool _loadFailed;
     private IJSObjectReference? _module;
+    private bool _left; // the page was left
     private ElementReference _recipeDialog;
     private ElementReference _listDialog;
     private ElementReference _listTitle;
@@ -738,8 +739,25 @@
         _toggled = null;
     }
 
-    // Opens or closes the recipe panel to match the address; an unknown id leaves the address.
+    // Runs after the first render, the end of loading and a navigation: the page may be left by then.
     private async Task ShowRecipeFromAddressAsync()
+    {
+        try
+        {
+            await MatchPanelsToAddressAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The page was left meanwhile: the module is gone.
+        }
+        catch (JSException) when (_left)
+        {
+            // Left before the module was imported: the panels are gone.
+        }
+    }
+
+    // Opens or closes the recipe panel to match the address; an unknown id leaves the address.
+    private async Task MatchPanelsToAddressAsync()
     {
         // Not ready yet: the first render or the end of loading calls this again.
         if (_module == null || _recipes == null)
@@ -823,6 +841,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        _left = true;
         NavigationManager.LocationChanged -= OnLocationChanged;
         if (_module == null)
         {
@@ -966,6 +985,12 @@
     // A press in the list panel: the pressed button goes at once.
     private async Task RemoveDishAsync(string id)
     {
+        // The second press of a double press would put the dish back.
+        if (!_selectedIds.Contains(id))
+        {
+            return;
+        }
+
         var removal = ToggleRecipeAsync(id);
         await _listTitle.FocusAsync();
         await removal;
