@@ -7,6 +7,10 @@ export function open(dialog) {
         dialog.addEventListener('click', event => {
             if (event.target === dialog && pressed === dialog) dialog.close();
         });
+        // A second press before the panel closes would add the same step to Back again.
+        dialog.addEventListener('click', event => {
+            if (event.target.closest('.ui-author-link')?.href === location.href) event.preventDefault();
+        });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
             const button = event.target.closest('[data-share], [data-copy], [data-print]');
@@ -122,6 +126,12 @@ export function restoreChoice(select, value) {
 // When the hero appears or disappears, the search field must not jump out of view.
 export function keepInView(element) {
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView({ block: 'start' });
+}
+
+// From the top, so that the button under the heading and the results are on a small screen too.
+export function showFromTop(heading) {
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: 'start' });
 }
 
 // A view setting of the device. Storage may be blocked: the list then starts grouped.
