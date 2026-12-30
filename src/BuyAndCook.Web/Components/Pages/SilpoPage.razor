@@ -53,7 +53,7 @@
                 {
                     <div class="ui-error" role="alert">@_error</div>
                 }
-                @if (_ticksFailed && _needs.Count > 0)
+                @if (_ticksFailed && _needs.Count > 0 && _result == null)
                 {
                     <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено»: перевір, чого не треба купувати.</div>
                 }
