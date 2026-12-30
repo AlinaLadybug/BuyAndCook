@@ -14,7 +14,6 @@ async function open(page) {
   page.setDefaultTimeout(10000);
   await register(page);
   await page.goto('/recipes/new');
-  await ready(page);
   await expect(button(page)).toBeEnabled();
 }
 
@@ -44,7 +43,6 @@ test('a link fills the form, which is saved only by the person', async ({ page }
   // A reload keeps the import, and nothing was saved by it.
   page.on('dialog', (dialog) => dialog.accept());
   await page.reload();
-  await ready(page);
   await expect(name(page)).toHaveValue(imported);
   await expect(filled(page)).toBeVisible();
   await expect(link(page)).toHaveValue(`${site}/old-borshch`);
@@ -53,7 +51,7 @@ test('a link fills the form, which is saved only by the person', async ({ page }
   await expect(page.getByRole('link', { name: imported })).toHaveCount(0);
 
   await page.goto('/recipes/new');
-  await ready(page);
+  await expect(name(page)).toHaveValue(imported);
   await activate(page.getByRole('button', { name: 'Зберегти рецепт' }));
   await expect(page.getByRole('dialog', { name: imported })).toContainText('Звари борщ.');
 });
@@ -64,7 +62,7 @@ test('typed text is replaced only after a yes, also text typed while the page lo
   await activate(button(page));
   await expect(button(page)).toHaveText('Завантажую…');
   await expect(button(page)).toBeFocused();
-  await activate(button(page)); // a second press does nothing
+  await button(page).press('Enter'); // a second press does nothing; click() would wait for the button
   await name(page).fill('Моя назва');
 
   const asked = [];
@@ -140,6 +138,6 @@ test('saving or leaving while the page loads cancels the import', async ({ page 
   // Longer than the slow page takes: nothing of it arrives afterwards.
   await page.waitForTimeout(3500);
   await page.goto('/recipes/new');
-  await ready(page);
+  await expect(button(page)).toBeEnabled();
   await expect(name(page)).toHaveValue('');
 });

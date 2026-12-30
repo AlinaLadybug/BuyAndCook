@@ -449,7 +449,7 @@
             Logger.LogError(ex, "Recipe import failed");
             Fail(RecipeFormModel.Explain(RecipeFetchError.Failed));
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
             // Left or saved meanwhile.
         }

@@ -62,6 +62,6 @@ public sealed class StubRecipePageSource : IRecipePageSource
     // Over every limit: more lines and steps than a recipe takes, a long name, a step that cannot be read.
     private static Dictionary<string, object> Long() => Recipe(
         "Довгий " + new string('о', 250),
-        [.. Enumerable.Range(1, 101).Select(i => $"Складник {i} – {i} г")],
+        [.. Enumerable.Range(1, 101).Select(i => $"Складник {i}")],
         [1, new string('а', 2100), .. Enumerable.Range(1, 70).Select(i => (object)$"Крок {i}.")]);
 }
