@@ -152,13 +152,16 @@ test('a guest signs in and manages the saved recipes', async ({ page, request })
   await expectUiRules(page);
 
   const saved = async () => (await (await request.get('/api/saved', { headers })).json()).recipeIds;
-  await row.getByRole('button', { name: `Прибрати: ${first.name}` }).click();
+  // Keyboard only: the focus stays on the button, so Enter again undoes.
+  await row.getByRole('button', { name: `Прибрати: ${first.name}` }).focus();
+  await page.keyboard.press('Enter');
   await expect(row).toContainText('Прибрано');
   await expect(rows).toHaveCount(2);
   await expect.poll(saved).toEqual([second.id]);
+  await expect(row.getByRole('button', { name: `Повернути: ${first.name}` })).toBeFocused();
   await expectUiRules(page);
 
-  await row.getByRole('button', { name: `Повернути: ${first.name}` }).click();
+  await page.keyboard.press('Enter');
   await expect(row).not.toContainText('Прибрано');
   await expect.poll(async () => (await saved()).sort()).toEqual([first.id, second.id].sort());
 

@@ -81,7 +81,7 @@
                                 <a class="ui-link" href="@($"/?recipe={Uri.EscapeDataString(recipe.Id)}")">@recipe.Name</a>
                                 <span class="ui-muted" role="status">@(row.Removed ? "Прибрано" : "")</span>
                             </span>
-                            <button type="button" class="ui-btn ui-btn-outline ui-btn-small" disabled="@(!_isInteractive || row.Busy)"
+                            <button type="button" class="ui-btn ui-btn-outline ui-btn-small" disabled="@(!_isInteractive)"
                                     aria-label="@($"{(row.Removed ? "Повернути" : "Прибрати")}: {recipe.Name}")" @onclick="() => ToggleAsync(row)">
                                 @(row.Removed ? "Повернути" : "Прибрати")
                             </button>
@@ -161,6 +161,12 @@
 
     private async Task ToggleAsync(Row row)
     {
+        // Not disabled meanwhile: a disabled button loses the keyboard focus.
+        if (row.Busy)
+        {
+            return;
+        }
+
         row.Busy = true;
         _error = "";
         try
