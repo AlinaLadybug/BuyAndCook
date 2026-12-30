@@ -164,6 +164,21 @@ test('a late answer does not scroll the catalogue behind an open recipe', async 
   expect(await scrollY(page)).toBe(y);
 });
 
+test('a late answer does not undo a scroll up', async ({ page }) => {
+  await openSlowHome(page);
+  await more(page).click();
+  // At once, before the answer: far enough that the place of the new cards is below the viewport.
+  const y = await page.evaluate(() => {
+    window.scrollBy(0, -2000);
+    return window.scrollY;
+  });
+
+  await expect(cardNames(page)).toHaveCount(48);
+  await lateFocus(page);
+  await expect(card(page, 24)).toBeFocused();
+  expect(await scrollY(page)).toBe(y);
+});
+
 test('a double click adds one page, the next press adds another', async ({ page }) => {
   await openSlowHome(page);
   for (const [before, after] of [[24, 48], [48, 60]]) {

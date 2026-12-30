@@ -77,6 +77,10 @@ export function focusCard(grid, index) {
     card?.focus({ preventScroll: true });
     if (!card || document.activeElement !== card) return;
 
+    // The new cards appear where the button was. A top outside the viewport means the person has scrolled away.
+    const { top } = card.getBoundingClientRect();
+    if (top < 0 || top > innerHeight) return;
+
     card.scrollIntoView({ block: 'nearest' });
     // A card taller than the free space leaves its name under a fixed bar.
     card.querySelector('.ui-card-name').scrollIntoView({ block: 'nearest' });
