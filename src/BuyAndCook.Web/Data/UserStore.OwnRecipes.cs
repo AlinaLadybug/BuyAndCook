@@ -1,11 +1,8 @@
-using System.Data;
-using System.Diagnostics;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace BuyAndCook.Web.Data;
 
@@ -121,7 +118,7 @@ public sealed partial class UserStore
         }
 
         // Serializable: two adds at once must not both take the last place.
-        return await RetryOwnAsync(async db =>
+        return await SerializableAsync(async db =>
         {
             if (await db.OwnRecipes.CountAsync(own => own.UserId == userId) >= MaxOwnRecipes)
             {
@@ -153,7 +150,7 @@ public sealed partial class UserStore
     /// Removes the recipe with its plan, saved and calendar rows and the list days it leaves empty. All or nothing;
     /// false when the person has no such recipe. The caller forgets the stale ticks.
     /// </summary>
-    public Task<bool> DeleteOwnRecipeAsync(string userId, string id) => RetryOwnAsync(async db =>
+    public Task<bool> DeleteOwnRecipeAsync(string userId, string id) => SerializableAsync(async db =>
     {
         if (await db.OwnRecipes.Where(own => own.UserId == userId && own.Id == id).ExecuteDeleteAsync() == 0)
         {
@@ -172,34 +169,6 @@ public sealed partial class UserStore
 
         return true;
     });
-
-    // PostgreSQL could not serialize two writes, or they locked each other. Nothing else is tried again:
-    // a database that does not answer would only be asked over and over. SQLite waits for its lock by itself.
-    // EF wraps the failure, so the causes are looked at too.
-    private static bool IsWriteConflict(Exception? exception) => exception != null
-        && (exception is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected }
-            || IsWriteConflict(exception.InnerException));
-
-    private async Task<T> RetryOwnAsync<T>(Func<AppDbContext, Task<T>> write)
-    {
-        var spent = Stopwatch.StartNew();
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await using var db = await contexts.CreateDbContextAsync();
-                await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-                var result = await write(db);
-                await transaction.CommitAsync();
-                return result;
-            }
-            // The next try sees what the other write did. The random pause keeps the two from meeting again.
-            catch (Exception ex) when (attempt < 8 && spent.Elapsed < TimeSpan.FromSeconds(2) && IsWriteConflict(ex))
-            {
-                await Task.Delay(Random.Shared.Next(20 * attempt));
-            }
-        }
-    }
 
     // Line breaks and tabs become spaces, other control characters go.
     private static string Clean(string? text) => new string((text ?? "")
