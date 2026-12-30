@@ -30,7 +30,11 @@
             <p>Після входу збережемо «@saved.Name».</p>
         }
         <a class="ui-link" href="@AccountEndpoints.GuestAddress(ReturnUrl)" target="_top">Переглянути рецепти без входу</a>
-        @if (ResetDone != null)
+        @if (ResetDone == "two-factor")
+        {
+            <p role="status">Пароль змінено. Але для акаунта ввімкнено двофакторний вхід, а на сайті такого кроку поки що немає, тому увійти тут не вийде.</p>
+        }
+        else if (ResetDone != null)
         {
             <p role="status">Пароль змінено. Увійди з новим паролем.</p>
         }

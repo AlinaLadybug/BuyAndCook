@@ -28,6 +28,21 @@ public sealed class PasswordResetTokenProvider(IDataProtectionProvider protectio
     : DataProtectorTokenProvider<IdentityUser>(protection, options, logger);
 
 /// <summary>
+/// When a password was last reset, so that open pages ask the database only after one. In memory: the app runs as
+/// one instance.
+/// </summary>
+public sealed class PasswordResets(TimeProvider time)
+{
+    private long _last;
+
+    public DateTimeOffset Now => time.GetUtcNow();
+
+    public DateTimeOffset Last => new(Interlocked.Read(ref _last), TimeSpan.Zero);
+
+    public void Happened() => Interlocked.Exchange(ref _last, Now.UtcTicks);
+}
+
+/// <summary>
 /// Addresses waiting for a letter. The request only puts the address here, so that its answer and its time are the
 /// same whether or not there is such an account. A full queue drops the request.
 /// </summary>
@@ -65,6 +80,18 @@ public sealed class LetterLimiter(TimeProvider time)
 
             _sent.Add((account, now));
             return true;
+        }
+    }
+
+    /// <summary>Frees the place of the account's last letter: it was refused and never left.</summary>
+    public void GiveBack(string account)
+    {
+        lock (_sent)
+        {
+            if (_sent.FindLastIndex(letter => letter.Account == account) is var last and >= 0)
+            {
+                _sent.RemoveAt(last);
+            }
         }
     }
 }
@@ -108,7 +135,16 @@ public sealed class PasswordResetSender(PasswordResetQueue queue, LetterLimiter 
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(await users.GeneratePasswordResetTokenAsync(user)));
         var link = QueryHelpers.AddQueryString($"{BaseUrl()}/reset-password",
             new Dictionary<string, string?> { ["id"] = user.Id, ["code"] = code });
-        await mailer.SendAsync(Write(email, link), cancellationToken);
+        try
+        {
+            await mailer.SendAsync(Write(email, link), cancellationToken);
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode != null)
+        {
+            // An answer that refuses it. After a timeout the letter may still go out, so the place stays taken.
+            limiter.GiveBack(user.Id);
+            throw;
+        }
     }
 
     // Never from the request: a forged Host header would send the token to someone else's site.
@@ -164,6 +200,7 @@ public static class PasswordReset
         var configured = !string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(from) && reachable;
 
         builder.Services.AddSingleton(new PasswordResetSettings(stub || configured, publicUrl));
+        builder.Services.AddSingleton(new PasswordResets(TimeProvider.System));
         identity.AddTokenProvider<PasswordResetTokenProvider>(TokenProvider);
         builder.Services.Configure<IdentityOptions>(options => options.Tokens.PasswordResetTokenProvider = TokenProvider);
         if (!stub && !configured)

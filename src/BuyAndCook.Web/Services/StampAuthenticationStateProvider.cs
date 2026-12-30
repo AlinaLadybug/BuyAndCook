@@ -6,24 +6,36 @@ namespace BuyAndCook.Web.Services;
 
 /// <summary>
 /// An open page keeps the user it started with. This drops it soon after the account's security stamp changes
-/// (a password reset), as the cookie check does for new requests.
+/// (a password reset), as the cookie check does for new requests. The database is asked only after a reset: an idle
+/// tab must not keep Neon's free database awake.
 /// </summary>
-public sealed class StampAuthenticationStateProvider(ILoggerFactory loggers, IServiceScopeFactory scopes)
+public sealed class StampAuthenticationStateProvider(ILoggerFactory loggers, IServiceScopeFactory scopes, PasswordResets resets)
     : RevalidatingServerAuthenticationStateProvider(loggers)
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
 
     private readonly ILogger _logger = loggers.CreateLogger<StampAuthenticationStateProvider>();
 
+    // Back by two intervals: this page may have been loaded with a cookie that was not yet checked after a reset.
+    private DateTimeOffset _checked = resets.Now - 2 * Interval;
+
     protected override TimeSpan RevalidationInterval => Interval;
 
     protected override async Task<bool> ValidateAuthenticationStateAsync(AuthenticationState authenticationState, CancellationToken cancellationToken)
     {
+        if (resets.Last < _checked)
+        {
+            return true;
+        }
+
         try
         {
+            var started = resets.Now;
             await using var scope = scopes.CreateAsyncScope();
             var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>();
-            return await signIn.ValidateSecurityStampAsync(authenticationState.User) != null;
+            var valid = await signIn.ValidateSecurityStampAsync(authenticationState.User) != null;
+            _checked = started;
+            return valid;
         }
         catch (Exception exception)
         {

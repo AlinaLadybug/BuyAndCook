@@ -4,6 +4,7 @@ using BuyAndCook.Application.Services;
 using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 
 namespace BuyAndCook.Web.Api;
@@ -14,7 +15,19 @@ public static class ApiEndpoints
     public static void MapApi(this WebApplication app, bool useStub)
     {
         var api = app.MapGroup("/api").RequireCors(ApiSetup.Cors);
-        api.MapGroup("/auth").RequireRateLimiting(ApiSetup.AuthLimit).MapIdentityApi<IdentityUser>();
+        api.MapGroup("/auth").RequireRateLimiting(ApiSetup.AuthLimit)
+            .AddEndpointFilter(async (context, next) =>
+            {
+                // Identity's signed-in routes (manage/*) take a token whose stamp a password reset has changed.
+                if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>() == null)
+                {
+                    return await next(context);
+                }
+
+                var signIn = context.HttpContext.RequestServices.GetRequiredService<SignInManager<IdentityUser>>();
+                return await signIn.ValidateSecurityStampAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
+            })
+            .MapIdentityApi<IdentityUser>();
 
         api.MapGet("/recipes", async (IRecipeProvider recipes) => (await recipes.GetRecipesAsync())
             .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count }));

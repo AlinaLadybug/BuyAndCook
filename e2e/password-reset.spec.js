@@ -125,3 +125,56 @@ test('an open page is loaded again, once, after a password reset', async ({ page
   await page.waitForTimeout(3000);
   expect(loads).toBe(1);
 });
+
+async function openResetForm(page) {
+  const account = await register(page);
+  await page.context().clearCookies();
+  await page.goto('/forgot-password');
+  await page.getByLabel('Email').fill(account.email);
+  await page.getByRole('button', { name: 'Надіслати листа' }).click();
+  await page.goto(await letterLink(page, account.email));
+  await page.getByLabel('Новий пароль').fill('New-password-2');
+}
+
+test('a second press changes the password once', async ({ page }) => {
+  let posts = 0;
+  await page.route(/\/account\/reset-password/, async (route) => {
+    posts++;
+    // Slow enough for the second click to land before the answer.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await openResetForm(page);
+
+  // A second press while the first post is on its way. Chromium itself merges an instant double click.
+  await page.getByRole('button', { name: 'Змінити пароль' }).evaluate((button) => {
+    button.click();
+    setTimeout(() => button.click(), 300);
+  });
+
+  await expect(page).toHaveURL(/\/login\?reset=done$/);
+  expect(posts).toBe(1);
+});
+
+test.describe('with scripts off', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the password can still be changed', async ({ page }) => {
+    // Without scripts the registration form leads to a page with no circuit: go straight on.
+    await page.goto('/login');
+    const form = page.locator('form[action="/account/register"]');
+    const email = `e2e-${Date.now()}-noscript@example.com`;
+    await form.getByLabel('Email').fill(email);
+    await form.getByLabel('Пароль').fill('Test-password-1');
+    await form.getByRole('button', { name: 'Зареєструватися' }).click();
+    await page.context().clearCookies();
+    await page.goto('/forgot-password');
+    await page.getByLabel('Email').fill(email);
+    await page.getByRole('button', { name: 'Надіслати листа' }).click();
+    await page.goto(await letterLink(page, email));
+    await page.getByLabel('Новий пароль').fill('New-password-2');
+    await page.getByRole('button', { name: 'Змінити пароль' }).click();
+
+    await expect(page).toHaveURL(/\/login\?reset=done$/);
+  });
+});

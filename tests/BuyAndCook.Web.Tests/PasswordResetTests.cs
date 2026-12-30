@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BuyAndCook.Web.Services;
@@ -321,14 +322,176 @@ public sealed class PasswordResetTests : IDisposable
         using var scope = _app.Services.CreateScope();
         var provider = scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>();
         var principal = await scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().CreateUserPrincipalAsync(user);
-        Task<bool> ValidAsync() => (Task<bool>)typeof(StampAuthenticationStateProvider)
-            .GetMethod("ValidateAuthenticationStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(provider, [new AuthenticationState(principal), CancellationToken.None])!;
-        Assert.True(await ValidAsync());
+        Assert.True(await ValidAsync((StampAuthenticationStateProvider)provider, principal));
 
         await ResetAsync(Client(_app), await RequestLinkAsync(_app));
 
-        Assert.False(await ValidAsync());
+        Assert.False(await ValidAsync((StampAuthenticationStateProvider)provider, principal));
+    }
+
+    private static async Task<HttpClient> ApiAsync(WebApplicationFactory<Program> app, string password)
+    {
+        var api = app.CreateClient();
+        var tokens = await (await api.PostAsJsonAsync("/api/auth/login", new { email = Email, password }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        api.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("accessToken").GetString());
+        return api;
+    }
+
+    [Fact]
+    public async Task An_old_token_cannot_manage_the_account_after_a_reset()
+    {
+        await CreateAsync(_app);
+        var old = await ApiAsync(_app, Password);
+        Assert.Equal(HttpStatusCode.OK, (await old.GetAsync("/api/auth/manage/info")).StatusCode);
+
+        await ResetAsync(Client(_app), await RequestLinkAsync(_app));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await old.GetAsync("/api/auth/manage/info")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await old.PostAsJsonAsync("/api/auth/manage/2fa", new { resetSharedKey = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await old.PostAsJsonAsync("/api/auth/manage/info",
+            new { oldPassword = NewPassword, newPassword = "Third-password-3" })).StatusCode);
+        var fresh = await ApiAsync(_app, NewPassword);
+        Assert.Equal(HttpStatusCode.OK, (await fresh.GetAsync("/api/auth/manage/info")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await fresh.PostAsJsonAsync("/api/auth/manage/2fa", new { })).StatusCode);
+    }
+
+    private static Task<IdentityUser> TwoFactorAsync(WebApplicationFactory<Program> app, bool confirmed) =>
+        UsersAsync(app, async users =>
+        {
+            var user = (await users.FindByEmailAsync(Email))!;
+            user.EmailConfirmed = confirmed;
+            Assert.True((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
+            await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 3);
+            Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+            return user;
+        });
+
+    private static Task<(bool TwoFactor, bool Key, int Codes, bool Confirmed)> FactorsAsync(WebApplicationFactory<Program> app) =>
+        UsersAsync(app, async users =>
+        {
+            var user = (await users.FindByEmailAsync(Email))!;
+            return (user.TwoFactorEnabled, await users.GetAuthenticatorKeyAsync(user) != null,
+                await users.CountRecoveryCodesAsync(user), user.EmailConfirmed);
+        });
+
+    [Fact]
+    public async Task A_first_proof_of_the_address_removes_the_second_factor_in_one_write()
+    {
+        var logs = new Logs();
+        using var app = Start(builder => builder.ConfigureLogging(logging => logging.AddProvider(logs)));
+        await CreateAsync(app);
+        await TwoFactorAsync(app, confirmed: false);
+        var link = await RequestLinkAsync(app);
+
+        await ResetAsync(Client(app), link, "short");
+        await ResetAsync(Client(app), (link.Id, "YWJj"));
+        Assert.Equal((true, true, 3, false), await FactorsAsync(app));
+
+        logs.Lines.Clear();
+        var done = await ResetAsync(Client(app), link);
+
+        Assert.Equal("/login?reset=done", done.Headers.Location!.OriginalString);
+        Assert.Single(logs.Lines, line => line.Contains("UPDATE \"AspNetUsers\""));
+        Assert.Equal((false, false, 0, true), await FactorsAsync(app));
+        Assert.Equal("/", (await SignInAsync(Client(app), NewPassword)).Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task A_proven_account_keeps_its_second_factor_and_is_told()
+    {
+        await CreateAsync(_app);
+        await TwoFactorAsync(_app, confirmed: true);
+        var client = Client(_app);
+
+        var done = await ResetAsync(client, await RequestLinkAsync(_app));
+
+        Assert.Equal("/login?reset=two-factor", done.Headers.Location!.OriginalString);
+        Assert.Contains("увійти тут не вийде", await PageAsync(client, "/login?reset=two-factor"));
+        Assert.Equal((true, true, 3, true), await FactorsAsync(_app));
+    }
+
+    private static Task<bool> ValidAsync(StampAuthenticationStateProvider provider, ClaimsPrincipal principal) =>
+        (Task<bool>)typeof(StampAuthenticationStateProvider)
+            .GetMethod("ValidateAuthenticationStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(provider, [new AuthenticationState(principal), CancellationToken.None])!;
+
+    [Fact]
+    public async Task An_open_page_asks_the_database_only_after_a_reset()
+    {
+        var logs = new Logs();
+        using var app = Start(builder => builder.ConfigureLogging(logging => logging.AddProvider(logs)));
+        var user = await CreateAsync(app);
+        using var scope = app.Services.CreateScope();
+        var principal = await scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().CreateUserPrincipalAsync(user);
+        var clock = new ShiftedClock();
+        var resets = new PasswordResets(clock);
+        StampAuthenticationStateProvider Page() => new(app.Services.GetRequiredService<ILoggerFactory>(),
+            app.Services.GetRequiredService<IServiceScopeFactory>(), resets);
+        async Task<int> QueriesAsync(StampAuthenticationStateProvider page, bool valid)
+        {
+            clock.Shift += TimeSpan.FromSeconds(1);
+            logs.Lines.Clear();
+            Assert.Equal(valid, await ValidAsync(page, principal));
+            return logs.Lines.Count(line => line.Contains("Executed DbCommand"));
+        }
+
+        var open = Page();
+        Assert.Equal(0, await QueriesAsync(open, valid: true));
+        resets.Happened();
+        // A page loaded just after a reset may have come with a cookie that was not checked yet.
+        var fresh = Page();
+        Assert.True(await QueriesAsync(open, valid: true) > 0);
+        Assert.True(await QueriesAsync(fresh, valid: true) > 0);
+        Assert.Equal(0, await QueriesAsync(open, valid: true));
+        clock.Shift += 3 * StampAuthenticationStateProvider.Interval;
+        Assert.Equal(0, await QueriesAsync(Page(), valid: true));
+
+        await UsersAsync(app, async users => await users.UpdateSecurityStampAsync((await users.FindByIdAsync(user.Id))!));
+        resets.Happened();
+        Assert.True(await QueriesAsync(open, valid: false) > 0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_a_refused_letter_gives_its_place_back(bool refused)
+    {
+        var mailer = new FailsOnce(refused
+            ? new HttpRequestException("refused", null, HttpStatusCode.BadRequest)
+            : new TaskCanceledException("timeout"));
+        using var app = Start(builder => builder.ConfigureTestServices(services => services.AddSingleton<IMailer>(mailer)));
+        await CreateAsync(app);
+        await CreateAsync(app, "last@example.com");
+
+        await ForgotAsync(Client(app));
+        await ForgotAsync(Client(app));
+        await ForgotAsync(Client(app), "last@example.com");
+        for (var attempt = 0; attempt < 200 && !mailer.Sent.Contains("last@example.com"); attempt++)
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.Equal(refused ? [Email, "last@example.com"] : ["last@example.com"], mailer.Sent);
+    }
+
+    [Theory]
+    [InlineData("/account/forgot-password", "/forgot-password?error=limit")]
+    [InlineData("/account/reset-password", "/reset-password?error=limit")]
+    [InlineData("/account/Reset-Password/", "/reset-password?error=limit")]
+    public async Task The_rate_limit_answers_on_the_forms_own_page(string url, string expected)
+    {
+        using var app = Start(builder => builder.UseSetting("RateLimits:AuthPerMinute", "1"));
+        var client = Client(app);
+        await ForgotAsync(client);
+
+        var limited = await PostAsync(client, url, ("email", Email), ("id", "a"), ("code", "secret-code"), ("password", NewPassword));
+
+        Assert.Equal(expected, limited.Headers.Location!.OriginalString);
+        var page = await PageAsync(client, expected);
+        Assert.Contains("Забагато спроб. Спробуй за хвилину.", page);
+        Assert.DoesNotContain("Посилання не діє", page);
+        Assert.Equal(expected.StartsWith("/reset"), page.Contains("відкрий посилання з листа ще раз"));
     }
 
     [Fact]
@@ -496,6 +659,24 @@ public sealed class PasswordResetTests : IDisposable
         foreach (var secret in new[] { Email, "secret-key", code, "reset-password?", NewPassword })
         {
             Assert.DoesNotContain(logs.Lines, line => line.Contains(secret));
+        }
+    }
+
+    private sealed class FailsOnce(Exception failure) : IMailer
+    {
+        private Exception? _failure = failure;
+
+        public ConcurrentQueue<string> Sent { get; } = new();
+
+        public Task SendAsync(Letter letter, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Exchange(ref _failure, null) is { } exception)
+            {
+                return Task.FromException(exception);
+            }
+
+            Sent.Enqueue(letter.To);
+            return Task.CompletedTask;
         }
     }
 

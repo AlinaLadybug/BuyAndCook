@@ -1,8 +1,10 @@
 using System.Text;
 using BuyAndCook.Web.Api;
+using BuyAndCook.Web.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 
 namespace BuyAndCook.Web.Services;
 
@@ -29,14 +31,28 @@ public static class PasswordResetEndpoints
         });
 
         limited.MapPost("/reset-password", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
-            [FromForm] string? id, [FromForm] string? code, [FromForm] string? password) =>
+            AppDbContext db, PasswordResets resets, [FromForm] string? id, [FromForm] string? code, [FromForm] string? password) =>
         {
             if (Decode(code) is not { } token || string.IsNullOrEmpty(id) || await users.FindByIdAsync(id) is not { } user)
             {
                 return Results.LocalRedirect("/reset-password?error=link");
             }
 
-            // Also changes the security stamp: the token cannot be used again, and old cookies and refresh tokens stop.
+            // Everything is changed on the tracked user first, so that the one save of ResetPasswordAsync commits it
+            // all or nothing: it saves only after the token and the password are accepted, and nothing else here saves.
+            if (!user.EmailConfirmed)
+            {
+                // A second factor set up before the address was proven would lock its owner out. The only tokens
+                // Identity stores are the authenticator key and the recovery codes.
+                user.TwoFactorEnabled = false;
+                db.UserTokens.RemoveRange(await db.UserTokens.Where(stored => stored.UserId == user.Id).ToListAsync());
+                user.EmailConfirmed = true;
+            }
+
+            user.AccessFailedCount = 0;
+            user.LockoutEnd = null;
+
+            // Also changes the security stamp: the token cannot be used again, and old cookies and tokens stop.
             // An account made with Google or Facebook has no password, and this adds one. That is safe although sign-up
             // does not confirm addresses: only the reader of the letter gets here, and whoever had registered someone
             // else's address before loses their password and sessions.
@@ -50,23 +66,14 @@ public static class PasswordResetEndpoints
                         new Dictionary<string, string?> { ["id"] = id, ["code"] = code, ["error"] = "password" }));
             }
 
-            // A second factor set up before the address was proven would lock its owner out.
-            if (!user.EmailConfirmed)
-            {
-                user.TwoFactorEnabled = false;
-                user.EmailConfirmed = true;
-            }
-
-            user.AccessFailedCount = 0;
-            user.LockoutEnd = null;
-            await users.UpdateAsync(user);
-
+            resets.Happened();
             if (users.GetUserId(context.User) == user.Id)
             {
                 await signIn.SignOutAsync();
             }
 
-            return Results.LocalRedirect("/login?reset=done");
+            // A proven account keeps its second factor, and the website has no step for it: say so.
+            return Results.LocalRedirect(user.TwoFactorEnabled ? "/login?reset=two-factor" : "/login?reset=done");
         });
 
         if (app.Services.GetService<StubMailer>() is { } stub)
