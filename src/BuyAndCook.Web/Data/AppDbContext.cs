@@ -65,7 +65,9 @@ public sealed class OwnRecipe
     public required string StepsJson { get; set; }
     public required DateTime CreatedAt { get; set; } // UTC
 
-    public static string NewId() => IdPrefix + Guid.NewGuid().ToString("N");
+    public static string NewId() => IdOf(Guid.NewGuid());
+
+    public static string IdOf(Guid id) => IdPrefix + id.ToString("N");
 
     // No catalogue id starts like this.
     public static bool IsOwnId(string id) => id.StartsWith(IdPrefix, StringComparison.Ordinal);

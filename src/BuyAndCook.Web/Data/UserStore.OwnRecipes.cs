@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -42,7 +43,11 @@ public sealed partial class UserStore
     // Cyrillic stays as it is: escaped, it would count three times against the size limit.
     private static readonly JsonSerializerOptions Stored = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public async Task<OwnRecipeAdded> AddOwnRecipeAsync(string userId, OwnRecipeDraft draft)
+    /// <summary>
+    /// With a <paramref name="submissionId"/> (a Guid in the "N" form) the same content sent again is the same
+    /// recipe of this person and nothing is written. Nothing is ever overwritten: other content is another recipe.
+    /// </summary>
+    public async Task<OwnRecipeAdded> AddOwnRecipeAsync(string userId, OwnRecipeDraft draft, string? submissionId = null)
     {
         var name = Clean(draft.Name);
         if (name.Length is 0 or > MaxNameLength)
@@ -117,9 +122,23 @@ public sealed partial class UserStore
             return new(null, OwnRecipeError.TooLarge);
         }
 
+        if (Guid.TryParseExact(submissionId, "N", out var submitted))
+        {
+            // The id comes from the submission and everything stored, as a JSON array: no two contents read alike.
+            var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new object?[]
+                { submitted, row.Name, row.SourceUrl, row.Author, row.Servings, row.TotalMinutes, row.IngredientsJson, row.StepsJson }, Stored));
+            row.Id = OwnRecipe.IdOf(new Guid(hash.AsSpan(0, 16)));
+        }
+
         // Serializable: two adds at once must not both take the last place.
         return await SerializableAsync(async db =>
         {
+            // Stored already: this person's row, as the key holds the user. It takes no new place.
+            if (await db.OwnRecipes.AnyAsync(own => own.UserId == userId && own.Id == row.Id))
+            {
+                return new OwnRecipeAdded(row.Id);
+            }
+
             if (await db.OwnRecipes.CountAsync(own => own.UserId == userId) >= MaxOwnRecipes)
             {
                 return new OwnRecipeAdded(null, OwnRecipeError.TooManyRecipes);
@@ -128,7 +147,7 @@ public sealed partial class UserStore
             db.OwnRecipes.Add(row);
             await db.SaveChangesAsync();
             return new OwnRecipeAdded(row.Id);
-        });
+        }, retryTaken: true);
     }
 
     /// <summary>Oldest first.</summary>
