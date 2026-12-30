@@ -15,7 +15,7 @@ const calendarLink = (page) => page.getByRole('link', { name: 'Календар'
 
 // DESIGN.md: no sideways scrolling, targets from 44px.
 async function expectUiRules(page) {
-  for (const width of [360, 700, 768, 1440]) {
+  for (const width of [320, 360, 700, 768, 1000, 1024, 1099, 1100, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.ui-panel-scroll, .ui-meal')]
       .map((el) => el.scrollWidth - el.clientWidth));
@@ -28,6 +28,14 @@ async function expectUiRules(page) {
       .filter((el) => el.getBoundingClientRect().height < 43.9 || el.getBoundingClientRect().width < 43.9)
       .map((el) => `${el.textContent.trim() || el.getAttribute('aria-label')}: ${el.getBoundingClientRect().height}`));
     expect(small).toEqual([]);
+
+    const overlapping = await page.locator('.ui-week').locator('button, a').evaluateAll((elements) => {
+      const boxes = elements.map((el) => [el.getAttribute('aria-label') || el.textContent.trim(), el.getBoundingClientRect()]);
+      return boxes.flatMap(([name, a], i) => boxes.slice(i + 1)
+        .filter(([, b]) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)
+        .map(([other]) => `${width}: ${name} / ${other}`));
+    });
+    expect(overlapping).toEqual([]);
   }
 }
 
@@ -89,18 +97,19 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await ready(page);
   await expect(range(page)).toHaveText(current);
 
-  // Add by searching for a product; the default is two servings.
+  // Add by searching for a product; servings set before the choice stay.
   await page.goto(week);
   await ready(page);
   let dialog = await openAdd(page, lunch, 'Обід, середа 30 грудня');
+  await expect(dialog.getByRole('group', { name: 'Порції' })).toContainText('2 порції');
   const submit = dialog.getByRole('button', { name: 'Додати в календар' });
   await expect(submit).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Більше порцій' }).click();
+  await dialog.getByRole('button', { name: 'Більше порцій' }).click();
   await dialog.getByLabel('Страва або продукт').fill('підчеревина');
   await expect(dialog.getByRole('radio')).toHaveCount(1);
   await dialog.getByRole('radio', { name: plov.name }).check();
-  await expect(dialog.getByRole('group', { name: 'Порції' })).toContainText('2 порції');
-  await dialog.getByRole('button', { name: 'Більше порцій' }).click();
-  await dialog.getByRole('button', { name: 'Більше порцій' }).click();
+  await expect(dialog.getByRole('group', { name: 'Порції' })).toContainText('4 порції');
   await expectUiRules(page);
   await submit.click();
   await expect(dialog).toBeHidden();
@@ -115,6 +124,15 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await expect(dialog.getByRole('listitem').filter({ hasText: plov.name })).toContainText('Уже в цьому прийомі їжі: 4 порції');
   await dialog.getByRole('radio', { name: plov.name }).check();
   await expect(dialog.getByRole('group', { name: 'Порції' })).toContainText('4 порції');
+  // Leaving a planned dish goes back to the default; the number set by hand then stays.
+  const servings = dialog.getByRole('group', { name: 'Порції' });
+  await dialog.getByRole('radio', { name: borscht.name }).check();
+  await expect(servings).toContainText('2 порції');
+  await dialog.getByRole('button', { name: 'Більше порцій' }).click();
+  await dialog.getByRole('button', { name: 'Більше порцій' }).click();
+  await dialog.getByRole('radio', { name: recipes.find((recipe) => recipe.id === 'syrnyky').name }).check();
+  await expect(servings).toContainText('4 порції');
+  await dialog.getByRole('radio', { name: plov.name }).check();
   await dialog.getByRole('button', { name: 'Менше порцій' }).click();
   await dialog.getByRole('button', { name: 'Зберегти порції' }).click();
   await expect(dialog).toBeHidden();
@@ -140,6 +158,33 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await expect(dish(page, plov)).toContainText('6 порцій');
   await expectUiRules(page);
 
+  // The widest servings label in every meal of one day, then the neighbours go away again.
+  const login = await request.post('/api/auth/login', { data: { email, password } });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  const api = (meal) => `/api/calendar/2026-12-30/${meal}/${plov.id}`;
+  for (const meal of ['breakfast', 'lunch', 'dinner']) {
+    expect((await request.put(api(meal), { headers, data: { servings: 20 } })).status()).toBe(204);
+  }
+  await page.reload();
+  await ready(page);
+  await expect(page.locator('.ui-meal li')).toHaveCount(3);
+  await expectUiRules(page);
+
+  // A dish removed elsewhere is not brought back by the stepper.
+  for (const meal of ['breakfast', 'dinner']) {
+    expect((await request.delete(api(meal), { headers })).status()).toBe(204);
+  }
+  await page.reload();
+  await ready(page);
+  expect((await request.delete(api('lunch'), { headers })).status()).toBe(204);
+  await page.getByRole('button', { name: `Менше порцій: ${about}` }).click();
+  await expect(page.getByRole('alert')).toHaveText('Страву вже прибрано.');
+  await expect(page.locator('.ui-meal li')).toHaveCount(0);
+  expect((await (await request.get('/api/calendar?from=2026-12-30&to=2026-12-30', { headers })).json()).entries).toEqual([]);
+  expect((await request.put(api('lunch'), { headers, data: { servings: 6 } })).status()).toBe(204);
+  await page.reload();
+  await ready(page);
+
   await page.getByRole('button', { name: `Прибрати: ${about}` }).click();
   await expect(page.locator('.ui-meal li')).toHaveCount(0);
   await expect(addButton(page, lunch)).toBeFocused();
@@ -152,8 +197,6 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await dialog.getByRole('radio', { name: borscht.name }).check();
   await dialog.getByRole('button', { name: 'Додати в календар' }).click();
   await expect(dish(page, borscht)).toContainText('2 порції');
-  const login = await request.post('/api/auth/login', { data: { email, password } });
-  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
   expect((await request.delete('/api/account', { headers })).status()).toBe(204);
 
   dialog = await openAdd(page, lunch, 'Обід, середа 30 грудня');

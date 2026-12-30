@@ -267,6 +267,7 @@
     private string _addError = "";
     private bool _adding;
     private int _opening; // counts the dialogs opened
+    private int _load; // counts the week loads: only the latest one may show its result
 
     private IJSObjectReference? _module;
     private ElementReference _dialog;
@@ -331,13 +332,13 @@
     private async Task LoadAsync()
     {
         _loadFailed = false;
-        var monday = _monday;
+        var load = ++_load;
         try
         {
             _recipes = (await RecipeProvider.GetRecipesAsync()).ToDictionary(recipe => recipe.Id);
-            var entries = await ReadAsync(monday);
+            var entries = await ReadAsync(_monday);
             // Another week may have been asked for meanwhile.
-            if (monday == _monday)
+            if (load == _load)
             {
                 _entries = entries;
             }
@@ -345,7 +346,10 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Calendar loading failed");
-            _loadFailed = monday == _monday;
+            if (load == _load)
+            {
+                _loadFailed = true;
+            }
         }
     }
 
@@ -355,11 +359,11 @@
 
     private async Task ReloadAfterFailureAsync()
     {
-        var monday = _monday;
+        var load = _load;
         try
         {
-            var entries = await ReadAsync(monday);
-            if (monday == _monday)
+            var entries = await ReadAsync(_monday);
+            if (load == _load)
             {
                 _entries = entries;
             }
@@ -417,7 +421,14 @@
             while (_wanted[key] != entry.Servings)
             {
                 var next = _wanted[key];
-                await UserData.SetCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId, next);
+                // Never an insert: the dish may have been removed in another tab or through the API.
+                if (!await UserData.UpdateCalendarServingsAsync(_userId, entry.Date, entry.Meal, entry.RecipeId, next))
+                {
+                    await ReloadAfterFailureAsync();
+                    _error = "Страву вже прибрано.";
+                    break;
+                }
+
                 entry.Servings = next;
             }
 
@@ -467,8 +478,10 @@
 
     private void Choose(string recipeId)
     {
+        // The number the user set stays; a dish already in the meal brings its own, which leaves with it.
+        var fallback = _choice != null && InSlot(_choice) != null ? DefaultServings : _servings;
         _choice = recipeId;
-        _servings = InSlot(recipeId)?.Servings ?? DefaultServings;
+        _servings = InSlot(recipeId)?.Servings ?? fallback;
     }
 
     private async Task AddAsync()
