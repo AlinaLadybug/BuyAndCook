@@ -80,7 +80,7 @@ public static class AccountEndpoints
             }
 
             await signIn.SignOutAsync();
-            return Results.LocalRedirect("/login");
+            return Results.LocalRedirect("/");
         });
     }
 

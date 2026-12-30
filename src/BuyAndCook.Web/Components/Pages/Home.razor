@@ -1,6 +1,5 @@
 @page "/"
 @layout ShopLayout
-@attribute [Authorize]
 @implements IAsyncDisposable
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Application.Models.Metro
@@ -8,7 +7,6 @@
 @using BuyAndCook.Domain.Models
 @using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Silpo
-@using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using System.Globalization
 @using System.Linq
@@ -23,6 +21,7 @@
 @inject MetroApiSettings MetroApiSettings
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JS
+@inject ILogger<Home> Logger
 
 <PageTitle>Рецепти · BuyAndCook</PageTitle>
 <HeadContent>
@@ -42,10 +41,18 @@
             </button>
         </nav>
         <span class="ui-wordmark">BuyAndCook</span>
-        <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
-            <AntiforgeryToken />
-            <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
-        </form>
+        @if (_userId == null)
+        {
+            @* target="_top" makes the browser load the login page instead of the interactive router. *@
+            <a class="ui-btn ui-btn-outline ui-btn-small ui-logout" href="/login" target="_top">Увійти</a>
+        }
+        else
+        {
+            <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
+                <AntiforgeryToken />
+                <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
+            </form>
+        }
     </header>
 
     @if (_isInteractive)
@@ -96,7 +103,14 @@
                 </div>
             </div>
 
-            @if (_recipes == null)
+            @if (_loadFailed)
+            {
+                <div class="ui-empty">
+                    <p role="alert">Не вдалося завантажити рецепти.</p>
+                    <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="LoadAsync">Спробувати ще</button>
+                </div>
+            }
+            else if (_recipes == null)
             {
                 <div class="ui-grid" aria-busy="true" aria-label="Завантажуємо рецепти">
                     @for (var i = 0; i < 8; i++)
@@ -116,7 +130,13 @@
                 </div>
 
                 var found = Filtered();
-                @if (found.Count == 0)
+                @if (_recipes.Count == 0 && _query.Trim().Length == 0)
+                {
+                    <div class="ui-empty">
+                        <p>Рецептів поки немає.</p>
+                    </div>
+                }
+                else if (found.Count == 0)
                 {
                     <div class="ui-empty">
                         <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
@@ -231,12 +251,20 @@
                             }
                         </ul>
                         <h3>Приготування</h3>
-                        <ol class="ui-steps">
-                            @foreach (var step in active.Steps)
-                            {
-                                <li>@step</li>
-                            }
-                        </ol>
+                        @if (_userId == null)
+                        {
+                            <p class="ui-muted">Кроки приготування видно після входу.</p>
+                            <a class="ui-link" href="@LoginUrl" target="_top">Увійти</a>
+                        }
+                        else
+                        {
+                            <ol class="ui-steps">
+                                @foreach (var step in active.Steps)
+                                {
+                                    <li>@step</li>
+                                }
+                            </ol>
+                        }
                         @if (IsWebUrl(active.SourceUrl))
                         {
                             <a class="ui-link" href="@active.SourceUrl" target="_blank" rel="noopener">Рецепт на Cookpad</a>
@@ -363,6 +391,7 @@
 
 @code {
     private const int PageSize = 24;
+    private const string LoginUrl = "/login?returnUrl=%2F";
 
     private sealed record Category(string Name, Func<Recipe, bool> Matches);
 
@@ -398,7 +427,8 @@
     private string _mealPlanError = string.Empty;
     private bool _isInteractive;
     private MetroCart? _metroCart;
-    private string _userId = string.Empty;
+    private string? _userId; // null for a guest
+    private bool _loadFailed;
     private IJSObjectReference? _module;
     private ElementReference _recipeDialog;
     private ElementReference _listDialog;
@@ -408,10 +438,39 @@
 
     protected override async Task OnInitializedAsync()
     {
-        var recipes = (await RecipeProvider.GetRecipesAsync()).ToList();
-        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
-        // A recipe can leave the dataset; its plan entry is then ignored.
-        _selectedIds.UnionWith((await UserData.GetPlanAsync(_userId)).Intersect(recipes.Select(recipe => recipe.Id)));
+        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loadFailed = false;
+        List<Recipe> recipes;
+        try
+        {
+            recipes = (await RecipeProvider.GetRecipesAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Recipe loading failed");
+            _loadFailed = true;
+            return;
+        }
+
+        if (_userId != null)
+        {
+            try
+            {
+                // A recipe can leave the dataset; its plan entry is then ignored.
+                _selectedIds.UnionWith((await UserData.GetPlanAsync(_userId)).Intersect(recipes.Select(recipe => recipe.Id)));
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Meal plan loading failed");
+                _mealPlanError = "Не вдалося завантажити план.";
+            }
+        }
+
         _categories = CategoryTable.Where(category => recipes.Any(category.Matches)).ToList();
         _dish = DishOfTheDay(recipes);
         _recipes = recipes;
@@ -502,11 +561,23 @@
 
     private async Task OpenListAsync()
     {
+        if (_userId == null)
+        {
+            NavigationManager.NavigateTo(LoginUrl, forceLoad: true);
+            return;
+        }
+
         await _module!.InvokeVoidAsync("open", _listDialog);
     }
 
     private async Task ToggleRecipeAsync(string id)
     {
+        if (_userId == null)
+        {
+            NavigationManager.NavigateTo(LoginUrl, forceLoad: true);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(id) || _recipes == null)
         {
             return;

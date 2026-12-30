@@ -60,6 +60,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-btn-outline-cream { border-color: var(--cream); color: var(--cream); }
 .ui .ui-btn-outline-cream:hover { background: rgba(244, 243, 231, .16); }
 .ui-btn-small { min-height: 44px; padding: 6px 20px; }
+.ui a.ui-btn { text-decoration: none; }
 .ui button.ui-btn:disabled { pointer-events: none; }
 .ui-metro .ui-btn:disabled { opacity: .5; }
 

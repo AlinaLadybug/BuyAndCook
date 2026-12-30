@@ -36,6 +36,15 @@ test('refreshes once on 401 and retries', async () => {
   assert.deepEqual(s.tokens(), { accessToken: 'new', refreshToken: 'r2' });
 });
 
+test('a recipe is read with the token, refreshed on 401', async () => {
+  const s = setup((path, token) => {
+    if (path === '/api/auth/refresh') return refreshed();
+    return token === 'new' ? json(200, { steps: ['x'] }) : json(401);
+  });
+  assert.deepEqual((await s.client.recipe('a')).steps, ['x']);
+  assert.deepEqual(s.calls, ['GET /api/recipes/a', 'POST /api/auth/refresh', 'GET /api/recipes/a']);
+});
+
 test('parallel 401s share one refresh', async () => {
   const s = setup((path, token) => {
     if (path === '/api/auth/refresh') return refreshed();

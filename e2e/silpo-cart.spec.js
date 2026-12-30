@@ -68,7 +68,8 @@ test('recipe to Silpo cart', async ({ page }) => {
   await expect(page.getByTestId('plan-dishes')).toContainText('Плов');
   await page.getByRole('button', { name: 'Закрити' }).click();
   await page.getByRole('button', { name: 'Вийти' }).click();
-  await expect(page.getByRole('heading', { name: 'Вхід у BuyAndCook' })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === '/');
+  await expect(page.getByRole('link', { name: 'Увійти' })).toBeVisible();
   await page.goto('/silpo');
   await expect(page).toHaveURL(/\/login/);
 });

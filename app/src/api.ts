@@ -146,7 +146,7 @@ export function createClient(options: Options) {
       await logOut();
     },
     recipes: async (): Promise<RecipeSummary[]> => unwrap(await send('GET', '/api/recipes')),
-    recipe: async (recipeId: string): Promise<Recipe> => unwrap(await send('GET', `/api/recipes/${id(recipeId)}`)),
+    recipe: async (recipeId: string): Promise<Recipe> => authed('GET', `/api/recipes/${id(recipeId)}`),
     plan: async (): Promise<string[]> => (await authed('GET', '/api/plan')).recipeIds,
     addToPlan: async (recipeId: string): Promise<void> => authed('PUT', `/api/plan/${id(recipeId)}`),
     removeFromPlan: async (recipeId: string): Promise<void> => authed('DELETE', `/api/plan/${id(recipeId)}`),
