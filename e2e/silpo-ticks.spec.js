@@ -105,14 +105,8 @@ test('products ticked as bought stay out of the cart until chosen', async ({ pag
 
   // With the whole list ticked the page says so and keeps the rows.
   await page.goto('/?list=1');
-  const boxes = page.getByTestId('shopping-list').getByRole('checkbox');
-  await expect(boxes.first()).toBeEnabled();
-  for (const box of await boxes.all()) {
-    if (!(await box.isChecked())) {
-      await box.click();
-      await expect(box).toBeChecked();
-    }
-  }
+  await page.getByRole('button', { name: 'Позначити все купленим' }).click();
+  await expect(page.getByRole('button', { name: 'Зняти всі позначки' })).toBeVisible();
   await page.goto('/silpo');
   await expect(page.getByText('Усе зі списку вже куплено.')).toBeVisible();
   await expect(row(page, 'Свиняча підчеревина').getByRole('checkbox')).not.toBeChecked();
