@@ -1,0 +1,202 @@
+@page "/saved"
+@layout ShopLayout
+@attribute [Authorize]
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Silpo
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@inject IRecipeProvider RecipeProvider
+@inject UserStore UserData
+@inject AuthenticationStateProvider Authentication
+@inject ILogger<SavedPage> Logger
+
+<PageTitle>Збережені рецепти · BuyAndCook</PageTitle>
+<HeadContent>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+</HeadContent>
+
+<div class="ui">
+    <header class="ui-header">
+        <nav class="ui-header-nav" aria-label="Розділи">
+            <a class="ui-navlink" href="/">Рецепти</a>
+            <a class="ui-navlink" href="/?list=1">Список</a>
+            <a class="ui-navlink" href="/saved" aria-current="page">Збережені</a>
+        </nav>
+        <span class="ui-wordmark">BuyAndCook</span>
+        <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
+            <AntiforgeryToken />
+            <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
+        </form>
+    </header>
+
+    @if (_isInteractive)
+    {
+        <div data-testid="interactive-ready" style="display: none;"></div>
+    }
+
+    <main>
+        <div class="ui-wrap">
+            <div class="ui-finder">
+                <h1 class="ui-display">Збережені рецепти</h1>
+            </div>
+
+            @if (_loadFailed)
+            {
+                <div class="ui-empty">
+                    <p role="alert">Не вдалося завантажити збережені рецепти.</p>
+                    <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="LoadAsync">Спробувати ще</button>
+                </div>
+            }
+            else if (_rows == null)
+            {
+                <p class="ui-muted" role="status">Завантажуємо…</p>
+            }
+            else if (_rows.Count == 0)
+            {
+                <div class="ui-empty">
+                    <p>Тут поки порожньо.</p>
+                    <a class="ui-btn ui-btn-lime" href="/">Знайти рецепт</a>
+                </div>
+            }
+            else
+            {
+                <ul class="ui-dishes ui-saved">
+                    @foreach (var row in _rows)
+                    {
+                        var recipe = row.Recipe;
+                        <li @key="recipe.Id">
+                            <span class="ui-thumb" aria-hidden="true">
+                                @if (string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                                {
+                                    <span class="ui-letter">@recipe.Name.FirstOrDefault()</span>
+                                }
+                                else
+                                {
+                                    <img src="@recipe.ImageUrl" alt="" loading="lazy" />
+                                }
+                            </span>
+                            <span>
+                                <a class="ui-link" href="@($"/?recipe={Uri.EscapeDataString(recipe.Id)}")">@recipe.Name</a>
+                                <span class="ui-muted" role="status">@(row.Removed ? "Прибрано" : "")</span>
+                            </span>
+                            <button type="button" class="ui-btn ui-btn-outline ui-btn-small" disabled="@(!_isInteractive)"
+                                    aria-label="@($"{(row.Removed ? "Повернути" : "Прибрати")}: {recipe.Name}")" @onclick="() => ToggleAsync(row)">
+                                @(row.Removed ? "Повернути" : "Прибрати")
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </main>
+
+    @if (_error.Length > 0)
+    {
+        <div class="ui-toast ui-error" role="alert">@_error</div>
+    }
+
+    <nav class="ui-tabbar" aria-label="Розділи">
+        <a href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM9 3v4M15 3v4" /></svg>
+            Рецепти
+        </a>
+        <a href="/?list=1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
+            Список
+        </a>
+        <a href="/saved" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+            Збережені
+        </a>
+    </nav>
+</div>
+
+@code {
+    private sealed class Row(Recipe recipe)
+    {
+        public Recipe Recipe { get; } = recipe;
+        public bool Removed { get; set; } // kept on the page, so the removal can be undone
+        public bool Busy { get; set; }
+    }
+
+    private List<Row>? _rows;
+    private string _userId = "";
+    private string _error = "";
+    private bool _loadFailed;
+    private bool _isInteractive;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
+        await LoadAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _isInteractive = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loadFailed = false;
+        try
+        {
+            var saved = (await UserData.GetSavedAsync(_userId)).ToHashSet();
+            // A recipe can leave the dataset; it is then skipped.
+            _rows = (await RecipeProvider.GetRecipesAsync()).Where(recipe => saved.Contains(recipe.Id))
+                .Select(recipe => new Row(recipe)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Saved recipes loading failed");
+            _loadFailed = true;
+        }
+    }
+
+    private async Task ToggleAsync(Row row)
+    {
+        // Not disabled meanwhile: a disabled button loses the keyboard focus.
+        if (row.Busy)
+        {
+            return;
+        }
+
+        row.Busy = true;
+        _error = "";
+        try
+        {
+            if (row.Removed)
+            {
+                await UserData.SaveRecipeAsync(_userId, row.Recipe.Id);
+            }
+            else
+            {
+                await UserData.RemoveSavedAsync(_userId, row.Recipe.Id);
+            }
+
+            row.Removed = !row.Removed;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Saved recipe change failed");
+            _error = row.Removed ? "Не вдалося повернути рецепт." : "Не вдалося прибрати рецепт.";
+            try
+            {
+                row.Removed = !(await UserData.GetSavedAsync(_userId)).Contains(row.Recipe.Id);
+            }
+            catch (Exception reload)
+            {
+                // The row keeps what it showed before the change.
+                Logger.LogError(reload, "Saved recipes loading failed");
+            }
+        }
+
+        row.Busy = false;
+    }
+}

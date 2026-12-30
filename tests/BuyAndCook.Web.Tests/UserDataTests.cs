@@ -4,6 +4,8 @@ using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace BuyAndCook.Web.Tests;
@@ -33,6 +35,57 @@ public sealed class UserDataTests : IDisposable
 
         Assert.Equal(new[] { "plov" }, await _store.GetPlanAsync("a"));
         Assert.Equal(new[] { "borscht" }, await _store.GetPlanAsync("b"));
+    }
+
+    [Fact]
+    public async Task Each_user_has_their_own_saved_recipes()
+    {
+        await _store.SaveRecipeAsync("a", "plov");
+        await _store.SaveRecipeAsync("a", "plov");
+        await _store.SaveRecipeAsync("b", "borscht");
+        await _store.RemoveSavedAsync("b", "plov");
+        await _store.RemoveSavedAsync("b", "plov");
+
+        Assert.Equal(new[] { "plov" }, await _store.GetSavedAsync("a"));
+        Assert.Equal(new[] { "borscht" }, await _store.GetSavedAsync("b"));
+        Assert.Empty(await _store.GetPlanAsync("a"));
+    }
+
+    [Fact]
+    public async Task The_same_save_or_removal_twice_at_once_succeeds()
+    {
+        var ids = Enumerable.Range(0, 50).Select(i => $"r{i}").ToList();
+        Task TwiceAsync(Func<string, Task> write) =>
+            Task.WhenAll(ids.SelectMany(id => new[] { Task.Run(() => write(id)), Task.Run(() => write(id)) }));
+
+        await TwiceAsync(id => _store.SaveRecipeAsync("a", id));
+        Assert.Equal(ids.Count, (await _store.GetSavedAsync("a")).Count);
+        await TwiceAsync(id => _store.RemoveSavedAsync("a", id));
+        Assert.Empty(await _store.GetSavedAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_save_for_a_missing_account_still_fails() =>
+        await Assert.ThrowsAsync<DbUpdateException>(() => _store.SaveRecipeAsync("nobody", "plov"));
+
+    [Fact]
+    public async Task An_older_sqlite_file_keeps_its_data_and_gets_the_new_table()
+    {
+        using (var db = _database.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE \"SavedRecipes\"");
+        }
+
+        await _store.AddToPlanAsync("a", "plov");
+        using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<AppDbContext>>(_database).BuildServiceProvider();
+
+        services.InitializeDatabase();
+        await _store.SaveRecipeAsync("a", "borscht");
+        services.InitializeDatabase();
+
+        Assert.Equal(new[] { "plov" }, await _store.GetPlanAsync("a"));
+        Assert.Equal(new[] { "borscht" }, await _store.GetSavedAsync("a"));
     }
 
     [Fact]

@@ -61,7 +61,7 @@ public static class ApiEndpoints
         signedIn.MapDelete("/account", async (HttpContext context, UserManager<IdentityUser> users, SilpoOAuth oauth, SilpoTokenStore tokens) =>
         {
             var user = (await users.GetUserAsync(context.User))!;
-            // The plan and search words go with the account row; Silpo access is revoked first.
+            // The plan, saved recipes and search words go with the account row; Silpo access is revoked first.
             if (useStub)
             {
                 tokens.SetStubConnected(user.Id, false);
@@ -92,6 +92,29 @@ public static class ApiEndpoints
         signedIn.MapDelete("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store) =>
         {
             await store.RemoveFromPlanAsync(UserId(context), recipeId);
+            return Results.NoContent();
+        });
+
+        signedIn.MapGet("/saved", async (HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        {
+            var saved = (await store.GetSavedAsync(UserId(context))).ToHashSet();
+            return new { RecipeIds = (await recipes.GetRecipesAsync()).Where(recipe => saved.Contains(recipe.Id)).Select(recipe => recipe.Id) };
+        });
+
+        signedIn.MapPut("/saved/{recipeId}", async (string recipeId, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        {
+            if ((await recipes.GetRecipesAsync()).All(recipe => recipe.Id != recipeId))
+            {
+                return Results.NotFound();
+            }
+
+            await store.SaveRecipeAsync(UserId(context), recipeId);
+            return Results.NoContent();
+        });
+
+        signedIn.MapDelete("/saved/{recipeId}", async (string recipeId, HttpContext context, UserStore store) =>
+        {
+            await store.RemoveSavedAsync(UserId(context), recipeId);
             return Results.NoContent();
         });
 

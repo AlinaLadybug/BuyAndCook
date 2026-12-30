@@ -35,6 +35,19 @@ namespace BuyAndCook.Web.Data.Migrations
                     b.ToTable("PlanItems");
                 });
 
+            modelBuilder.Entity("BuyAndCook.Web.Data.SavedRecipe", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RecipeId")
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId", "RecipeId");
+
+                    b.ToTable("SavedRecipes");
+                });
+
             modelBuilder.Entity("BuyAndCook.Web.Data.SearchWord", b =>
                 {
                     b.Property<string>("UserId")
@@ -285,6 +298,15 @@ namespace BuyAndCook.Web.Data.Migrations
                 });
 
             modelBuilder.Entity("BuyAndCook.Web.Data.PlanItem", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BuyAndCook.Web.Data.SavedRecipe", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
                         .WithMany()

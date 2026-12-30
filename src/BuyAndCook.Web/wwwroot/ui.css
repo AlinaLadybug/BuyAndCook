@@ -68,7 +68,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-icon-btn:hover { background: var(--sage); }
 
 /* Header */
-.ui-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: var(--header); padding: 0 max(24px, calc((100% - 1200px) / 2)); }
+.ui-header { display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 16px; align-items: center; height: var(--header); padding: 0 max(24px, calc((100% - 1200px) / 2)); }
 .ui-header-nav { display: flex; gap: 32px; }
 .ui .ui-navlink { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; min-width: 44px; padding: 0; border: 0; background: none; color: var(--ink); text-decoration: none; }
 .ui .ui-navlink:hover, .ui a.ui-navlink[aria-current] { text-decoration: underline; text-underline-offset: 8px; text-decoration-thickness: 2px; }
@@ -109,7 +109,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 
 /* Grid */
 .ui .ui-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 24px; }
-.ui-card { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.ui-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .ui-card h3 { width: 100%; margin: 0 0 4px; font-size: inherit; }
 .ui .ui-card-open { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 20px; }
 .ui-photo { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 20px; background: var(--sage); }
@@ -120,6 +120,10 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-badge { position: absolute; top: 12px; left: 12px; padding: 4px 12px; border-radius: 9999px; background: var(--lime); color: var(--ink); font-size: 14px; font-weight: 600; }
 .ui-card-name { display: block; margin-top: 16px; font-size: 18px; font-weight: 600; line-height: 1.25; }
 .ui-card p { flex: 1; margin: 0; padding-bottom: 12px; }
+.ui .ui-save { position: absolute; top: 8px; right: 8px; background: var(--cream); color: var(--forest); box-shadow: var(--shadow); }
+.ui .ui-save[aria-pressed="true"] { background: var(--forest); color: var(--cream); }
+.ui .ui-save:not([aria-pressed]) { opacity: .5; }
+.ui [aria-pressed="true"] > .ui-bookmark { fill: currentColor; }
 .ui-toggle { min-width: 128px; }
 .ui-toggle svg { width: 20px !important; height: 20px !important; }
 .ui-more { display: flex; justify-content: center; margin-top: 60px; }
@@ -132,6 +136,11 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 
 .ui main { padding-bottom: 80px; }
 .ui.ui-has-plan main { padding-bottom: 144px; }
+
+/* Saved recipes */
+.ui .ui-saved { max-width: 720px; margin-top: 32px; }
+.ui-saved .ui-muted { display: block; }
+.ui-saved .ui-link { min-width: 44px; }
 
 /* Errors */
 .ui-error { padding: 12px 16px; border: 1px solid var(--error); border-radius: 8px; background: #fff; color: var(--error); font-size: 14px; }
@@ -194,6 +203,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
     .ui .ui-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .ui-finder { flex-direction: column; align-items: stretch; gap: 32px; }
     .ui-search { flex: none; max-width: 480px; }
+    .ui-header-nav { gap: 16px; }
 }
 
 @media (max-width: 699px) {
@@ -230,7 +240,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
     .ui-planbar .ui-thumb + .ui-thumb { margin-left: -18px; }
     .ui-toast { bottom: calc(92px + var(--tabbar)); }
 
-    .ui-tabbar { position: fixed; z-index: 11; inset: auto 0 0; display: grid; grid-template-columns: 1fr 1fr; height: var(--tabbar); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid rgba(14, 21, 14, .12); background: var(--cream); }
+    .ui-tabbar { position: fixed; z-index: 11; inset: auto 0 0; display: grid; grid-template-columns: repeat(3, 1fr); height: var(--tabbar); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid rgba(14, 21, 14, .12); background: var(--cream); }
     .ui .ui-tabbar > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: none; }
     .ui .ui-tabbar > [aria-current] { color: var(--forest); font-weight: 600; }
 

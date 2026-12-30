@@ -10,7 +10,7 @@ async function openHome(page) {
 }
 
 async function openRecipe(page) {
-  await page.getByTestId('recipe-card').getByRole('button', { name: plov.name }).first().click();
+  await page.getByTestId('recipe-card').getByRole('button', { name: plov.name, exact: true }).first().click();
   const panel = page.getByRole('dialog');
   await expect(panel.getByRole('heading', { name: plov.name })).toBeVisible();
   return panel;
