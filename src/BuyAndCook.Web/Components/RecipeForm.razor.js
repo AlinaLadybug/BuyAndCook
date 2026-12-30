@@ -55,10 +55,60 @@ export function lockOnSave(form) {
         if (!button) return;
         // Safari does not focus a pressed button, and the field that had the focus is about to be locked.
         button.focus();
+        form.presses = (form.presses ?? 0) + 1;
         form.querySelector('[data-fields]').disabled = true;
     });
 }
 
+// A lost connection can take a press or an unlock with it: when it is back, the server says whether the fields wait.
+export function followServer(form, component) {
+    const modal = document.getElementById('components-reconnect-modal');
+    const sync = async event => {
+        if (event.detail.state !== 'hide') return;
+        if (!form.isConnected) {
+            modal.removeEventListener('components-reconnect-state-changed', sync);
+            return;
+        }
+        const presses = form.presses;
+        // A press made while the answer was on its way locks for itself.
+        if (!await component.invokeMethodAsync('IsBusy') && presses === form.presses) unlock(form);
+    };
+    if (!modal) return;
+    // One form at a time: the listener of an earlier one goes now, not at the next reconnect.
+    modal.removeEventListener('components-reconnect-state-changed', modal.follower);
+    modal.follower = sync;
+    modal.addEventListener('components-reconnect-state-changed', sync);
+}
+
 export function unlock(form) {
     form.querySelector('[data-fields]').disabled = false;
+}
+
+// Safari does not focus a pressed button. A yes to the replacement locks the fields of the other form at the
+// press, as a save does: the server's "hold" comes too late on a slow line.
+export function keepFocusOnImport(form, recipe) {
+    form.addEventListener('click', event => {
+        const button = event.target.closest('[data-import], [data-replace]');
+        button?.focus();
+        if (!button?.matches('[data-replace]')) return;
+        recipe.presses = (recipe.presses ?? 0) + 1;
+        recipe.querySelector('[data-fields]').disabled = true;
+    });
+}
+
+// The fields wait while an import takes their place; release gives back the focus the lock took.
+export function hold(form) {
+    const fields = form.querySelector('[data-fields]');
+    form.held = fields.contains(document.activeElement) ? document.activeElement : null;
+    fields.disabled = true;
+}
+
+export function release(form, refocus) {
+    unlock(form);
+    if (refocus) form.held?.focus();
+    form.held = null;
+}
+
+export function reveal(id) {
+    document.getElementById(id)?.scrollIntoView({ block: 'nearest' });
 }

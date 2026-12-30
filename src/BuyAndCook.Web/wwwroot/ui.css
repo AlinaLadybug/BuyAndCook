@@ -178,6 +178,8 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-form h2 { margin: 24px 0 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
 .ui .ui-form p { margin: 0; }
 .ui-form .ui-input { width: 100%; }
+.ui-ask { display: flex; flex-wrap: wrap; gap: 8px; align-self: stretch; }
+.ui-ask p { flex-basis: 100%; margin: 0; }
 .ui .ui-form :is(input, select, textarea).ui-input { font: inherit; font-size: 16px; color: var(--ink); }
 .ui .ui-form textarea.ui-input { padding: 12px 16px; line-height: 1.4; resize: vertical; }
 .ui .ui-form .ui-input[aria-invalid] { border-color: var(--error); }
@@ -521,7 +523,7 @@ details.ui-sources { display: block; }
 /* Login page */
 .ui a.ui-wordmark { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .ui .ui-auth { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; max-width: 528px; padding-top: 32px; }
-.ui-auth p { margin: 0; }
+.ui-auth p { margin: 0; overflow-wrap: anywhere; }
 .ui-auth > .ui-error { align-self: stretch; }
 .ui-auth-zone, .ui-auth-form { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 16px; }
 .ui-auth-zone { margin-top: 24px; }

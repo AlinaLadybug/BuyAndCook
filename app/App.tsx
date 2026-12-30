@@ -8,7 +8,9 @@ import { BackHandler, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Tex
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { createClient, type Client } from './src/api';
 import { API_URL } from './src/config';
+import { emptyDraft, isBlank, type Draft } from './src/draft';
 import { AccountScreen } from './src/screens/AccountScreen';
+import { AddRecipeScreen } from './src/screens/AddRecipeScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { RecipesScreen } from './src/screens/RecipesScreen';
@@ -57,7 +59,7 @@ export default function App() {
             Сервер прокидається… Це може тривати до хвилини.
           </Text>
         ) : null}
-        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           {signedIn ? (
             <Main client={client} />
           ) : (
@@ -76,19 +78,52 @@ function Main({ client }: { client: Client }) {
   const plan = useLoad(useCallback(() => client.plan(), [client]));
   const [changed, setChanged] = useState<string[]>();
   const planned = changed ?? plan.data;
+  // The open form of an own recipe.
+  const [draft, setDraft] = useState<Draft | null>(null);
+  // A recipe is being saved or deleted.
+  const [busy, setBusy] = useState(false);
+  // Where to go once the person agrees to lose the typed recipe.
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const dirty = !!draft && !isBlank(draft);
+
+  function closeForm() {
+    setDraft(null);
+    setLeaving(null);
+  }
+
+  /** Every way off a screen goes through here. */
+  function go(to: () => void) {
+    if (busy) return;
+    if (dirty) return setLeaving(() => to);
+    closeForm();
+    to();
+  }
+
+  const toRecipes = () => {
+    setRecipeId(null);
+    setTab('recipes');
+  };
+
+  // Closing or reloading the browser tab asks too.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener('beforeunload', warn);
+    return () => removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   // Ticks belong to the signed-in user; Main unmounts on every sign-out.
   useEffect(() => () => void clearTicks(), []);
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!recipeId && tab === 'recipes') return false;
-      setRecipeId(null);
-      setTab('recipes');
+      if (!draft && !recipeId && tab === 'recipes') return false;
+      if (leaving) setLeaving(null);
+      else go(toRecipes);
       return true;
     });
     return () => back.remove();
-  }, [recipeId, tab]);
+  });
 
   async function toggle(id: string, add: boolean) {
     await (add ? client.addToPlan(id) : client.removeFromPlan(id));
@@ -105,6 +140,27 @@ function Main({ client }: { client: Client }) {
           <AccountScreen client={client} />
         ) : tab === 'list' ? (
           <ShoppingScreen client={client} onBrowse={() => setTab('recipes')} />
+        ) : draft ? (
+          <AddRecipeScreen
+            client={client}
+            draft={draft}
+            onChange={setDraft}
+            onBusy={(on) => {
+              setBusy(on);
+              if (on) setLeaving(null);
+            }}
+            onSaved={(id) => {
+              closeForm();
+              setRecipeId(id);
+            }}
+            onClose={() => go(toRecipes)}
+            leaving={!!leaving}
+            onLeave={() => {
+              closeForm();
+              leaving?.();
+            }}
+            onStay={() => setLeaving(null)}
+          />
         ) : recipeId ? (
           <RecipeScreen
             key={recipeId}
@@ -114,7 +170,13 @@ function Main({ client }: { client: Client }) {
             planError={plan.error}
             reloadPlan={plan.reload}
             onToggle={(add) => toggle(recipeId, add)}
-            onBack={() => setRecipeId(null)}
+            onBack={() => go(() => setRecipeId(null))}
+            onBusy={setBusy}
+            onDeleted={() => {
+              setChanged(undefined);
+              plan.reload();
+              setRecipeId(null);
+            }}
           />
         ) : (
           <RecipesScreen
@@ -123,6 +185,7 @@ function Main({ client }: { client: Client }) {
             query={query}
             onQuery={setQuery}
             onOpen={setRecipeId}
+            onAdd={() => setDraft(emptyDraft())}
           />
         )}
       </View>
@@ -133,10 +196,12 @@ function Main({ client }: { client: Client }) {
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === key }}
             aria-selected={tab === key}
-            onPress={() => {
-              if (key === 'recipes' && tab === 'recipes') setRecipeId(null);
-              setTab(key);
-            }}
+            onPress={() =>
+              go(() => {
+                if (key === 'recipes' && tab === 'recipes') setRecipeId(null);
+                setTab(key);
+              })
+            }
             style={[styles.tab, tab === key && styles.tabActive]}
           >
             <Text style={[styles.tabText, tab === key && { color: color.ink }]}>{label}</Text>

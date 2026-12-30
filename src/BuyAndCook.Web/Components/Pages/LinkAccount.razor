@@ -1,0 +1,69 @@
+@page "/link-account"
+@layout ShopLayout
+@attribute [ExcludeFromInteractiveRouting]
+@using BuyAndCook.Web.Services
+@using Microsoft.AspNetCore.Identity
+@inject PasswordResetSettings Reset
+@inject UserManager<IdentityUser> Users
+@inject SignInManager<IdentityUser> SignIn
+@inject NavigationManager Navigation
+
+<PageTitle>Ще один спосіб входу · BuyAndCook</PageTitle>
+
+<div class="ui" lang="uk">
+    <header class="ui-header">
+        <a class="ui-wordmark" href="/" target="_top">BuyAndCook</a>
+    </header>
+
+    <main class="ui-wrap ui-auth">
+        <h1 class="ui-display">Ще один спосіб входу</h1>
+        @if (email != null)
+        {
+            <p>Акаунт <strong>@email</strong> уже є, і в нього є пароль. Введи його один раз, і далі можна буде входити і з паролем, і через @provider.</p>
+            @if (Error == "login")
+            {
+                <p class="ui-error" role="alert">Невірний email або пароль. Після кількох невдалих спроб вхід блокується на 5 хвилин.</p>
+            }
+            else if (Error == "limit")
+            {
+                <p class="ui-error" role="alert">Забагато спроб. Спробуй за хвилину.</p>
+            }
+            <form class="ui-auth-form" method="post" action="/account/link" data-enhance="false"
+                  onsubmit="if (this.dataset.sent) return false; this.dataset.sent = 1; setTimeout(() => delete this.dataset.sent, 30000)">
+                <AntiforgeryToken />
+                <label class="ui-label">Пароль
+                    <input class="ui-input" type="password" name="password" autocomplete="current-password" required />
+                </label>
+                <button class="ui-btn ui-btn-lime">Увійти</button>
+            </form>
+            @if (Reset.Enabled)
+            {
+                <a class="ui-link ui-auth-help" href="/forgot-password" target="_top">Не пам'ятаєш пароль?</a>
+            }
+            <a class="ui-link ui-auth-help" href="@backUrl" target="_top">Назад до входу</a>
+        }
+
+        <HelpFooter Target="_top" />
+    </main>
+</div>
+
+@code {
+    [SupplyParameterFromQuery] private string? Error { get; set; }
+
+    private string? email;
+    private string? provider;
+    private string? backUrl; // keeps what the guest came for
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (await AccountEndpoints.PendingLinkAsync(Users, SignIn) is not var (info, user))
+        {
+            Navigation.NavigateTo("/login?error=external");
+            return;
+        }
+
+        (email, provider) = (user.Email, info.ProviderDisplayName);
+        var properties = info.AuthenticationProperties;
+        backUrl = AccountEndpoints.LoginAddress("exists-external", properties?.GetString("returnUrl"), GuestAction.From(properties));
+    }
+}

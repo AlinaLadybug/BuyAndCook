@@ -219,6 +219,33 @@ public sealed class LoginIntentTests : IDisposable
     }
 
     [Fact]
+    public async Task Linking_a_provider_completes_the_guest_action()
+    {
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        var client = Client();
+        Assert.Equal("/link-account", await GoogleAsync(client));
+        Assert.Contains($"href=\"/login?error=exists-external&{Intent}\"", await PageAsync(client, "/link-account"));
+
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/link", new() { ["password"] = Password }));
+
+        Assert.Equal([Recipe], await PlanAsync());
+        Assert.Equal(1, await PlanCountAsync());
+    }
+
+    [Fact]
+    public async Task A_password_sign_in_drops_the_waiting_provider_sign_in()
+    {
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        var client = Client();
+        Assert.Equal("/link-account", await GoogleAsync(client));
+
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/login", Fields()));
+
+        var page = await client.GetAsync("/link-account");
+        Assert.Equal("/login?error=external", page.Headers.Location?.OriginalString.Replace("https://localhost", ""));
+    }
+
+    [Fact]
     public async Task A_wrong_password_keeps_the_action_for_the_next_try()
     {
         await SubmitAsync(Client(), "/account/register", Fields(add: null));
@@ -246,7 +273,7 @@ public sealed class LoginIntentTests : IDisposable
         Assert.Equal($"/login?error=register&{Intent}", await SubmitAsync(Client(), "/account/register", Fields(password: "short")));
         await SubmitAsync(Client(), "/account/register", Fields(add: null));
         Assert.Equal($"/login?error=exists&{Intent}", await SubmitAsync(Client(), "/account/register", Fields()));
-        Assert.Equal($"/login?error=exists-external&{Intent}", await GoogleAsync(Client()));
+        Assert.Equal("/link-account", await GoogleAsync(Client()));
         Assert.Empty(await PlanAsync());
     }
 
