@@ -29,10 +29,13 @@ Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: 
 | GET /api/plan | yes | | 200 {recipeIds:[]} |
 | PUT /api/plan/{recipeId} | yes | | 204; 404 unknown |
 | DELETE /api/plan/{recipeId} | yes | | 204 |
+| GET /api/saved | yes | | 200 {recipeIds:[]} |
+| PUT /api/saved/{recipeId} | yes | | 204; 404 unknown |
+| DELETE /api/saved/{recipeId} | yes | | 204 |
 | GET /api/shopping-list | yes | | 200 {items:[{name,quantity,unit}]} |
 
 Errors: 400 `{errors:{Code:[..]}}` on registration, 401, 429 on rate limit. `/api` never returns HTML.
 Client: on 401 refresh once and retry, then show login. Ticked items stay on the device.
 
 ## Web pages
-`/silpo` uses the same accounts (Blazor login page). The bearer token never goes into a URL; disconnecting Silpo does not sign the user out.
+`/saved` (saved recipes, signed in only) and `/silpo` use the same accounts (Blazor login page). The bearer token never goes into a URL; disconnecting Silpo does not sign the user out.

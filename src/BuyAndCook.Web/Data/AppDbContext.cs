@@ -11,6 +11,12 @@ public sealed class PlanItem
     public required string RecipeId { get; set; }
 }
 
+public sealed class SavedRecipe
+{
+    public required string UserId { get; set; }
+    public required string RecipeId { get; set; }
+}
+
 public sealed class SearchWord
 {
     public required string UserId { get; set; }
@@ -28,6 +34,7 @@ public sealed class SilpoSecret
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<IdentityUser>(options), IDataProtectionKeyContext
 {
     public DbSet<PlanItem> PlanItems => Set<PlanItem>();
+    public DbSet<SavedRecipe> SavedRecipes => Set<SavedRecipe>();
     public DbSet<SearchWord> SearchWords => Set<SearchWord>();
     public DbSet<SilpoSecret> SilpoSecrets => Set<SilpoSecret>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
@@ -39,6 +46,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
         {
             item.HasKey(x => new { x.UserId, x.RecipeId });
             item.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+        builder.Entity<SavedRecipe>(saved =>
+        {
+            saved.HasKey(x => new { x.UserId, x.RecipeId });
+            saved.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
         });
         builder.Entity<SearchWord>(word =>
         {

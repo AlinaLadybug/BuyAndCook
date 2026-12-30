@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
@@ -76,7 +77,13 @@ public static class DatabaseSetup
         }
         else
         {
-            db.Database.EnsureCreated();
+            // EnsureCreated leaves an existing file as it is, so tables added since are created here.
+            // It does not add columns to a table that is already there.
+            if (!db.Database.EnsureCreated())
+            {
+                db.Database.ExecuteSqlRaw(Regex.Replace(db.Database.GenerateCreateScript(),
+                    "CREATE (TABLE|INDEX|UNIQUE INDEX) ", "$0IF NOT EXISTS "));
+            }
         }
     }
 }

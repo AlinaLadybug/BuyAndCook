@@ -133,6 +133,11 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui main { padding-bottom: 80px; }
 .ui.ui-has-plan main { padding-bottom: 144px; }
 
+/* Saved recipes */
+.ui .ui-saved { max-width: 720px; margin-top: 32px; }
+.ui-saved .ui-muted { display: block; }
+.ui-saved .ui-link { min-width: 44px; }
+
 /* Errors */
 .ui-error { padding: 12px 16px; border: 1px solid var(--error); border-radius: 8px; background: #fff; color: var(--error); font-size: 14px; }
 .ui-toast { position: fixed; z-index: 12; left: 50%; bottom: calc(104px + var(--tabbar)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); box-shadow: var(--shadow); }

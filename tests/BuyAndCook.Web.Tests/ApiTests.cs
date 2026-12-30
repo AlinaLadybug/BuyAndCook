@@ -5,9 +5,11 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Infrastructure.Services;
+using BuyAndCook.Web.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BuyAndCook.Web.Tests;
@@ -184,6 +186,40 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Saved_recipes_belong_to_the_signed_in_user()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsync("/api/saved/plov-pork", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsync("/api/saved/plov-pork", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await first.PutAsync("/api/saved/nope", null)).StatusCode);
+
+        Assert.Equal(new[] { "plov-pork" }, Ids(await JsonAsync(await first.GetAsync("/api/saved"))));
+        Assert.Empty(Ids(await JsonAsync(await second.GetAsync("/api/saved"))));
+        Assert.Equal(HttpStatusCode.NoContent, (await second.DeleteAsync("/api/saved/plov-pork")).StatusCode);
+        Assert.Single(Ids(await JsonAsync(await first.GetAsync("/api/saved"))));
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/saved/plov-pork")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/saved/plov-pork")).StatusCode);
+        Assert.Empty(Ids(await JsonAsync(await first.GetAsync("/api/saved"))));
+    }
+
+    [Fact]
+    public async Task Deleting_the_account_removes_its_saved_recipes()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+        await first.PutAsync("/api/saved/plov-pork", null);
+        await second.PutAsync("/api/saved/plov-pork", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/account")).StatusCode);
+
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var left = Assert.Single(await db.SavedRecipes.ToListAsync());
+        Assert.Equal((await db.Users.SingleAsync()).Id, left.UserId);
+    }
+
+    [Fact]
     public async Task Deleting_the_account_ends_its_access()
     {
         var (client, tokens) = await SignUpAsync("a@example.com");
@@ -203,6 +239,9 @@ public sealed class ApiTests : IDisposable
     [InlineData("PUT", "/api/plan/plov-pork", HttpStatusCode.Unauthorized)]
     [InlineData("DELETE", "/api/plan/plov-pork", HttpStatusCode.Unauthorized)]
     [InlineData("GET", "/api/shopping-list", HttpStatusCode.Unauthorized)]
+    [InlineData("GET", "/api/saved", HttpStatusCode.Unauthorized)]
+    [InlineData("PUT", "/api/saved/plov-pork", HttpStatusCode.Unauthorized)]
+    [InlineData("DELETE", "/api/saved/plov-pork", HttpStatusCode.Unauthorized)]
     [InlineData("GET", "/api/auth/manage/info", HttpStatusCode.Unauthorized)]
     [InlineData("GET", "/api/nope", HttpStatusCode.NotFound)]
     public async Task Errors_are_never_html(string method, string url, HttpStatusCode expected)

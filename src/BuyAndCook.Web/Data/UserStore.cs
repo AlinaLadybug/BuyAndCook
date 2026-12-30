@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BuyAndCook.Web.Data;
 
-/// <summary>What each account keeps: the recipe plan and its own product search words.</summary>
+/// <summary>What each account keeps: the recipe plan, saved recipes and its own product search words.</summary>
 public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
 {
     public async Task<IReadOnlyList<string>> GetPlanAsync(string userId)
@@ -25,6 +25,41 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
     {
         await using var db = await contexts.CreateDbContextAsync();
         await db.PlanItems.Where(item => item.UserId == userId && item.RecipeId == recipeId).ExecuteDeleteAsync();
+    }
+
+    public async Task<IReadOnlyList<string>> GetSavedAsync(string userId)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        return await db.SavedRecipes.Where(item => item.UserId == userId).Select(item => item.RecipeId).ToListAsync();
+    }
+
+    public async Task SaveRecipeAsync(string userId, string recipeId)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        if (await db.SavedRecipes.FindAsync(userId, recipeId) != null)
+        {
+            return;
+        }
+
+        db.SavedRecipes.Add(new SavedRecipe { UserId = userId, RecipeId = recipeId });
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // The same save ran twice at once and the other one wrote the row first.
+            if (!await db.SavedRecipes.AnyAsync(item => item.UserId == userId && item.RecipeId == recipeId))
+            {
+                throw;
+            }
+        }
+    }
+
+    public async Task RemoveSavedAsync(string userId, string recipeId)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        await db.SavedRecipes.Where(item => item.UserId == userId && item.RecipeId == recipeId).ExecuteDeleteAsync();
     }
 
     public async Task<IReadOnlyDictionary<string, string>> GetSearchWordsAsync(string userId, string providerId)
