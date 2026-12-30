@@ -618,6 +618,7 @@
     private string? _timeParameter; // the "time" parameter as it came in the address
     private bool _hasTimes; // some recipe states its time
     private string? _author; // the "author" parameter of the address
+    private Category? _beforeAuthor; // the category left by following an author
     private ElementReference _authorTitle;
     private ElementReference _allAuthors;
     private ElementReference _search;
@@ -715,7 +716,23 @@
     // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
+        var hadAuthor = _author != null;
         ReadAddress(e.Location);
+        // The category is not in the address: a followed author starts with all of them, and the way back
+        // to the recipe it was followed from brings the chosen one again. (Back counts as intercepted too.)
+        if (_author != null && _recipeId == null && (_activeRecipe != null || !hadAuthor))
+        {
+            _beforeAuthor = _category;
+            _category = AllCategory;
+            // The results are shown from the author's heading, not kept at the search field.
+            _heroWasShown = ShowHero;
+        }
+        else if (_recipeId != null && _beforeAuthor is { } before)
+        {
+            _category = before;
+            _beforeAuthor = null;
+        }
+
         ResetShown();
         StateHasChanged();
         _ = InvokeAsync(ShowRecipeFromAddressAsync);
@@ -1118,13 +1135,8 @@
         await WriteAddressAsync();
     }
 
-    // The other filters stay. Built from the state, as LoginUrl is.
-    private string AuthorUrl(string author) => QueryHelpers.AddQueryString("/", new Dictionary<string, string?>
-    {
-        ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
-        ["time"] = TimeLimit?.ToString(),
-        ["author"] = author.Trim()
-    });
+    // All of the author's recipes: the search and the filters are not carried over.
+    private static string AuthorUrl(string author) => QueryHelpers.AddQueryString("/", "author", author.Trim());
 
     private IEnumerable<Recipe> Chosen() => _recipes?.Where(r => _selectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
 

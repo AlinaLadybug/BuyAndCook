@@ -42,7 +42,7 @@ for (const width of [360, 1440]) {
       }
     });
 
-    test('the author link leads to their recipes; Back and a reload keep the way', async ({ page }) => {
+    test('the author link leads to their recipes; Back and a reload keep the way', async ({ page, browserName }) => {
       await open(page, '/');
       await search(page).fill('борщ');
       await expect.poll(parameter(page, 'q')).toBe('борщ');
@@ -69,23 +69,30 @@ for (const width of [360, 1440]) {
       await expect(heading(page)).toBeInViewport();
       await expect.poll(parameter(page, 'author')).toBe(borscht.author);
       await expect.poll(parameter(page, 'recipe')).toBeNull();
-      expect(parameter(page, 'q')()).toBe('борщ');
+      expect(parameter(page, 'q')()).toBeNull();
+      await expect(search(page)).toHaveValue('');
       await expect(cardNames(page)).toHaveText([borscht.name]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-
-      await page.reload();
-      await ready(page);
-      await expect(heading(page)).toBeVisible();
-      await expect(search(page)).toHaveValue('борщ');
-      await expect(cardNames(page)).toHaveText([borscht.name]);
 
       await page.goBack();
       await expect(panel(page)).toBeVisible();
       await expect(heading(page)).toHaveCount(0);
       expect(parameter(page, 'author')()).toBeNull();
+      await expect(search(page)).toHaveValue('борщ');
       await page.goForward();
       await expect(panel(page)).toBeHidden();
       await expect(heading(page)).toBeVisible();
+
+      await page.reload();
+      await ready(page);
+      await expect(heading(page)).toBeVisible();
+      await expect(cardNames(page)).toHaveText([borscht.name]);
+      // Playwright's Firefox adds a history entry on reload, after a plain pushState too.
+      if (browserName !== 'firefox') {
+        await page.goBack();
+        await expect(panel(page)).toBeVisible();
+        await expect(search(page)).toHaveValue('борщ');
+      }
     });
 
     test('the filter combines with the search and is removed by one button', async ({ page }) => {
@@ -125,6 +132,27 @@ for (const width of [360, 1440]) {
       expect(parameter(page, 'author')()).toBeNull();
     });
 
+    test('the second click of a double click does not press what was behind the panel', async ({ page }) => {
+      await open(page, `/?recipe=${borscht.id}`);
+      await authorLink(page).click();
+      await expect(panel(page)).toBeHidden();
+      await expect(heading(page)).toBeFocused();
+
+      // As the browser counts it when it comes after the panel has gone.
+      const card = page.locator('.ui-card-open').first();
+      await card.scrollIntoViewIfNeeded();
+      const box = await card.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + 20);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+      await page.waitForTimeout(500);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+
+      // The next press works as usual.
+      await card.click();
+      await expect(panel(page)).toBeVisible();
+    });
+
     test('an unknown author finds nothing and has a way out', async ({ page }) => {
       await open(page, `/?author=${encodeURIComponent('Немає такого')}`);
       await expect(page.getByRole('heading', { name: 'Рецепти автора: Немає такого' })).toBeVisible();
@@ -157,6 +185,7 @@ test.describe('at 320', () => {
 test.describe('a name with signs of an address', () => {
   const name = 'Вигаданий "Кухар" & Co #1 + 100% Д\'Арк?=';
   const dish = 'Тестовий суп';
+  const second = 'Тестовий пиріг';
   let folder;
   let server;
   let url;
@@ -164,8 +193,8 @@ test.describe('a name with signs of an address', () => {
   test.beforeAll(async () => {
     folder = fs.mkdtempSync(path.join(os.tmpdir(), 'buyandcook-author-'));
     const file = path.join(folder, 'recipes.json');
-    const recipe = (id, author) => ({ id, name: id, author, ingredients: [{ name: 'Вигаданий продукт', quantity: 1, unit: 'шт' }], steps: ['Крок.'] });
-    fs.writeFileSync(file, JSON.stringify({ recipes: [recipe(dish, name), recipe('Тестова страва', undefined)] }));
+    const recipe = (id, author, totalMinutes) => ({ id, name: id, author, totalMinutes, ingredients: [{ name: 'Вигаданий продукт', quantity: 1, unit: 'шт' }], steps: ['Крок.'] });
+    fs.writeFileSync(file, JSON.stringify({ recipes: [recipe(dish, name, 20), recipe(second, name, 90), recipe('Тестова страва', undefined, 20)] }));
     const port = await new Promise((resolve) => {
       const probe = net.createServer().listen(0, '127.0.0.1', () => {
         const { port } = probe.address();
@@ -206,7 +235,7 @@ test.describe('a name with signs of an address', () => {
     await page.getByRole('button', { name: dish, exact: true }).click();
     await page.getByRole('dialog').getByRole('link', { name: `${name}, усі рецепти автора` }).click();
     await expect(shown).toBeVisible();
-    await expect(cardNames(page)).toHaveText([dish]);
+    await expect(cardNames(page)).toHaveText([dish, second]);
     expect(parameter(page, 'author')()).toBe(name);
 
     await search(page).fill('суп');
@@ -220,5 +249,39 @@ test.describe('a name with signs of an address', () => {
     await ready(page);
     await expect(shown).toBeVisible();
     await expect(cardNames(page)).toHaveText([dish]);
+  });
+
+  test('the link shows all of them whatever was chosen; Back brings the choice back', async ({ page }) => {
+    const time = page.getByRole('combobox', { name: 'Час' });
+    const category = (label) => page.getByRole('button', { name: label, exact: true });
+    await open(page, url);
+    await category('Супи').click();
+    await time.selectOption('30');
+    await search(page).fill('суп');
+    await expect(cardNames(page)).toHaveText([dish]);
+    await page.getByRole('button', { name: dish, exact: true }).click();
+
+    const link = page.getByRole('dialog').getByRole('link', { name: `${name}, усі рецепти автора` });
+    // The same clean address for a new tab.
+    expect([...new URL(await link.getAttribute('href'), url).searchParams]).toEqual([['author', name]]);
+    await link.click();
+    await expect(cardNames(page)).toHaveText([dish, second]);
+    await expect(search(page)).toHaveValue('');
+    await expect(time).toHaveValue('');
+    await expect(category('Усі')).toHaveAttribute('aria-pressed', 'true');
+    // The filters still combine with the author.
+    await category('Тісто').click();
+    await expect(cardNames(page)).toHaveText([second]);
+
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(category('Супи')).toHaveAttribute('aria-pressed', 'true');
+    await expect(time).toHaveValue('30');
+    await expect(search(page)).toHaveValue('суп');
+    await expect(cardNames(page)).toHaveText([dish]);
+
+    await page.goForward();
+    await expect(cardNames(page)).toHaveText([dish, second]);
   });
 });

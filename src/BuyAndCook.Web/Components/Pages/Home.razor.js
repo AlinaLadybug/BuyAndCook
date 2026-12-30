@@ -9,7 +9,9 @@ export function open(dialog) {
         });
         // A second press before the panel closes would add the same step to Back again.
         dialog.addEventListener('click', event => {
-            if (event.target.closest('.ui-author-link')?.href === location.href) event.preventDefault();
+            const link = event.target.closest('.ui-author-link');
+            if (link?.href === location.href) event.preventDefault();
+            else if (link) dropSecondClick();
         });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
@@ -21,6 +23,19 @@ export function open(dialog) {
     }
     if (!dialog.open) dialog.showModal();
     dialog.querySelector('.ui-panel-scroll').scrollTop = 0;
+}
+
+// The panel closes under a double click: its second click must not press what was behind.
+function dropSecondClick() {
+    const drop = event => {
+        if (event.detail > 1) {
+            event.preventDefault();
+            event.stopPropagation();
+        } else {
+            window.removeEventListener('click', drop, true);
+        }
+    };
+    window.addEventListener('click', drop, true);
 }
 
 async function share(button) {
