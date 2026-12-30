@@ -28,6 +28,9 @@ def listing_ids(html):
 
 def main():
     recipes, seen, unparsed = [], set(), Counter()
+    # Menus are curated by hand: carry them over to the new file.
+    old = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
+    kept = {"menus": old["menus"]} if "menus" in old else {}
     with Fetcher() as fetcher:
         page = 0
         while len(recipes) < COUNT:
@@ -51,7 +54,7 @@ def main():
                 if len(recipes) == COUNT:
                     break
 
-    OUT.write_text(json.dumps({"recipes": recipes}, ensure_ascii=False, indent=2), encoding="utf-8")
+    OUT.write_text(json.dumps({"recipes": recipes, **kept}, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\nUnparsed ingredient lines: {sum(unparsed.values())}")
     for line, n in unparsed.items():
         print(f"  {n}x {line!r}")

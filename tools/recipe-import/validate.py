@@ -3,10 +3,12 @@ import json
 import sys
 import unicodedata
 
+from menus import menu_errors
 from parse import HEADER, UNITS_ALLOWED
 
-recipes = json.load(open(sys.argv[1], encoding="utf-8"))["recipes"]
-errors = []
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+recipes = data["recipes"]
+errors = menu_errors(data.get("menus", []), {r["id"] for r in recipes})
 if len(recipes) != 100:
     errors.append(f"expected 100 recipes, got {len(recipes)}")
 if len({r["id"] for r in recipes}) != len(recipes):
