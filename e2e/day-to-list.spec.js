@@ -149,4 +149,24 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await page.goto(week);
   await ready(page);
   await expect(addDay(page, wednesday)).toHaveAttribute('aria-pressed', 'false');
+
+  // Added on another device: nothing is new here.
+  expect((await request.put('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+  await addDay(page, wednesday).click();
+  await expect(listedDay(page, wednesday)).toHaveAttribute('aria-pressed', 'true');
+  await expect(day(page, /30 грудня/).getByRole('status')).toHaveText('Список продуктів не змінився.');
+
+  // The panel reads the list again each time it is opened.
+  await page.goto('/');
+  await ready(page);
+  expect((await request.delete('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+  const open = page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' });
+  await open.click();
+  await expect(page.getByTestId('list-days')).toHaveCount(0);
+  await expect(product(page, 'Яйце')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  expect((await request.put('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+  await open.click();
+  await expect(listDays(page)).toHaveText(['Середа, 30 грудня: Сирники, Грецький салат']);
+  await expect(product(page, 'Яйце')).toContainText('1 шт');
 });

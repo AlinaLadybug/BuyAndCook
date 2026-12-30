@@ -522,6 +522,9 @@
     private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
     private List<Recipe> _toBuy = new(); // with repetitions
     private readonly HashSet<DateOnly> _removingDays = new();
+    private readonly List<string> _writing = new(); // plan changes not yet stored
+    private HashSet<string>? _toggled; // not null while the list is read again: what a stale answer must not undo
+    private readonly HashSet<DateOnly> _removedDays = new(); // the same for days
     private HashSet<string>? _savedIds; // null: a guest, or not loaded
     private readonly HashSet<string> _saving = new();
     private bool _openList; // the "list" parameter of the address
@@ -659,11 +662,7 @@
         {
             try
             {
-                // A recipe can leave the dataset; its plan and calendar entries are then ignored.
-                var toBuy = await UserData.GetToBuyAsync(_userId);
-                var known = recipes.Select(recipe => recipe.Id).ToHashSet();
-                _selectedIds.UnionWith(toBuy.Plan.Where(known.Contains));
-                _listDays = toBuy.Days.Where(entry => known.Contains(entry.RecipeId)).ToList();
+                await ReadListAsync(recipes);
             }
             catch (Exception ex)
             {
@@ -687,6 +686,53 @@
         _recipes = recipes;
         GenerateShoppingList();
         await ShowRecipeFromAddressAsync();
+    }
+
+    // A recipe can leave the dataset; its plan and calendar entries are then ignored.
+    private async Task ReadListAsync(List<Recipe> recipes)
+    {
+        var toBuy = await UserData.GetToBuyAsync(_userId!);
+        var known = recipes.Select(recipe => recipe.Id).ToHashSet();
+        var plan = toBuy.Plan.Where(known.Contains).ToHashSet();
+        foreach (var id in _toggled ?? Enumerable.Empty<string>())
+        {
+            _ = _selectedIds.Contains(id) ? plan.Add(id) : plan.Remove(id);
+        }
+
+        _selectedIds.Clear();
+        _selectedIds.UnionWith(plan);
+        _listDays = toBuy.Days.Where(entry => known.Contains(entry.RecipeId) && !_removedDays.Contains(entry.Date)).ToList();
+    }
+
+    // The plan or a listed day may have changed in another tab or on the phone since the page was opened.
+    private async Task RefreshListAsync()
+    {
+        if (_recipes == null || _toggled != null)
+        {
+            return;
+        }
+
+        _toggled = new(_writing);
+        _removedDays.Clear();
+        try
+        {
+            await ReadListAsync(_recipes);
+            _planFailed = false;
+            if (_mealPlanError == PlanLoadFailed)
+            {
+                _mealPlanError = string.Empty;
+            }
+
+            GenerateShoppingList();
+        }
+        catch (Exception ex)
+        {
+            // What was shown stays.
+            Logger.LogError(ex, "Meal plan loading failed");
+            _mealPlanError = PlanLoadFailed;
+        }
+
+        _toggled = null;
     }
 
     // Opens or closes the recipe panel to match the address; an unknown id leaves the address.
@@ -863,6 +909,7 @@
         }
 
         await _module!.InvokeVoidAsync("open", _listDialog);
+        await RefreshListAsync();
     }
 
     private async Task ToggleRecipeAsync(string id)
@@ -886,6 +933,8 @@
 
         GenerateShoppingList();
         _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
+        _toggled?.Add(id);
+        _writing.Add(id);
         try
         {
             await (add ? UserData.AddToPlanAsync(_userId, id) : UserData.RemoveFromPlanAsync(_userId, id));
@@ -895,6 +944,8 @@
             _mealPlanError = "Не вдалося зберегти план. Спробуй ще раз.";
             Console.WriteLine($"Meal plan save failed: {ex.Message}");
         }
+
+        _writing.Remove(id);
     }
 
     // The shown state changes only after the store has accepted the change.
@@ -964,6 +1015,7 @@
         try
         {
             await UserData.RemoveListDayAsync(_userId!, date);
+            _removedDays.Add(date);
             _listDays.RemoveAll(entry => entry.Date == date);
             GenerateShoppingList();
             // The pressed button is gone.
