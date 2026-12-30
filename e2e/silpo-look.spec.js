@@ -25,6 +25,11 @@ async function expectUiRules(page, state) {
 }
 
 const fontSize = (field) => expect(field).toHaveCSS('font-size', '16px');
+// WebKit's native select ignores the height and grows with its longest option.
+const ownSelect = async (select) => {
+  await expect(select).toHaveCSS('appearance', 'none');
+  expect((await select.boundingBox()).height).toBeGreaterThanOrEqual(43.9);
+};
 
 // Tabs forward to the tab bar; nothing focused on the way may lie under a fixed bar.
 async function expectFocusClear(page, state) {
@@ -103,6 +108,7 @@ test('the Silpo page follows the UI rules in every state', async ({ page }) => {
   await page.getByRole('button', { name: 'Доставка додому' }).click();
   await expect(page.getByRole('button', { name: 'Доставка додому' })).toHaveAttribute('aria-pressed', 'true');
   await fontSize(page.getByLabel('Час'));
+  await ownSelect(page.getByLabel('Час'));
   await expectUiRules(page, 'delivery slots');
   await page.getByRole('button', { name: 'Підтвердити час' }).click();
 
@@ -110,6 +116,10 @@ test('the Silpo page follows the UI rules in every state', async ({ page }) => {
   await page.getByTestId('silpo-row').first().getByText('Шукати інакше').click();
   await fontSize(page.getByTestId('silpo-row').first().getByRole('textbox', { name: /^Пошук: / }));
   await expectUiRules(page, 'products');
+  const product = page.getByTestId('silpo-row').first().getByRole('combobox');
+  await ownSelect(product);
+  await product.locator('option').first().evaluate((option) => { option.textContent = 'Дуже довга назва товару '.repeat(5); });
+  await expectUiRules(page, 'products with a long name');
   await page.getByRole('button', { name: 'Змінити' }).click();
   await page.getByRole('button', { name: 'Скасувати' }).waitFor();
   await expectUiRules(page, 'changing delivery');

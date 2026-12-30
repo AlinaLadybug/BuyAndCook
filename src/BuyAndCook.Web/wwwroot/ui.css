@@ -277,8 +277,7 @@ details.ui-sources { display: block; }
 .ui .ui-silpo h2, .ui .ui-silpo h3 { margin: 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
 .ui .ui-silpo h3 { font-size: 20px; }
 .ui .ui-silpo .ui-btn:disabled, .ui .ui-silpo .ui-icon-btn:disabled { opacity: .5; }
-/* Padding on an inline link enlarges its target without moving the lines. */
-.ui-silpo-terms { padding: 14px 0; color: var(--forest); font-weight: 600; text-underline-offset: 4px; }
+.ui-silpo-terms { display: inline-flex; align-items: center; min-height: 44px; color: var(--forest); font-weight: 600; text-underline-offset: 4px; }
 .ui-silpo-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); }
 .ui-silpo-choice span { min-width: 0; overflow-wrap: anywhere; }
 .ui-silpo-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
@@ -286,7 +285,7 @@ details.ui-sources { display: block; }
 .ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; font-size: 16px; color: var(--ink); }
 .ui-silpo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0 4px; border-bottom: 1px solid rgba(14, 21, 14, .12); overflow-wrap: anywhere; }
 .ui-silpo-row > * { flex: 0 0 100%; min-width: 0; }
-.ui .ui-silpo-row > select.ui-input { min-height: 44px; padding: 0 8px; }
+.ui .ui-silpo-row > select.ui-input { min-height: 44px; padding: 0 36px 0 8px; }
 .ui-silpo-head { display: flex; align-items: center; gap: 12px; }
 .ui-silpo-head .ui-tick { flex: 1; min-width: 0; }
 .ui-silpo-row .ui-tick { margin: 0; }
@@ -413,6 +412,9 @@ details.ui-sources { display: block; }
 .ui-auth-zone { margin-top: 24px; }
 .ui-label { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .ui .ui-input { min-width: 0; min-height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 16px; }
+
+/* The native look is off: WebKit draws it 25px high and as wide as the longest option. The chevron is ours. */
+.ui select.ui-input { appearance: none; overflow: hidden; text-overflow: ellipsis; padding-right: 36px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230e150e' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 20px; }
 
 /* "Надрукувати": with the list open, the paper gets its title, groups and lines, and nothing else. */
 @media print {
