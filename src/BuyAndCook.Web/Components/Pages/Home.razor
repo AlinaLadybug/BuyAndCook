@@ -291,7 +291,10 @@
                                 <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-print>Надрукувати</button>
                             </div>
                             <p class="ui-muted" role="status" data-share-status></p>
-                            <input class="ui-input ui-copy" readonly hidden aria-label="Адреса рецепта" value="@link" data-share-field />
+                            <label class="ui-label" hidden data-share-field>
+                                Адреса рецепта
+                                <input class="ui-input ui-copy" readonly value="@link" />
+                            </label>
                         </div>
                         @if (SavedUnknown)
                         {

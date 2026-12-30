@@ -30,8 +30,8 @@ async function share(button) {
             await navigator.share({ title, url });
             return;
         } catch (error) {
-            // The person closed the share sheet.
-            if (error.name === 'AbortError') return;
+            // The person closed the share sheet, or pressed again while it is still open.
+            if (error.name === 'AbortError' || error.name === 'InvalidStateError') return;
         }
     }
     try {
@@ -39,8 +39,9 @@ async function share(button) {
         status.textContent = 'Посилання скопійовано';
     } catch {
         field.hidden = false;
-        field.focus();
-        field.select();
+        const input = field.querySelector('input');
+        input.focus();
+        input.select();
         status.textContent = 'Браузер не дав скопіювати. Адресу вже виділено: скопіюй її сам.';
     }
 }

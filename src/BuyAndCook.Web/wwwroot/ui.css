@@ -256,7 +256,9 @@ details.ui-sources { display: block; }
 .ui-share { align-self: stretch; }
 .ui-share p { margin: 0; }
 .ui-share p:not(:empty) { margin-top: 8px; }
-.ui .ui-share .ui-copy { width: 100%; min-height: 48px; margin-top: 8px; }
+.ui .ui-share .ui-copy { width: 100%; min-height: 48px; }
+.ui-share .ui-label { margin-top: 8px; }
+.ui-share .ui-label[hidden] { display: none; }
 .ui-print-only { display: none; }
 
 /* Help, and the footer that leads to it. The footer is inside main, so the fixed bars never cover it. */
@@ -400,5 +402,6 @@ details.ui-sources { display: block; }
     .ui-list-panel .ui-tick::before { content: ""; width: 12pt; height: 12pt; flex: none; border: 1pt solid #000; font-size: 11pt; line-height: 12pt; text-align: center; }
     .ui-list-panel .ui-ticked .ui-tick::before { content: "\2713"; }
     .ui-recipe-panel .ui-panel-title { padding-right: 0; }
+    .ui .ui-recipe-panel .ui-steps li::before { color: #000; }
     .ui-recipe-panel[open] .ui-print-only { display: block; overflow-wrap: anywhere; margin-top: 16pt; }
 }

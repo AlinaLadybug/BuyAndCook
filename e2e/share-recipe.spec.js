@@ -79,6 +79,17 @@ test('closing the share sheet says nothing', async ({ page }) => {
   await expect(field(panel)).toBeHidden();
 });
 
+test('a second press while the share sheet is open copies nothing', async ({ page }) => {
+  await browser(page, { share: 'InvalidStateError' });
+  const panel = await openRecipe(page);
+  await share(panel).click();
+  await expect.poll(async () => (await shared(page)).length).toBe(1);
+  await page.waitForTimeout(300);
+  expect(await written(page)).toEqual([]);
+  await expect(panel.getByRole('status').filter({ hasText: /\S/ })).toHaveCount(0);
+  await expect(field(panel)).toBeHidden();
+});
+
 test('a share that fails copies the address', async ({ page }) => {
   await browser(page, { share: 'NotAllowedError' });
   const panel = await openRecipe(page);
@@ -94,6 +105,7 @@ test('when copying is refused too, shows the selected address', async ({ page })
   await expect(field(panel)).toBeFocused();
   await expect(field(panel)).toHaveValue(link(page));
   await expect(field(panel)).toHaveJSProperty('readOnly', true);
+  await expect(panel.getByText('Адреса рецепта', { exact: true })).toBeVisible();
   expect(await field(panel).evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(link(page));
   await expect(panel.getByRole('status').filter({ hasText: 'Браузер не дав скопіювати.' })).toBeVisible();
 });
@@ -167,9 +179,12 @@ test('a signed-in person prints the steps, over several pages, also from the lis
   for (const step of plov.steps) {
     expect(text).toContain(step);
   }
-  // A recipe longer than one sheet is not cut off.
+  // Step numbers are black on paper too.
+  expect(await panel.locator('.ui-steps li').first().evaluate((el) => getComputedStyle(el, '::before').color)).toBe('rgb(0, 0, 0)');
+  // A long recipe is not cut off: the sheets are added.
+  const sheets = await pageCount(page, { format: 'A5' });
   await panel.locator('.ui-steps li').first().evaluate((el) => el.textContent = 'Довгий крок приготування. '.repeat(600));
-  expect(await pageCount(page, { format: 'A5' })).toBeGreaterThan(1);
+  expect(await pageCount(page, { format: 'A5' })).toBeGreaterThan(sheets + 5);
   await page.emulateMedia({ media: 'screen' });
 
   // Opened from the list, the recipe lies over it: the paper gets the recipe.
