@@ -8,18 +8,19 @@ test('creates a live Metro cart and prepares a Metro restore handoff', async ({ 
 
   await register(page);
 
-  const addButtons = page.getByRole('button', { name: 'Add to plan' });
-  const recipeCount = Math.min(await addButtons.count(), 2);
+  const cards = page.getByTestId('recipe-card');
+  await expect(cards.first()).toBeVisible();
+  const recipeCount = Math.min(await cards.count(), 2);
   for (let index = 0; index < recipeCount; index += 1) {
-    await addButtons.nth(index).click();
+    await cards.nth(index).getByRole('button', { name: /^Додати: / }).click();
   }
 
-  await expect(page.getByRole('button', { name: 'Remove' }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^У плані: / }).first()).toBeVisible();
 
-  await page.getByRole('button', { name: 'Generate' }).click();
-  await expect(page.locator('.shopping li').first()).toBeVisible();
+  await page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' }).click();
+  await expect(page.getByTestId('shopping-list').getByRole('listitem').first()).toBeVisible();
 
-  const metroCard = page.getByRole('heading', { name: 'Metro cart link' }).locator('..');
+  const metroCard = page.getByTestId('metro-card');
   await expect(metroCard).toBeVisible();
 
   const buildButton = page.getByRole('button', { name: 'Create Metro cart link' });
@@ -29,7 +30,7 @@ test('creates a live Metro cart and prepares a Metro restore handoff', async ({ 
   await expect(metroCard.getByText(/Added .* to Metro cart\./)).toBeVisible({ timeout: 120000 });
   await expect(metroCard.getByText('Unable to build Metro cart.')).toHaveCount(0);
 
-  const cartLink = metroCard.locator('a.link').filter({ hasText: '/metro/cart/' });
+  const cartLink = metroCard.locator('a').filter({ hasText: '/metro/cart/' });
   await expect(cartLink).toBeVisible();
   const shareUrl = await cartLink.getAttribute('href');
   expect(shareUrl).toContain('/metro/cart/');
