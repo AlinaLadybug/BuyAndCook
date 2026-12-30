@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Client } from '../api';
+import { sourceName, type Client } from '../api';
 import { amount, errorText } from '../text';
 import { color, font } from '../theme';
 import { Button, Loading, Note, Picture, Title, useLoad } from '../ui';
@@ -20,6 +20,7 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
   const { data, error, reload } = useLoad(useCallback(() => client.recipe(id), [client, id]));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
+  const site = sourceName(data?.sourceUrl ?? null);
 
   async function toggle() {
     setBusy(true);
@@ -45,6 +46,7 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
             <Picture uri={data.imageUrl} name={data.name} height={220} />
           </View>
           <Title>{data.name}</Title>
+          {data.author ? <Note>Автор: {data.author}</Note> : null}
           {inPlan === undefined ? (
             <Loading error={planError} reload={reloadPlan} />
           ) : (
@@ -70,8 +72,8 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
               <Text style={[styles.text, { flex: 1 }]}>{step}</Text>
             </View>
           ))}
-          {data.sourceUrl && /^https?:\/\//i.test(data.sourceUrl) ? (
-            <Button label="Відкрити джерело" tone="plain" onPress={() => Linking.openURL(data.sourceUrl!)} />
+          {site ? (
+            <Button label={`Рецепт на ${site}`} tone="plain" onPress={() => Linking.openURL(data.sourceUrl!)} />
           ) : null}
         </>
       )}

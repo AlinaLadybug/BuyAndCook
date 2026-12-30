@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiError, createClient, type Tokens } from '../src/api.ts';
+import { ApiError, createClient, sourceName, type Tokens } from '../src/api.ts';
 
 const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
@@ -95,4 +95,20 @@ test('registration errors expose Identity codes', async () => {
 test('an unreachable server becomes status 0', async () => {
   const s = setup(() => Promise.reject(new TypeError('offline')));
   await assert.rejects(s.client.recipes(), (e: ApiError) => e.status === 0);
+});
+
+test('source link names the real site', () => {
+  const cases: [string | null, string | null][] = [
+    ['https://cookpad.com/ua/recipes/1', 'Cookpad'],
+    ['https://WWW.Cookpad.com/1', 'Cookpad'],
+    ['https://www.example.com/1', 'example.com'],
+    ['https://cookpad.com.evil.example/1', 'cookpad.com.evil.example'],
+    ['https://evilcookpad.com/1', 'evilcookpad.com'],
+    ['https://cookpad.com@evil.example/1', 'evil.example'],
+    ['https://c\u043e\u043ekpad.com/1', 'xn--ckpad-jyea.com'],
+    ['javascript:alert(1)', null],
+    ['https://', null],
+    [null, null],
+  ];
+  for (const [url, name] of cases) assert.equal(sourceName(url), name, String(url));
 });
