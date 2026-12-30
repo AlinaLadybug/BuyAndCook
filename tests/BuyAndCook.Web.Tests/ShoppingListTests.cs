@@ -1,5 +1,6 @@
 using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
+using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Silpo;
 
 namespace BuyAndCook.Web.Tests;
@@ -140,5 +141,50 @@ public sealed class ShoppingListTests
         var need = Assert.Single(IngredientNeeds.Build(List(new(name, first, firstUnit), new(name, second, secondUnit))));
 
         Assert.Equal(((decimal?)amount, text, false), (need.Amount, need.AmountText, need.InPieces));
+    }
+
+    // The split the Silpo page makes: lines without a tick, lines with one.
+    private static IReadOnlyList<IngredientNeed> Needs(List<Ingredient> open, params Ingredient[] ticked) =>
+        IngredientNeeds.Build(open, ticked);
+
+    [Fact]
+    public void Without_ticks_nothing_is_bought()
+    {
+        var need = Assert.Single(Needs(List(new Ingredient("Рис", 300, "г"))));
+
+        Assert.Equal(((decimal?)300, false), (need.Amount, need.Bought));
+    }
+
+    [Fact]
+    public void Ticked_products_stay_after_the_open_ones()
+    {
+        var needs = Needs(List(new Ingredient("Морква", 100, "г")), new("Рис", 300, "г"), new("Яйця", 2, "шт"));
+
+        Assert.Equal(new[] { ("Морква", false), ("Рис", true), ("Яйця", true) }, needs.Select(need => (need.Name, need.Bought)));
+        Assert.All(Needs(new(), new Ingredient("Рис", 300, "г")), need => Assert.Equal(((decimal?)300, true), (need.Amount, need.Bought)));
+    }
+
+    [Theory]
+    [InlineData(5, "г")]
+    [InlineData(0, "за смаком")]
+    public void A_rule_with_an_open_and_a_ticked_line_has_the_open_amount_only(double open, string unit)
+    {
+        var need = Assert.Single(Needs(List(new Ingredient("Сіль", open, unit)), new Ingredient("Сіль морська", 1, "щіпка")));
+
+        Assert.Equal((open > 0 ? (decimal?)5 : null, false), (need.Amount, need.Bought));
+        Assert.DoesNotContain("щіпка", need.AmountText);
+    }
+
+    [Theory]
+    [InlineData(1500, true)]
+    [InlineData(1000, false)]
+    public void A_tick_holds_across_grams_and_kilograms(double tickedGrams, bool bought)
+    {
+        var ticks = new Dictionary<(string Product, string Unit), double> { [("картопля", "г")] = tickedGrams };
+        var lines = List(new("Картопля", 1, "кг"), new("Картопля", 500, "г")).ToLookup(line => UserStore.IsTicked(ticks, line));
+
+        var need = Assert.Single(IngredientNeeds.Build(lines[false], lines[true]));
+
+        Assert.Equal(((decimal?)1500, bought), (need.Amount, need.Bought));
     }
 }
