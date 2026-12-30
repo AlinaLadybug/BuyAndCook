@@ -791,7 +791,16 @@
     // IdnHost: a look-alike international host shows as punycode, not as Cookpad.
     public static string SourceName(string url)
     {
-        var host = new Uri(url).IdnHost;
+        string host;
+        try
+        {
+            host = new Uri(url).IdnHost;
+        }
+        catch (UriFormatException)
+        {
+            // Some hosts parse as a web address but have no punycode form.
+            return "сайті-джерелі";
+        }
         if (host == "cookpad.com" || host.EndsWith(".cookpad.com", StringComparison.Ordinal))
         {
             return "Cookpad";
