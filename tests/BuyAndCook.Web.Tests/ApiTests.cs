@@ -240,6 +240,31 @@ public sealed class ApiTests : IDisposable
         Assert.Empty(Ids(await JsonAsync(await first.GetAsync("/api/plan"))));
     }
 
+    [Fact]
+    public async Task A_dish_moves_with_its_servings_for_its_owner_only()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+        const string move = "/api/calendar/2026-12-31/lunch/plov-pork/move";
+        var saturday = new { date = "2027-01-02", meal = "dinner" };
+        await first.PutAsJsonAsync("/api/calendar/2026-12-31/lunch/plov-pork", new { servings = 6 });
+        await first.PutAsJsonAsync("/api/calendar/2027-01-01/lunch/plov-pork", new { servings = 1 });
+
+        var occupied = await first.PostAsJsonAsync(move, new { date = "2027-01-01", meal = "lunch" });
+        Assert.Equal(HttpStatusCode.Conflict, occupied.StatusCode);
+        Assert.True((await occupied.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors").TryGetProperty("Occupied", out _));
+        Assert.Equal(HttpStatusCode.NotFound, (await second.PostAsJsonAsync(move, saturday)).StatusCode);
+        Assert.Empty(await EntriesAsync(second));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PostAsJsonAsync(move, saturday)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await first.PostAsJsonAsync(move, saturday)).StatusCode);
+        Assert.Equal(new[]
+        {
+            """{"date":"2027-01-01","meal":"lunch","recipeId":"plov-pork","servings":1}""",
+            """{"date":"2027-01-02","meal":"dinner","recipeId":"plov-pork","servings":6}"""
+        }, await EntriesAsync(first));
+    }
+
     [Theory]
     [InlineData("GET", "/api/calendar", null, HttpStatusCode.BadRequest)]
     [InlineData("GET", "/api/calendar?from=2026-12-28", null, HttpStatusCode.BadRequest)]
@@ -257,6 +282,12 @@ public sealed class ApiTests : IDisposable
     [InlineData("PUT", "/api/calendar/2027-01-01/lunch/plov-pork", "{", HttpStatusCode.BadRequest)]
     [InlineData("DELETE", "/api/calendar/2027-02-30/lunch/plov-pork", null, HttpStatusCode.BadRequest)]
     [InlineData("DELETE", "/api/calendar/2027-01-01/supper/plov-pork", null, HttpStatusCode.NotFound)]
+    [InlineData("POST", "/api/calendar/2027-02-30/lunch/plov-pork/move", """{"date":"2027-01-01","meal":"lunch"}""", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/2027-01-01/lunch/plov-pork/move", """{"date":"01.01.2027","meal":"lunch"}""", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/2027-01-01/lunch/plov-pork/move", """{"meal":"lunch"}""", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/2027-01-01/supper/plov-pork/move", """{"date":"2027-01-01","meal":"lunch"}""", HttpStatusCode.NotFound)]
+    [InlineData("POST", "/api/calendar/2027-01-01/lunch/plov-pork/move", """{"date":"2027-01-01","meal":"supper"}""", HttpStatusCode.NotFound)]
+    [InlineData("POST", "/api/calendar/2027-01-01/lunch/plov-pork/move", """{"date":"2027-01-02","meal":"lunch"}""", HttpStatusCode.NotFound)]
     public async Task Calendar_input_is_checked(string method, string url, string? body, HttpStatusCode expected)
     {
         var (client, _) = await SignUpAsync("a@example.com");
@@ -380,6 +411,7 @@ public sealed class ApiTests : IDisposable
     [InlineData("GET", "/api/calendar?from=2026-12-28&to=2027-01-03", HttpStatusCode.Unauthorized)]
     [InlineData("PUT", "/api/calendar/2027-01-01/lunch/plov-pork", HttpStatusCode.Unauthorized)]
     [InlineData("DELETE", "/api/calendar/2027-01-01/lunch/plov-pork", HttpStatusCode.Unauthorized)]
+    [InlineData("POST", "/api/calendar/2027-01-01/lunch/plov-pork/move", HttpStatusCode.Unauthorized)]
     [InlineData("GET", "/api/auth/manage/info", HttpStatusCode.Unauthorized)]
     [InlineData("GET", "/api/nope", HttpStatusCode.NotFound)]
     public async Task Errors_are_never_html(string method, string url, HttpStatusCode expected)

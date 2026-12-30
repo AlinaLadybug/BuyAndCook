@@ -36,6 +36,15 @@ async function expectUiRules(page) {
         .map(([other]) => `${width}: ${name} / ${other}`));
     });
     expect(overlapping).toEqual([]);
+
+    // Move stays beside remove and inside its meal column, also when both take a second row.
+    const misplaced = await page.locator('.ui-meal li').evaluateAll((items) => items.flatMap((li) => {
+      const [move, remove] = ['.ui-move', '.ui-remove'].map((selector) => li.querySelector(selector).getBoundingClientRect());
+      const column = li.closest('.ui-meal').getBoundingClientRect();
+      return move.top === remove.top && move.right <= remove.left + 0.5 && remove.right <= column.right + 0.5 && move.left >= column.left - 0.5
+        ? [] : [li.textContent.trim()];
+    }));
+    expect(misplaced).toEqual([]);
   }
 }
 
