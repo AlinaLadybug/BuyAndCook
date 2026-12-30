@@ -118,6 +118,11 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-time-note { margin: -16px 0 24px; }
 .ui .ui-time-note:empty { margin: 0; }
 
+/* Whose recipes are shown, and the author link in the panel. */
+.ui-author { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: -8px 0 32px; }
+.ui .ui-author h2 { min-width: 0; margin: 0; font-size: 24px; font-weight: 300; line-height: 1.2; overflow-wrap: anywhere; scroll-margin-top: 16px; }
+.ui-author-link { min-width: 44px; }
+
 /* Grid */
 .ui .ui-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 24px; }
 .ui-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
