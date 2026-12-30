@@ -1,0 +1,275 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using BuyAndCook.Domain.Models;
+using BuyAndCook.Web.Data;
+using BuyAndCook.Web.Import;
+
+namespace BuyAndCook.Web.Components;
+
+/// <summary>What is typed into the recipe form, as text: nothing is converted until it is saved.</summary>
+public sealed class RecipeFormModel
+{
+    public const string ToTaste = "за смаком";
+    public const string OtherUnit = "інша";
+    public const int MaxPasteLength = 10_000;
+    public static readonly string[] Units =
+        ["г", "кг", "мл", "л", "ч. л.", "ст. л.", "шт", "зубчик", "щіпка", "пучок", "банка", "головка", "пакетик", "склянка", "мг", ToTaste];
+
+    public sealed class Row
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public string Amount { get; set; } = "";
+        public string Unit { get; set; } = ""; // empty: not chosen
+        public string Other { get; set; } = "";
+        public bool Unrecognised { get; set; } // a pasted line that stays whole
+
+        public bool IsEmpty() => string.IsNullOrWhiteSpace(Name) && string.IsNullOrWhiteSpace(Amount) && Unit.Length == 0;
+    }
+
+    public sealed class Step
+    {
+        public int Id { get; set; }
+        public string Text { get; set; } = "";
+    }
+
+    public string Name { get; set; } = "";
+    public List<Row> Ingredients { get; set; } = [new() { Id = 1 }];
+    public List<Step> Steps { get; set; } = [new() { Id = 2 }];
+    public string Paste { get; set; } = "";
+    public string Servings { get; set; } = "";
+    public string Hours { get; set; } = "";
+    public string Minutes { get; set; } = "";
+    public string SourceUrl { get; set; } = "";
+    public string Author { get; set; } = "";
+    public int LastId { get; set; } = 2;
+
+    public bool IsEmpty() => string.IsNullOrWhiteSpace(Name + Paste + Servings + Hours + Minutes + SourceUrl + Author)
+        && Ingredients.All(row => row.IsEmpty()) && Steps.All(step => string.IsNullOrWhiteSpace(step.Text));
+
+    public Row AddRow()
+    {
+        var row = new Row { Id = ++LastId };
+        Ingredients.Add(row);
+        return row;
+    }
+
+    public Step AddStep()
+    {
+        var step = new Step { Id = ++LastId };
+        Steps.Add(step);
+        return step;
+    }
+
+    /// <summary>Turns the pasted lines into rows. False, and nothing changes, when they would not fit into one recipe.</summary>
+    public bool AddPasted()
+    {
+        var lines = Paste.Split('\n').Where(line => !string.IsNullOrWhiteSpace(line)).ToList();
+        if (Ingredients.Count(row => !row.IsEmpty()) + lines.Count > UserStore.MaxIngredients)
+        {
+            return false;
+        }
+
+        if (lines.Count > 0)
+        {
+            Ingredients.RemoveAll(row => row.IsEmpty());
+        }
+
+        foreach (var line in lines.Select(IngredientLine.Parse))
+        {
+            var row = AddRow();
+            row.Name = line.Name;
+            row.Unrecognised = !line.Recognised;
+            if (line.Recognised)
+            {
+                row.Amount = line.Quantity > 0 ? line.Quantity.ToString("0.###", CultureInfo.GetCultureInfo("uk-UA")) : "";
+                row.Unit = line.Unit;
+            }
+        }
+
+        Paste = "";
+        return true;
+    }
+
+    /// <summary>"1,5", "1.5", "1/2", "½", "1 1/2"; empty is 0, an unknown amount. Null when it is not a number.</summary>
+    public static double? ParseAmount(string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0)
+        {
+            return 0;
+        }
+
+        var match = Regex.Match(text, @"^(?:(?<w>[0-9]+)(?:\s+(?=[0-9]+/)|\s*(?=[½¼¾⅓⅔⅛])))?(?:(?<t>[0-9]+)/(?<b>[0-9]+)|(?<f>[½¼¾⅓⅔⅛]))$");
+        double value;
+        if (match.Success)
+        {
+            var whole = match.Groups["w"].Success ? Number(match.Groups["w"].Value) : 0;
+            var part = match.Groups["f"].Value switch
+            {
+                "½" => 0.5, "¼" => 0.25, "¾" => 0.75, "⅓" => 1.0 / 3, "⅔" => 2.0 / 3, "⅛" => 0.125,
+                _ => Number(match.Groups["t"].Value) / Number(match.Groups["b"].Value)
+            };
+            value = whole + part;
+        }
+        else if (Regex.IsMatch(text, @"^[0-9]+([.,][0-9]+)?$"))
+        {
+            value = Number(text.Replace(',', '.'));
+        }
+        else
+        {
+            return null;
+        }
+
+        return double.IsFinite(value) ? Math.Round(value, 3) : null;
+
+        static double Number(string digits) => double.Parse(digits, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The draft for the store, or the errors by field, in the order of the form. Keys: "name", "ing-{id}-name",
+    /// "ing-{id}-amount", "ing-{id}-unit", "ingredients", "paste", "step-{id}", "steps", "servings", "time", "source".
+    /// </summary>
+    public (OwnRecipeDraft? Draft, List<(string Key, string Text)> Errors) Check()
+    {
+        var errors = new List<(string, string)>();
+        void Fail(string key, OwnRecipeError error) => errors.Add((key, Explain(error)));
+
+        if (Name.Trim().Length == 0)
+        {
+            errors.Add(("name", "Напиши назву рецепта."));
+        }
+        else if (Name.Trim().Length > UserStore.MaxNameLength)
+        {
+            Fail("name", OwnRecipeError.InvalidName);
+        }
+
+        var ingredients = new List<Ingredient?>();
+        foreach (var row in Ingredients.Where(row => !row.IsEmpty()))
+        {
+            var key = $"ing-{row.Id}-";
+            var name = row.Name.Trim();
+            if (name.Length == 0)
+            {
+                errors.Add((key + "name", "Напиши назву інгредієнта або прибери рядок."));
+            }
+            else if (name.Length > UserStore.MaxNameLength)
+            {
+                errors.Add((key + "name", $"Назва інгредієнта задовга: не більше {UserStore.MaxNameLength} знаків."));
+            }
+
+            var amount = ParseAmount(row.Amount);
+            var unit = (row.Unit == OtherUnit ? row.Other : row.Unit).Trim();
+            if (amount == null)
+            {
+                errors.Add((key + "amount", "Напиши кількість числом, наприклад 1,5 або 1/2, чи лиши поле порожнім."));
+            }
+            else if (amount > UserStore.MaxQuantity)
+            {
+                errors.Add((key + "amount", "Кількість завелика: не більше 1 000 000."));
+            }
+            else if (amount > 0 && unit == ToTaste)
+            {
+                errors.Add((key + "amount", "Для «за смаком» кількість не потрібна: прибери число або вибери іншу одиницю."));
+            }
+
+            if (unit.Length > UserStore.MaxUnitLength)
+            {
+                errors.Add((key + "unit", $"Одиниця задовга: не більше {UserStore.MaxUnitLength} знаків."));
+            }
+
+            ingredients.Add(new Ingredient(name, amount ?? 0, unit.Length > 0 ? unit : amount > 0 ? "шт" : ToTaste));
+        }
+
+        if (ingredients.Count > UserStore.MaxIngredients)
+        {
+            Fail("ingredients", OwnRecipeError.TooManyIngredients);
+        }
+
+        // Text left in the paste field would be lost without a word.
+        if (!string.IsNullOrWhiteSpace(Paste))
+        {
+            errors.Add(("paste", "Натисни «Додати з тексту» або очисти це поле."));
+        }
+
+        foreach (var step in Steps.Where(step => step.Text.Trim().Length > UserStore.MaxStepLength))
+        {
+            Fail($"step-{step.Id}", OwnRecipeError.StepTooLong);
+        }
+
+        var steps = Steps.Select(step => (string?)step.Text).Where(text => !string.IsNullOrWhiteSpace(text)).ToList();
+        if (steps.Count > UserStore.MaxSteps)
+        {
+            Fail("steps", OwnRecipeError.TooManySteps);
+        }
+
+        int? servings = null;
+        if (Servings.Trim().Length > 0)
+        {
+            if (Whole(Servings) is >= 1 and <= 100 and var count)
+            {
+                servings = (int)count;
+            }
+            else
+            {
+                Fail("servings", OwnRecipeError.InvalidServings);
+            }
+        }
+
+        int? minutes = null;
+        if ((Hours + Minutes).Trim().Length > 0)
+        {
+            if (Whole(Hours) * 60 + Whole(Minutes) is >= 1 and <= 10080 and var total)
+            {
+                minutes = (int)total;
+            }
+            else
+            {
+                Fail("time", OwnRecipeError.InvalidTotalMinutes);
+            }
+        }
+
+        var source = SourceUrl.Trim();
+        if (source.Length > 0 && !(Uri.TryCreate(source, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)))
+        {
+            Fail("source", OwnRecipeError.InvalidSourceUrl);
+        }
+
+        return errors.Count > 0
+            ? (null, errors)
+            : (new OwnRecipeDraft(Name, ingredients, steps, source, Author, servings, minutes), errors);
+
+        // Empty is 0; anything but digits is null and fails the range above.
+        static long? Whole(string text) => text.Trim().Length == 0 ? 0
+            : int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
+    }
+
+    /// <summary>The words for every limit of the store.</summary>
+    public static string Explain(OwnRecipeError error) => error switch
+    {
+        OwnRecipeError.TooManyRecipes => $"У тебе вже {UserStore.MaxOwnRecipes} власних рецептів, це найбільше. Видали якийсь, щоб додати новий.",
+        OwnRecipeError.InvalidName => $"Назва рецепта має бути від 1 до {UserStore.MaxNameLength} знаків.",
+        OwnRecipeError.InvalidSourceUrl => "Посилання має починатися з http:// або https://.",
+        OwnRecipeError.InvalidServings => "Порції: ціле число від 1 до 100.",
+        OwnRecipeError.InvalidTotalMinutes => "Час: цілі числа, разом від 1 хвилини до 168 годин.",
+        OwnRecipeError.TooManyIngredients => $"Забагато інгредієнтів: не більше {UserStore.MaxIngredients}.",
+        OwnRecipeError.InvalidIngredient => $"Перевір інгредієнти: назва до {UserStore.MaxNameLength} знаків, одиниця до {UserStore.MaxUnitLength}, кількість до 1 000 000.",
+        OwnRecipeError.TooManySteps => $"Забагато кроків: не більше {UserStore.MaxSteps}.",
+        OwnRecipeError.StepTooLong => $"Крок задовгий: не більше {UserStore.MaxStepLength} знаків. Поділи його на кілька.",
+        OwnRecipeError.TooLarge => "Рецепт завеликий. Скороти кроки чи назви інгредієнтів.",
+        _ => "Не вдалося зберегти рецепт."
+    };
+
+    /// <summary>The field an error of the store belongs to; null for the recipe as a whole.</summary>
+    public static string? FieldOf(OwnRecipeError error) => error switch
+    {
+        OwnRecipeError.InvalidName => "name",
+        OwnRecipeError.InvalidSourceUrl => "source",
+        OwnRecipeError.InvalidServings => "servings",
+        OwnRecipeError.InvalidTotalMinutes => "time",
+        OwnRecipeError.TooManyIngredients => "ingredients",
+        OwnRecipeError.TooManySteps => "steps",
+        _ => null
+    };
+}

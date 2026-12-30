@@ -323,6 +323,28 @@ public sealed class OwnRecipeAccessTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await response).StatusCode);
 
     [Fact]
+    public async Task The_pages_of_own_recipes_are_for_their_owner_only()
+    {
+        var owner = await SignUpAsync("a@example.com");
+        var id = await CreateAsync(owner);
+        await SignUpAsync("b@example.com");
+
+        var guest = await _app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }).GetAsync("/recipes/new");
+        Assert.Equal(HttpStatusCode.Redirect, guest.StatusCode);
+        Assert.Contains("/login?ReturnUrl=%2Frecipes%2Fnew", guest.Headers.Location!.ToString());
+
+        var mine = await BrowserAsync("a@example.com");
+        Assert.Contains("Зберегти рецепт", await PageAsync(mine, "/recipes/new"));
+        Assert.Contains(Name, await PageAsync(mine, "/saved"));
+
+        var theirs = await BrowserAsync("b@example.com");
+        var saved = await PageAsync(theirs, "/saved");
+        Assert.Contains("Своїх рецептів ще немає.", saved);
+        Assert.DoesNotContain(Name, saved);
+        Assert.DoesNotContain(Name, await PageAsync(theirs, $"/?recipe={id}"));
+    }
+
+    [Fact]
     public async Task The_owner_reads_plans_and_shops_an_own_recipe_and_its_ticks_survive_the_cleanups()
     {
         var owner = await SignUpAsync("a@example.com");

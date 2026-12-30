@@ -157,6 +157,37 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-saved .ui-muted { display: block; }
 .ui-saved .ui-link { min-width: 44px; }
 
+.ui .ui-mine h2, .ui h2.ui-mine-title { margin: 32px 0 12px; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui .ui-mine .ui-saved { margin-top: 0; margin-bottom: 12px; }
+
+/* Adding a recipe */
+.ui-own { color: var(--forest); font-weight: 600; }
+.ui-menus-link + .ui-menus-link { margin-left: 24px; }
+.ui-toast:empty { box-shadow: none; }
+.ui-form { max-width: 720px; }
+.ui .ui-lead { margin: 16px 0 0; }
+.ui-form fieldset { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
+.ui-form fieldset > :is(.ui-label, .ui-ingredient, .ui-step, .ui-pair, .ui-error) { align-self: stretch; }
+.ui .ui-form h2 { margin: 24px 0 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui .ui-form p { margin: 0; }
+.ui-form .ui-input { width: 100%; }
+.ui .ui-form :is(input, select, textarea).ui-input { font: inherit; font-size: 16px; color: var(--ink); }
+.ui .ui-form textarea.ui-input { padding: 12px 16px; line-height: 1.4; resize: vertical; }
+.ui .ui-form .ui-input[aria-invalid] { border-color: var(--error); }
+.ui .ui-form .ui-field-error { color: var(--error); font-size: 14px; }
+.ui-field-error { align-self: stretch; }
+.ui-ingredient { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 8px; align-items: end; padding-bottom: 8px; border-bottom: 1px solid rgba(14, 21, 14, .12); }
+.ui-ingredient-wide { grid-column: 1 / -1; min-width: 0; }
+.ui-ingredient-wide:empty { display: none; }
+.ui-ingredient > .ui-icon-btn { margin-bottom: 6px; }
+.ui-step { display: flex; align-items: flex-end; gap: 8px; }
+.ui-step .ui-label { flex: 1; min-width: 0; }
+.ui-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 699px) {
+    .ui-ingredient { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 44px; }
+    .ui-ingredient-name { grid-column: 1 / -1; }
+}
+
 /* Calendar */
 .ui-range-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 12px; }
 .ui-range { margin: 0; font-size: 24px; font-weight: 300; text-wrap: balance; }

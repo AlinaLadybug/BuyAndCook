@@ -7,7 +7,7 @@
 @using BuyAndCook.Web.Silpo
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
-@inject RecipeLibrary Library
+@inject IRecipeProvider Catalogue
 @inject UserStore UserData
 @inject AuthenticationStateProvider Authentication
 @inject ILogger<SavedPage> Logger
@@ -43,6 +43,42 @@
                 <h1 class="ui-display">Збережені рецепти</h1>
             </div>
 
+            <section class="ui-mine" aria-labelledby="ui-mine-title">
+                <h2 id="ui-mine-title">Мої рецепти</h2>
+                @if (_ownFailed)
+                {
+                    <div class="ui-empty">
+                        <p role="alert">Не вдалося завантажити твої рецепти.</p>
+                        <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="LoadAsync">Спробувати ще</button>
+                    </div>
+                }
+                else if (_own == null)
+                {
+                    <p class="ui-muted" role="status">Завантажуємо…</p>
+                }
+                else
+                {
+                    @if (_own.Count == 0)
+                    {
+                        <p class="ui-muted">Своїх рецептів ще немає.</p>
+                    }
+                    else
+                    {
+                        <ul class="ui-dishes ui-saved">
+                            @foreach (var recipe in _own)
+                            {
+                                <li @key="recipe.Id">
+                                    <span class="ui-thumb" aria-hidden="true"><span class="ui-letter">@recipe.Name.FirstOrDefault()</span></span>
+                                    <span><a class="ui-link" href="@($"/?recipe={Uri.EscapeDataString(recipe.Id)}")">@recipe.Name</a></span>
+                                </li>
+                            }
+                        </ul>
+                    }
+                }
+                <a class="ui-btn ui-btn-outline" href="/recipes/new" target="_top">Додати свій рецепт</a>
+            </section>
+
+            <h2 class="ui-mine-title">Збережені</h2>
             @if (_loadFailed)
             {
                 <div class="ui-empty">
@@ -129,6 +165,8 @@
     }
 
     private List<Row>? _rows;
+    private List<Recipe>? _own; // newest first
+    private bool _ownFailed;
     private string _userId = "";
     private string _error = "";
     private bool _loadFailed;
@@ -152,11 +190,24 @@
     private async Task LoadAsync()
     {
         _loadFailed = false;
+        _ownFailed = false;
+        try
+        {
+            _own = [.. (await UserData.GetOwnRecipesAsync(_userId)).Reverse()];
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Own recipes loading failed");
+            _ownFailed = true;
+        }
+
         try
         {
             var saved = (await UserData.GetSavedAsync(_userId)).ToHashSet();
             // A recipe can leave the dataset; it is then skipped.
-            _rows = (await Library.GetAsync(_userId)).Where(recipe => saved.Contains(recipe.Id))
+            // Own recipes that could not be read have their own message above.
+            var oldestFirst = _ownFailed ? [] : _own!.AsEnumerable().Reverse();
+            _rows = (await Catalogue.GetRecipesAsync()).Concat(oldestFirst).Where(recipe => saved.Contains(recipe.Id))
                 .Select(recipe => new Row(recipe)).ToList();
         }
         catch (Exception ex)

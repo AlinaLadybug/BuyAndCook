@@ -80,4 +80,4 @@ Errors: 400 `{errors:{Code:[..]}}` on registration, the calendar, list days and 
 Client: on 401 refresh once and retry, then show login. The app keeps ticked items on the device; the website keeps its own per account, there is no API for them.
 
 ## Web pages
-`/saved` (saved recipes, signed in only) and `/silpo` use the same accounts (Blazor login page). The bearer token never goes into a URL; disconnecting Silpo does not sign the user out.
+`/saved` (own and saved recipes, signed in only), `/recipes/new` (adding an own recipe, signed in only) and `/silpo` use the same accounts (Blazor login page). The bearer token never goes into a URL; disconnecting Silpo does not sign the user out.

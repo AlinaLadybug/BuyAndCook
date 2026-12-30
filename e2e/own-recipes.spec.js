@@ -62,7 +62,8 @@ test('an own recipe works like any other and is gone after deleting', async ({ p
 
   await page.goto('/saved');
   await ready(page);
-  await expect(page.getByRole('link', { name })).toBeVisible();
+  // Under "Мої рецепти" and under the saved ones.
+  await expect(page.getByRole('link', { name })).toHaveCount(2);
 
   await page.goto('/calendar?week=2026-12-30');
   await ready(page);
