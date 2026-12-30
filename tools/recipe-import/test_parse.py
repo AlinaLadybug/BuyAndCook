@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from parse import clean_title, parse_line, recipe_from_html
+from parse import clean_title, parse_line, recipe_from_html, servings, total_minutes
 
 
 def short(line):
@@ -58,6 +58,35 @@ class ParseLineTests(unittest.TestCase):
         for extra in ({}, {"author": None}, {"author": "  "}, {"author": []}, {"author": {"@id": "#a"}}):
             with self.subTest(extra=extra):
                 self.assertNotIn("author", recipe(**extra))
+
+    def test_servings(self):
+        cases = {"8 порцій": 8, "1 порція": 1, "3 порції": 3, "4 особи": 4, "на 6 осіб": 6, "5-7 порцій": 7,
+                 "1 торт": None, "20 шт": None, "2 кг": None, "4": None, "2 по 5 шт.": None,
+                 "0 порцій": None, "101 порція": None, "": None}
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(servings(text), expected)
+
+    def test_total_minutes(self):
+        cases = {"50 хвилин": 50, "15 хв.": 15, "1 година": 60, "3 години": 180, "2 год 10 хв": 130,
+                 "20–35 хвилин": 35, "Час приготування: 25-40 хвилин": 40,
+                 "3 години на тісто і ще випікати": None, "швидко": None, "90": None, "": None}
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(total_minutes(text), expected)
+
+    def test_optional_fields(self):
+        def recipe(time="", **extra):
+            data = {"@type": "Recipe", "name": "Борщ", **extra}
+            page = f'<script type="application/ld+json">{json.dumps(data)}</script>{time}'
+            return recipe_from_html(page, "1", "https://cookpad.com/ua/recipes/1")
+
+        found, unreadable = recipe('<div id="cooking_time_recipe_1"><span>45 хв</span></div>', recipeYield="4 порції")
+        self.assertEqual((found["servings"], found["totalMinutes"], unreadable), (4, 45, []))
+        found, unreadable = recipe('<div id="cooking_time_recipe_2">45 хв</div>', recipeYield="1 торт")
+        self.assertNotIn("servings", found)
+        self.assertNotIn("totalMinutes", found)
+        self.assertEqual(unreadable, ["servings: '1 торт'"])
 
 
 if __name__ == "__main__":

@@ -9,6 +9,9 @@ Path: `artifacts/recipes.json` (gitignored; the repo is public, never commit rec
 ```
 - `id`: from the source's own id, never the array index.
 - `author`: optional string (may be absent or null), here and in the API response.
+- `servings`: optional integer 1..100, only from a count of portions or persons; a range takes the upper bound. Pieces, weights and the like are left out, never guessed.
+- `totalMinutes`: optional integer 1..10080, the source's cooking time; a range takes the upper bound.
+- To add these three fields to an existing dataset without changing anything else: `python tools/recipe-import/update.py recipes.json recipes.new.json`.
 - `quantity`: number. `½` = 0.5; a range takes the upper bound; unknown amount = 0.
 - `unit`: `г кг мл л ч. л. ст. л. шт зубчик щіпка`, `за смаком`, or a passthrough (`пучок`, `банка`, `головка`, `пакетик`, `мг`). `склянка` = 250 `мл` for liquids, grams for dry goods.
 - `name`: nominative, capitalised, no preparation notes ("Олія", not "олії").

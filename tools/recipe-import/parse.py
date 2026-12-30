@@ -261,13 +261,54 @@ def author_name(author):
     return None
 
 
-def recipe_from_html(page, rid, url, parse=parse_line):
+# A count of portions or persons only; pieces, weights and cakes are not servings.
+SERVINGS = re.compile(r"(?:на\s+)?(\d+)(?:\s*[-–—]\s*(\d+))?\s*(?:порці[яїй]|особ[аиу]?|осіб|персон[аиу]?)\.?", re.I)
+MINUTES = re.compile(r"(?:час приготування:\s*)?"
+                     r"(?:(\d+)\s*(?:годин[аиу]?|год\.?)\s*)?"
+                     r"(?:(?:(\d+)\s*[-–—]\s*)?(\d+)\s*(?:хвилин[аиу]?|хв\.?))?", re.I)
+
+
+def servings(text):
+    """Integer 1..100, or None; a range takes the upper bound, like quantities."""
+    m = SERVINGS.fullmatch(clean(str(text)))
+    count = int(m[2] or m[1]) if m else 0
+    return count if 1 <= count <= 100 else None
+
+
+def total_minutes(text):
+    """Minutes 1..10080, or None; a range takes the upper bound."""
+    m = MINUTES.fullmatch(clean(text))
+    total = int(m[1] or 0) * 60 + int(m[3] or 0) if m else 0
+    return total if 1 <= total <= 10080 else None
+
+
+def recipe_data(page, url):
     for raw in Selector(page).css('script[type="application/ld+json"]::text').getall():
         data = json.loads(raw, strict=False)
         if data.get("@type") == "Recipe":
-            break
-    else:
-        raise ValueError(f"no Recipe data at {url}")
+            return data
+    raise ValueError(f"no Recipe data at {url}")
+
+
+def details(page, rid, url):
+    """The optional fields the page has, and the values that could not be read."""
+    data = recipe_data(page, url)
+    time = " ".join(Selector(page).css(f'[id="cooking_time_recipe_{rid}"] ::text').getall()).strip()
+    fields, unreadable = {}, []
+    for field, raw, read in (("author", data.get("author"), author_name),
+                             ("servings", data.get("recipeYield"), servings),
+                             ("totalMinutes", time or None, total_minutes)):
+        if raw is None:
+            continue
+        if value := read(raw):
+            fields[field] = value
+        else:
+            unreadable.append(f"{field}: {raw!r}")
+    return fields, unreadable
+
+
+def recipe_from_html(page, rid, url, parse=parse_line):
+    data = recipe_data(page, url)
     ingredients, skipped = [], []
     for line in data.get("recipeIngredient") or []:
         parsed = parse(line)
@@ -277,6 +318,5 @@ def recipe_from_html(page, rid, url, parse=parse_line):
     steps = [s["text"].strip() for s in data.get("recipeInstructions") or [] if s.get("text", "").strip()]
     recipe = {"id": f"cookpad-{rid}", "name": clean_title(data["name"]), "imageUrl": data.get("image") or None,
               "sourceUrl": url, "ingredients": ingredients, "steps": steps}
-    if author := author_name(data.get("author")):
-        recipe["author"] = author
-    return recipe, skipped
+    fields, unreadable = details(page, rid, url)
+    return {**recipe, **fields}, skipped + unreadable
