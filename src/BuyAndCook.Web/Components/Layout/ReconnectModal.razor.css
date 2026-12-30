@@ -4,6 +4,7 @@
     display: none;
 }
 
+#components-reconnect-modal.components-reconnect-show,
 #components-reconnect-modal.components-reconnect-show:not(.components-reconnect-retrying) .components-reconnect-first-attempt-visible,
 #components-reconnect-modal.components-reconnect-show .components-rejoining-animation,
 #components-reconnect-modal.components-reconnect-paused,
@@ -140,7 +141,7 @@
 
 @media (prefers-reduced-motion: reduce) {
     /* Without motion the rings have no size: leave no empty space for them. */
-    #components-reconnect-modal .components-rejoining-animation {
+    #components-reconnect-modal[class] .components-rejoining-animation {
         display: none;
     }
 }

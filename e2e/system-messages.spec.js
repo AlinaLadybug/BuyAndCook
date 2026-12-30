@@ -242,6 +242,28 @@ for (const width of [320, 1440]) {
     await expectAlive(page);
   });
 
+  test(`Escape during a stalled first attempt leaves the status at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const server = await connection(page);
+    await page.goto('/');
+    await ready(page);
+    await expect(dialog(page)).toBeHidden();
+
+    let stalled;
+    await page.route(/negotiate/, (route) => (stalled = route));
+    await server.drop();
+    const status = dialog(page).getByRole('paragraph').filter({ hasText: 'Відновлюємо зв’язок із сервером…' });
+    await expect(status).toBeVisible();
+    await expect.poll(() => Boolean(stalled)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expectCard(page);
+    await expect(status).toBeVisible();
+
+    await stalled.continue();
+    await expect(dialog(page)).toBeHidden();
+    await expectAlive(page);
+  });
+
   test(`Escape leaves the resume reachable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     await page.goto('/');
@@ -329,6 +351,7 @@ test('the reconnect dialog is seen with reduced motion', async ({ page }) => {
   await server.drop();
   await expect(dialog(page).getByRole('paragraph').filter({ hasText: 'Відновлюємо зв’язок із сервером…' })).toBeVisible();
   await expect(dialog(page)).toHaveCSS('opacity', '1');
+  await expect(dialog(page).locator('.components-rejoining-animation')).toBeHidden();
 });
 
 test('the template pages are gone', async ({ page }) => {
