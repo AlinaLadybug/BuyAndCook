@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fetch import Blocked, Fetcher, Gone
 from parse import details, recipe_from_html
+from save import replace_text
 
 ADDED = ("author", "servings", "totalMinutes")
 
@@ -41,7 +42,7 @@ def main(source, target):
             recipe.update(fields)
             unreadable += [f"{recipe['id']} {value}" for value in bad]
     assert rest(data) == before, "existing data changed"
-    Path(target).write_text(dump(data), encoding="utf-8")
+    replace_text(Path(target), dump(data))
     print(f"Gone pages, old data kept: {len(gone)}", *gone, sep="\n  ")
     print(f"Unreadable values: {len(unreadable)}", *unreadable, sep="\n  ")
     print(f"Ingredients changed, servings not added: {len(changed)}", *changed, sep="\n  ")
