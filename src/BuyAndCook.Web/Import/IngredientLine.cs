@@ -74,8 +74,11 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
         @"\p{N}(?![0-9]*(?:[.,][0-9]+)?\s?%)|\+|^(?:і|й|та)(?!\p{L})|(?<!\p{L})по\s*$|(?<!\p{L})з (?:половиною|чвертю)(?!\p{L})");
 
     // The only bracketed amounts that do not change the total: the size of one piece.
-    private static readonly Regex PieceNote = Make(
-        @"\(\s*(?:по|приблизно|близько|≈|~)\s*[0-9]{1,4}(?:\s*[-–—]\s*[0-9]{1,4})?\s*(?:г|гр|кг|мл|л)\.?\s*\)");
+    private const string Weight = @"[0-9]{1,4}(?:[.,][0-9]{1,3})?(?:\s*[-–—]\s*[0-9]{1,4}(?:[.,][0-9]{1,3})?)?\s*(?:г|гр|кг|мл|л)\.?";
+    private static readonly Regex PieceNote = Make($@"\(\s*(?:по|приблизно|близько|≈|~)\s*{Weight}\s*\)");
+
+    // After a count of pieces or cans a bare weight or volume says the same.
+    private static readonly Regex BareNote = Make($@"\(\s*{Weight}\s*\)");
     private static readonly Regex Thousands = Make(@"^[1-9][0-9]{0,2}[.,][0-9]{3}$");
 
     public static IngredientLine Parse(string line)
@@ -145,8 +148,8 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
         if (match.Success)
         {
             var unit = ReadUnit(match);
-            return ReadQuantity(match) is { } quantity && ReadName(match) is { } name
-                && (unit != null || (quantity <= MaxCount && !OtherMeasure.IsMatch(PieceNote.Replace(name, " "))))
+            return ReadQuantity(match) is { } quantity && ReadName(match, unit) is { } name
+                && (unit != null || (quantity <= MaxCount && !OtherMeasure.IsMatch(WithoutNotes(name, unit))))
                 ? new IngredientLine(original, name, quantity, unit ?? "шт", true)
                 : null;
         }
@@ -156,12 +159,12 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
             return null;
         }
 
-        if (First(text, TasteFirst, TasteLast) is { } taste && ReadName(taste) is { } tasted)
+        if (First(text, TasteFirst, TasteLast) is { } taste && ReadName(taste, ToTaste) is { } tasted)
         {
             return new IngredientLine(original, tasted, 0, ToTaste, true);
         }
 
-        return First(text, PinchFirst, PinchLast) is { } pinch && ReadName(pinch) is { } pinched
+        return First(text, PinchFirst, PinchLast) is { } pinch && ReadName(pinch, "щіпка") is { } pinched
             ? new IngredientLine(original, pinched, 1, "щіпка", true)
             : null;
     }
@@ -169,7 +172,7 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
     private static Match? First(string text, params Regex[] patterns) =>
         patterns.Select(pattern => pattern.Match(text)).FirstOrDefault(match => match.Success);
 
-    private static string? ReadName(Match match)
+    private static string? ReadName(Match match, string? unit)
     {
         var name = match.Groups["name"].Value.Trim(' ', ',', ';', ':', '–', '—', '-');
         var valid = name.Length > 0
@@ -177,8 +180,14 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
             && name.Any(char.IsLetter)
             && !char.IsNumber(name[^1])
             && !NotAName.IsMatch(name.ToLowerInvariant())
-            && !SecondAmount.IsMatch(PieceNote.Replace(name, " "));
+            && !SecondAmount.IsMatch(WithoutNotes(name, unit));
         return valid ? char.ToUpperInvariant(name[0]) + name[1..] : null;
+    }
+
+    private static string WithoutNotes(string name, string? unit)
+    {
+        name = PieceNote.Replace(name, " ");
+        return unit is null or "банка" ? BareNote.Replace(name, " ") : name;
     }
 
     private static string? ReadUnit(Match match)

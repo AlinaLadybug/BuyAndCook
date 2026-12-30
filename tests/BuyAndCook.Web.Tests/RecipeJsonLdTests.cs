@@ -271,6 +271,44 @@ public class RecipeJsonLdTests
         Assert.Equal(RecipeCut.None, draft.Cut);
     }
 
+    [Theory]
+    [InlineData("""{"text":"2 моркви","item":{"name":"2 моркви"}}""")]
+    [InlineData("""{"text":"2 моркви","itemListElement":[{"text":"2 моркви"}]}""")]
+    [InlineData("""{"text":"2 моркви","item":"2 моркви"}""")]
+    [InlineData("""{"text":"2 моркви","item":""}""")]
+    public void DoesNotDoubleAWrappedIngredient(string item)
+    {
+        Assert.Equal(new[] { "2 моркви" }, WithIngredients($"[{item}]").Ingredients);
+    }
+
+    [Theory]
+    [InlineData("""["Борошно\n200 г", {"text":"Сіль\n1 ч. л."}]""", "Борошно 200 г", "Сіль 1 ч. л.")]
+    [InlineData("""[{"text":"Борошно\n200 г"}, {"item":{"text":"Сіль\n1 ч. л."}}]""", "Борошно 200 г", "Сіль 1 ч. л.")]
+    [InlineData("""["200 г борошна\nсіль", ""]""", "200 г борошна", "сіль")]
+    [InlineData("""[{"text":"200 г борошна\nсіль"}]""", "200 г борошна", "сіль")]
+    public void CountsObjectsAsListItems(string ingredients, string first, string second)
+    {
+        Assert.Equal(new[] { first, second }, WithIngredients(ingredients).Ingredients);
+    }
+
+    [Theory]
+    [InlineData("<style>")]
+    [InlineData("<script>")]
+    [InlineData("<style><script>")]
+    public void HandlesUnclosedOpenersQuickly(string piece)
+    {
+        var junk = string.Concat(Enumerable.Repeat(piece, 2 * 1024 * 1024 / piece.Length));
+        var options = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var inText = Page(JsonSerializer.Serialize(Recipe(("name", "Юшка " + junk[..(1024 * 1024)])), options));
+        Assert.True(inText.Length < 2 * 1024 * 1024);
+        var watch = Stopwatch.StartNew();
+
+        RecipeJsonLd.Parse(junk);
+        Assert.NotNull(RecipeJsonLd.Parse(inText));
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
+    }
+
     [Fact]
     public void JoinsIndentationInsideAListItem()
     {

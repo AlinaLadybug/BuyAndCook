@@ -434,7 +434,7 @@ public static class RecipeJsonLd
         .FirstOrDefault(name => name.Length > 0);
 
     /// <summary>Strings, arrays, ItemList wrappers, {text} and PropertyValue {name, value, unitText}.</summary>
-    private static void AddIngredients(JsonElement? element, List<string> into, ref RecipeCut cut)
+    private static void AddIngredients(JsonElement? element, List<string> into, ref RecipeCut cut, bool join = false)
     {
         if (element is not { } item || item.ValueKind == JsonValueKind.Null || cut.HasFlag(RecipeCut.Ingredients))
         {
@@ -444,34 +444,34 @@ public static class RecipeJsonLd
         switch (item.ValueKind)
         {
             case JsonValueKind.String:
-                AddLines(item.GetString()!, into, ref cut);
+                AddLines(Joined(item.GetString()!, join), into, ref cut);
                 break;
             case JsonValueKind.Array:
                 // In a real list a line break inside an item is only indentation; <br> and <li> still split.
-                var list = item.EnumerateArray().Count(child => child.ValueKind == JsonValueKind.String) > 1;
+                var list = item.EnumerateArray().Count(child => child.ValueKind == JsonValueKind.Object
+                    || child.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(child.GetString())) > 1;
                 foreach (var child in item.EnumerateArray())
                 {
-                    if (list && child.ValueKind == JsonValueKind.String)
-                    {
-                        AddLines(child.GetString()!.ReplaceLineEndings(" "), into, ref cut);
-                    }
-                    else
-                    {
-                        AddIngredients(child, into, ref cut);
-                    }
+                    AddIngredients(child, into, ref cut, list);
                 }
 
                 break;
             case JsonValueKind.Object:
-                var text = Text(item, "text");
-                var hasText = OneLine(text).Length > 0;
-                AddLines(text, into, ref cut);
-
-                if (Nested(item) is { } nested)
+                // A wrapper often repeats its ingredient as "text": the nested one counts.
+                var before = into.Count;
+                var nested = Nested(item);
+                AddIngredients(nested, into, ref cut, join);
+                if (into.Count > before)
                 {
-                    AddIngredients(nested, into, ref cut);
+                    break;
                 }
-                else if (!hasText)
+
+                var text = Text(item, "text");
+                if (OneLine(text).Length > 0)
+                {
+                    AddLines(Joined(text, join), into, ref cut);
+                }
+                else if (nested == null)
                 {
                     AddPropertyValue(item, into, ref cut);
                 }
@@ -482,6 +482,8 @@ public static class RecipeJsonLd
                 break;
         }
     }
+
+    private static string Joined(string text, bool join) => join ? text.ReplaceLineEndings(" ") : text;
 
     /// <summary>itemListElement or item, unless it is null or an empty array.</summary>
     private static JsonElement? Nested(JsonElement item) => new[] { Property(item, "itemListElement"), Property(item, "item") }
@@ -729,6 +731,9 @@ public static class RecipeJsonLd
     {
         var result = new StringBuilder(text.Length);
         var at = 0;
+
+        // A closing tag that was not found once is not there for a later opener either.
+        bool noScriptEnd = false, noStyleEnd = false;
         while (at < text.Length)
         {
             var open = text.IndexOf('<', at);
@@ -781,7 +786,14 @@ public static class RecipeJsonLd
             }
 
             // Without a closing tag only the tag goes: the rest of the line must not vanish.
-            var close = next != '/' && tag is "script" or "style" ? ClosingTag(text, tag, i) : text.Length;
+            var close = text.Length;
+            if (next != '/' && (tag == "script" && !noScriptEnd || tag == "style" && !noStyleEnd))
+            {
+                close = ClosingTag(text, tag, i);
+                noScriptEnd |= tag == "script" && close == text.Length;
+                noStyleEnd |= tag == "style" && close == text.Length;
+            }
+
             at = close < text.Length ? close : i;
         }
 
