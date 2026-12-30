@@ -19,7 +19,8 @@ test('the fonts come from the site itself', async ({ page, baseURL }) => {
     for (const weight of [300, 400, 600]) {
       const faces = await page.evaluate(async ([font, text]) => (await document.fonts.load(font, text)).map((face) => face.status),
         [`${weight} 16px Geologica`, ukrainian]);
-      expect(faces.length, `${path}: Geologica ${weight}`).toBeGreaterThan(0);
+      // Cyrillic, Latin and Latin extended (the hryvnia sign).
+      expect(faces.length, `${path}: Geologica ${weight}`).toBe(3);
       expect(faces.every((status) => status === 'loaded')).toBe(true);
     }
   }
