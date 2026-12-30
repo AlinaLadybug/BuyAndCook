@@ -1,6 +1,10 @@
 @page "/help"
 @layout ShopLayout
+@using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Identity
+@inject SignInManager<IdentityUser> SignIn
+@inject ILogger<HelpPage> Logger
 
 <PageTitle>Допомога · BuyAndCook</PageTitle>
 <HeadContent>
@@ -50,6 +54,28 @@
                     {
                         <a class="ui-link" href="@LoginUrl" target="_top">Увійти або зареєструватися</a>
                     }
+                </section>
+
+                <section id="vhid">
+                    <h2>Не вдається увійти</h2>
+                    <p>Увійди тим самим способом, яким реєструвався.</p>
+                    @if (_providers is null)
+                    {
+                        <p>Вхід за email і паролем доступний завжди.</p>
+                    }
+                    else if (_providers.Count == 0)
+                    {
+                        <p>Тут є один спосіб: email і пароль.</p>
+                    }
+                    else
+                    {
+                        <p>Тут є такі способи: email і пароль, @string.Join(", ", _providers.Select(provider => provider.DisplayName)).</p>
+                        @foreach (var provider in _providers)
+                        {
+                            <p>Якщо акаунт створено через @provider.DisplayName, пароля в нього немає: натисни «Увійти через @provider.DisplayName».</p>
+                        }
+                    }
+                    <p>Відновити забутий пароль поки що не можна. Зареєструватися ще раз із тим самим email теж не вийде.</p>
                 </section>
 
                 <section>
@@ -109,11 +135,23 @@
     [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
 
     private bool _guest;
+    private IReadOnlyList<AuthenticationScheme>? _providers; // null: the lookup failed
 
     // A guest's links to pages with an account load in full, so the login page keeps the return address.
     private string? Target => _guest ? "_top" : null;
     private string ListUrl => _guest ? "/login?returnUrl=%2F%3Flist%3D1" : "/?list=1";
 
-    protected override async Task OnInitializedAsync() =>
+    protected override async Task OnInitializedAsync()
+    {
         _guest = (await Authentication).User.Identity?.IsAuthenticated != true;
+
+        try
+        {
+            _providers = [.. await SignIn.GetExternalAuthenticationSchemesAsync()];
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not list the sign-in providers for the help.");
+        }
+    }
 }

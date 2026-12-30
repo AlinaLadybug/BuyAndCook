@@ -60,6 +60,11 @@
                     }
                     <button class="ui-btn ui-btn-lime">@button</button>
                 </form>
+                @if (!register)
+                {
+                    @* A full load, so the browser goes to the section and Back returns to this address with the guest's action. *@
+                    <a class="ui-link ui-auth-help" href="/help#vhid" target="_top">Не вдається увійти?</a>
+                }
                 @if (!register && providers.Count > 0)
                 {
                     <form class="ui-auth-form" method="post" action="/account/external" data-enhance="false">
