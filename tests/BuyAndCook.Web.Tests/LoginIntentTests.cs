@@ -233,6 +233,19 @@ public sealed class LoginIntentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_password_sign_in_drops_the_waiting_provider_sign_in()
+    {
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        var client = Client();
+        Assert.Equal("/link-account", await GoogleAsync(client));
+
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/login", Fields()));
+
+        var page = await client.GetAsync("/link-account");
+        Assert.Equal("/login?error=external", page.Headers.Location?.OriginalString.Replace("https://localhost", ""));
+    }
+
+    [Fact]
     public async Task A_wrong_password_keeps_the_action_for_the_next_try()
     {
         await SubmitAsync(Client(), "/account/register", Fields(add: null));

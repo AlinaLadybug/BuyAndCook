@@ -32,6 +32,8 @@ public static class AccountEndpoints
                 return Results.LocalRedirect(LoginAddress("login", returnUrl, new(add, save)));
             }
 
+            // A provider sign-in left waiting on /link-account must not apply the guest's action again.
+            await context.SignOutAsync(IdentityConstants.ExternalScheme);
             ForgetEmail(context);
             await CompleteAsync(context, new(add, save));
             return Results.LocalRedirect(Local(returnUrl));
