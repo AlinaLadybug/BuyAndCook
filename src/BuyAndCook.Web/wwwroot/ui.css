@@ -126,7 +126,8 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui [aria-pressed="true"] > .ui-bookmark { fill: currentColor; }
 .ui-toggle { min-width: 128px; }
 .ui-toggle svg { width: 20px !important; height: 20px !important; }
-.ui-more { display: flex; justify-content: center; margin-top: 60px; }
+.ui-more { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 60px; }
+.ui-more p { margin: 0; }
 .ui-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; padding: 40px 0; font-size: 24px; font-weight: 300; }
 .ui-empty p { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .ui-empty .ui-btn { font-size: 16px; }
