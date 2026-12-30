@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Services;
@@ -196,8 +197,9 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
             {
                 return await TryMoveWeekAsync(userId, monday, shift);
             }
-            // A place was taken between the check and the write: the next try sees that dish and leaves ours.
-            catch (DbException) when (attempt < 3)
+            // Another write got in the way: a place was taken, or PostgreSQL could not serialize the two.
+            // EF wraps the latter, so the cause is looked at too. The next try sees what the other one did.
+            catch (Exception ex) when (attempt < 3 && (ex is DbException || ex.InnerException is DbException))
             {
             }
         }
@@ -206,7 +208,8 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
     private async Task<WeekMove> TryMoveWeekAsync(string userId, DateOnly monday, int shift)
     {
         await using var db = await contexts.CreateDbContextAsync();
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        // Serializable: two moves at once must not both leave the day they emptied on the shopping list.
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var sunday = monday.AddDays(6);
         var week = db.CalendarEntries.AsNoTracking()
             .Where(entry => entry.UserId == userId && entry.Date >= monday && entry.Date <= sunday);

@@ -341,7 +341,7 @@
                         <p>Зараз: @WeekName(source)</p>
                         <label class="ui-label">
                             Будь-яка дата нового тижня
-                            <input @ref="_weekField" type="@DateType" class="ui-input" min="@Iso(FirstTargetDate)" max="@Iso(LastDate)" @bind="_weekText" @bind:after="WeekDateChangedAsync" />
+                            <input @ref="_weekField" type="@DateType" class="ui-input" min="@Iso(FirstTargetDate)" max="@Iso(LastDate)" readonly="@_movingWeek" aria-disabled="@(_movingWeek ? "true" : null)" @bind="_weekText" @bind:after="WeekDateChangedAsync" />
                         </label>
                         @if (TargetMonday is { } target)
                         {
@@ -370,9 +370,15 @@
                                         }
                                     </div>
                                 }
-                                if (preview.Unlisted.Count > 0)
+                                if (preview.FromListedDay)
                                 {
-                                    <p>Зі списку покупок зникнуть дні: @string.Join(", ", preview.Unlisted.Select(day => day.ToString("dddd d MMMM", Ukrainian))). У новому тижні їх можна додати знову.</p>
+                                    <p>
+                                        @if (preview.Unlisted.Count > 0)
+                                        {
+                                            <text>Зі списку покупок зникнуть дні: @string.Join(", ", preview.Unlisted.Select(day => day.ToString("dddd d MMMM", Ukrainian))).</text>
+                                        }
+                                        Нові дні до списку покупок не додаються.
+                                    </p>
                                 }
                             }
                         </div>
@@ -385,7 +391,11 @@
                     <div class="ui-error" role="alert">@_weekError</div>
                 }
                 <div role="status">
-                    @if (_weekFrom != null && TargetMonday == _weekFrom)
+                    @if (_weekFrom != null && TargetMonday == null)
+                    {
+                        <p>Вибери дату нового тижня.</p>
+                    }
+                    else if (_weekFrom != null && TargetMonday == _weekFrom)
                     {
                         <p>Це той самий тиждень. Вибери дату з іншого.</p>
                     }
@@ -394,7 +404,8 @@
                         <p>@(nothing.Staying.Count == 0 ? "На цьому тижні вже немає страв." : "Усі страви вже є в тому тижні. Вибери інший.")</p>
                     }
                 </div>
-                <button type="button" class="ui-btn ui-btn-lime" disabled="@(Preview is not { Moving.Count: > 0 })" @onclick="MoveWeekAsync">Перенести</button>
+                <button type="button" class="ui-btn ui-btn-lime" disabled="@(Preview is not { Moving.Count: > 0 })"
+                        aria-disabled="@(_movingWeek ? "true" : null)" @onclick="MoveWeekAsync">Перенести</button>
             </div>
         </div>
     </dialog>
@@ -455,6 +466,7 @@
     private string? _weekText;
     private WeekPreview? _preview;
     private Task _previewing = Task.CompletedTask;
+    private int _previewRead; // only the read with the latest number may show its result
     private string _weekError = "";
     private bool _movingWeek;
     private (DateOnly Date, string Message)? _arrival; // the status for the week the page is going to
@@ -462,7 +474,7 @@
     private ElementReference _weekDialog;
     private ElementReference _weekField;
 
-    private sealed record WeekPreview(DateOnly To, List<CalendarEntry> Moving, List<CalendarEntry> Staying, List<DateOnly> Unlisted);
+    private sealed record WeekPreview(DateOnly To, List<CalendarEntry> Moving, List<CalendarEntry> Staying, bool FromListedDay, List<DateOnly> Unlisted);
 
     private IJSObjectReference? _module;
     private bool _left; // the page was left
@@ -491,6 +503,7 @@
 
         _shownMonday = _monday;
         _load++; // a load of the previous week must not show while the dialog closes
+        _previewRead++;
         _entries = null;
         _added = null;
         var arrived = _arrival?.Date == _monday;
@@ -1071,6 +1084,7 @@
     private async Task ReadPreviewAsync()
     {
         _preview = null;
+        var read = ++_previewRead;
         if (_weekFrom is not { } from || TargetMonday is not { } to || to == from)
         {
             return;
@@ -1078,27 +1092,33 @@
 
         try
         {
-            var source = (await UserData.GetCalendarAsync(_userId, from, from.AddDays(6)))
-                .Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
+            var all = await UserData.GetCalendarAsync(_userId, from, from.AddDays(6));
+            var source = all.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
             var shift = to.DayNumber - from.DayNumber;
             var taken = (await UserData.GetCalendarAsync(_userId, to, to.AddDays(6)))
                 .Select(entry => (entry.Date.AddDays(-shift), entry.Meal, entry.RecipeId)).ToHashSet();
             var listDays = await UserData.GetListDaysAsync(_userId);
-            // A slower read of a week chosen before must not replace this one.
-            if (TargetMonday != to)
+            // Another read was started, or the dialog closed, meanwhile.
+            if (read != _previewRead)
             {
                 return;
             }
 
-            var staying = source.Where(entry => taken.Contains((entry.Date, entry.Meal, entry.RecipeId))).ToList();
+            bool IsTaken(CalendarEntry entry) => taken.Contains((entry.Date, entry.Meal, entry.RecipeId));
+            var staying = source.Where(IsTaken).ToList();
             var moving = source.Except(staying).ToList();
-            _preview = new WeekPreview(to, moving, staying, listDays
-                .Where(day => moving.Any(entry => entry.Date == day) && staying.All(entry => entry.Date != day)).ToList());
+            var listed = listDays.Where(day => moving.Any(entry => entry.Date == day)).ToList();
+            // A day leaves the list only when nothing stays on it, a recipe no longer in the dataset included.
+            _preview = new WeekPreview(to, moving, staying, listed.Count > 0,
+                listed.Where(day => all.Where(entry => entry.Date == day).All(entry => !IsTaken(entry))).ToList());
         }
         catch (Exception ex)
         {
             Logger.LogError(ex, "Calendar loading failed");
-            _weekError = "Не вдалося перевірити тиждень. Закрий вікно й спробуй ще раз.";
+            if (read == _previewRead)
+            {
+                _weekError = "Не вдалося перевірити тиждень. Закрий вікно й спробуй ще раз.";
+            }
         }
     }
 
@@ -1111,6 +1131,8 @@
 
         _movingWeek = true;
         _weekError = "";
+        // The locked dialog must be on screen before the write, and the store may answer without ever yielding.
+        await Task.Yield();
         var opening = _opening;
         var to = preview.To;
         try
@@ -1154,11 +1176,21 @@
                 return;
             }
 
-            // Another week or dialog was opened meanwhile: the user is not taken away from it.
-            if (opening != _opening || _monday != from)
+            // The dialog was closed, or another week or dialog opened, meanwhile: the user is not taken away.
+            if (!await StillOpenAsync(opening, _weekDialog) || _monday != from)
             {
                 _moved = (to, message);
                 await ReloadWeekAsync();
+                // This dialog was opened again during the save: its preview is of the week as it was.
+                if (opening != _opening)
+                {
+                    await (_previewing = ReadPreviewAsync());
+                }
+                else
+                {
+                    await WeekClosedAsync();
+                }
+
                 return;
             }
 
@@ -1189,6 +1221,7 @@
     // The button that opened the dialog is gone when the week turned out to be empty.
     private async Task WeekClosedAsync()
     {
+        _previewRead++;
         if (_weekFrom == _monday && _entries?.Count == 0)
         {
             await UnlessLeftAsync(() => _addButtons[(_monday, Meal.Breakfast)].FocusAsync());

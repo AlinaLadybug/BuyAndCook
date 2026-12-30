@@ -67,9 +67,16 @@ for (const width of [360, 1440]) {
     await expect(dialog).toContainText('Буде перенесено 3 страви.');
     await expect(dialog.getByRole('listitem')).toHaveText([`${plov}: обід, понеділок 1 березня`]);
     // Monday keeps a dish, so only Wednesday leaves the list.
-    await expect(dialog).toContainText('Зі списку покупок зникнуть дні: середа 3 березня.');
+    await expect(dialog).toContainText('Зі списку покупок зникнуть дні: середа 3 березня. Нові дні до списку покупок не додаються.');
     await expect(save).toBeEnabled();
     await expectUiRules(page, width);
+
+    // Without a date the reason is said. A year typed with two digits is out of range.
+    for (const text of ['', '0027-01-01']) {
+      await date.fill(text);
+      await expect(dialog).toContainText('Вибери дату нового тижня.');
+      await expect(save).toBeDisabled();
+    }
 
     // The same week is not offered.
     await date.fill('2027-03-07');
@@ -135,3 +142,74 @@ for (const width of [360, 1440]) {
     await expect(openButton(page)).toHaveCount(0);
   });
 }
+
+test('says what happens to listed days when a conflict keeps one listed', async ({ page, request }) => {
+  const account = await register(page);
+  const login = await request.post('/api/auth/login', { data: account });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  for (const slot of ['2027-03-01/lunch', '2027-03-01/dinner', '2027-03-03/lunch', '2027-03-08/lunch']) {
+    await request.put(`/api/calendar/${slot}/plov-pork`, { headers, data: { servings: 2 } });
+  }
+  expect((await request.put('/api/list-days/2027-03-01', { headers })).status()).toBe(204);
+  await page.goto('/calendar?week=2027-03-01');
+  await ready(page);
+  await openButton(page).click();
+  const dialog = weekDialog(page);
+  await expect(dialog).toContainText('Нові дні до списку покупок не додаються.');
+  await expect(dialog).not.toContainText('зникнуть');
+
+  // No moving dish comes from a listed day: nothing is said about the list.
+  await page.keyboard.press('Escape');
+  expect((await request.delete('/api/list-days/2027-03-01', { headers })).status()).toBe(204);
+  expect((await request.put('/api/list-days/2027-03-03', { headers })).status()).toBe(204);
+  await request.put('/api/calendar/2027-03-10/lunch/plov-pork', { headers, data: { servings: 2 } });
+  await openButton(page).click();
+  await expect(dialog).toContainText('Буде перенесено 1 страву.');
+  await expect(dialog).not.toContainText('списку покупок');
+});
+
+// The answer the server waits for before it leaves the week is held back: a slow save.
+test('closing the dialog during a slow save keeps the person on the week', async ({ page, request }) => {
+  let held = null;
+  let hold = false;
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (hold && !held && message.includes('isOpen')) {
+        const queue = [message];
+        held = { queue, release: () => { held = null; hold = false; queue.forEach((one) => socket.send(one)); } };
+      } else if (held) {
+        held.queue.push(message);
+      } else {
+        socket.send(message);
+      }
+    });
+  });
+  const account = await register(page);
+  const login = await request.post('/api/auth/login', { data: account });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  await request.put('/api/calendar/2027-03-01/lunch/plov-pork', { headers, data: { servings: 2 } });
+  await page.goto('/calendar?week=2027-03-01');
+  await ready(page);
+  await openButton(page).press('Enter');
+  const dialog = weekDialog(page);
+  const date = dialog.getByLabel('Будь-яка дата нового тижня');
+  const save = dialog.getByRole('button', { name: 'Перенести', exact: true });
+  await expect(save).toBeEnabled();
+
+  hold = true;
+  await save.press('Enter');
+  await expect(date).not.toBeEditable();
+  await expect(save).toHaveAttribute('aria-disabled', 'true');
+  await expect(save).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => held !== null).toBe(true);
+  held.release();
+
+  await expect(status(page)).toContainText(`Перенесено 1 страву на 8–14 березня${in2027}`);
+  await expect(status(page).getByRole('link', { name: 'Відкрити той тиждень' })).toBeVisible();
+  await expect(page).toHaveURL(/week=2027-03-01$/);
+  await expect(dishes(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Додати: сніданок, понеділок 1 березня', exact: true })).toBeFocused();
+});

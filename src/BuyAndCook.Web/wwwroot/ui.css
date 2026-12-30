@@ -183,7 +183,9 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-panel-foot .ui-stepper { justify-content: center; margin-bottom: 12px; }
 .ui .ui-panel-foot .ui-error { margin-bottom: 12px; }
 .ui .ui-panel-foot p { margin: 0 0 8px; }
-.ui .ui-panel-foot .ui-btn:disabled { opacity: .5; }
+.ui .ui-panel-foot .ui-btn:is(:disabled, [aria-disabled="true"]) { opacity: .5; }
+/* Not disabled while saving: that would drop the keyboard focus. */
+.ui .ui-label input[readonly] { opacity: .5; }
 
 /* Errors */
 .ui-error { padding: 12px 16px; border: 1px solid var(--error); border-radius: 8px; background: #fff; color: var(--error); font-size: 14px; }
