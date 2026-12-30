@@ -204,16 +204,16 @@
             @* A new element for each press, so the same words are announced again. *@
             <p class="ui-error" role="alert" @key="@($"summary-{_attempt}")">@_summary</p>
         }
-        @if (_conflict != null)
+        @if (_conflict is { } asked)
         {
             @* Asked in the page, next to the button that was pressed. A new element for each press. *@
             <div class="ui-ask" id="f-conflict" tabindex="-1" role="alertdialog" aria-labelledby="f-conflict-text" @key="@($"conflict-{_attempt}")">
                 <p id="f-conflict-text">Рецепт змінили в іншій вкладці чи на іншому пристрої. Набране лишилося тут. Свіжа версія замінить набране, а «Зберегти поверх» замінить ті зміни набраним.</p>
                 <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenFreshAsync">Відкрити свіжу версію</button>
-                <button type="button" class="ui-btn ui-btn-outline" data-save @onclick="() => SaveAsync(_conflict?.Version)">Зберегти поверх</button>
+                <button type="button" class="ui-btn ui-btn-outline" data-save @onclick="() => SaveAsync(asked.Version)">Зберегти поверх</button>
             </div>
         }
-        <button type="button" class="ui-btn ui-btn-lime" id="f-save" data-save aria-disabled="@(_saving ? "true" : null)" @onclick="() => SaveAsync()">@(_saving ? "Зберігаю…" : Editing ? "Зберегти зміни" : "Зберегти рецепт")</button>
+        <button type="button" class="ui-btn ui-btn-lime" id="f-save" data-save aria-disabled="@(_saving || _filling ? "true" : null)" @onclick="() => SaveAsync()">@(_saving ? "Зберігаю…" : Editing ? "Зберегти зміни" : "Зберегти рецепт")</button>
     </fieldset>
 </form>
 
@@ -339,10 +339,13 @@
             await using var stream = await bytes.OpenReadStreamAsync(maxAllowedSize: 2_000_000);
             using var reader = new StreamReader(stream);
             var json = await reader.ReadToEndAsync();
-            if (json.Length > 0 && JsonSerializer.Deserialize<RecipeFormModel>(json) is { } draft
-                // An edit keeps its draft's version: a save over a later change is then refused and asked about.
-                && (Editing ? draft.Version != null && (Signature(draft) is not { } kept || kept != _baseline)
-                    : !draft.IsEmpty() || draft.Link.Length > 0))
+            var draft = json.Length > 0 ? JsonSerializer.Deserialize<RecipeFormModel>(json) : null;
+            if (draft != null && Editing && Signature(draft) is { } kept && kept == _baseline)
+            {
+                await _module!.InvokeVoidAsync("clearDraft", DraftKey);
+            }
+            // An edit keeps its draft's version: a save over a later change is then refused and asked about.
+            else if (draft != null && (Editing ? draft.Version != null : !draft.IsEmpty() || draft.Link.Length > 0))
             {
                 // The browser's storage can be edited: the id is taken only when it is one.
                 if (!Guid.TryParseExact(draft.SubmissionId, "N", out _))
@@ -785,6 +788,11 @@
         catch (Exception ex)
         {
             await FailSaveAsync(ex);
+            if (_conflict != null)
+            {
+                _focus = "conflict";
+            }
+
             return;
         }
 
@@ -854,7 +862,8 @@
             await _module!.InvokeVoidAsync("hold", hold.Token, _form);
             _hold = null;
             var latest = await Latest!();
-            if (_done)
+            // A reconnect may have unlocked the form meanwhile: what was typed since then is not replaced.
+            if (_done || !_filling)
             {
                 return;
             }
@@ -896,7 +905,11 @@
             }
 
             // Only now: a field that is still locked takes no focus.
-            _focus = focus;
+            if (_filling)
+            {
+                _focus = focus;
+            }
+
             _filling = false;
         }
     }

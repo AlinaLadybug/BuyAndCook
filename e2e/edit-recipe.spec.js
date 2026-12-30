@@ -92,6 +92,7 @@ test('a save with nothing changed changes nothing, and leaving then asks nothing
   await open(page, id);
   // A change taken back is no change.
   await field(page, 'Порції').fill('9');
+  await expect.poll(async () => (await drafts(page))[0]?.Servings).toBe('9');
   await field(page, 'Порції').fill('4');
   await expect.poll(() => drafts(page)).toEqual([]);
   await save(page).click();
@@ -149,11 +150,12 @@ test('a lost connection keeps the typed text and leaves no locked field', async 
 });
 
 // Two tabs of one person: the first saves while the second holds typed text.
-async function conflict(page) {
+async function conflict(page, prepare) {
   const recipe = await withRecipe(page);
   await open(page, recipe.id);
   const other = await page.context().newPage();
   other.setDefaultTimeout(10000);
+  await prepare?.(other);
   await open(other, recipe.id);
   await nameField(page).fill(`${recipe.name} з першої`);
   await save(page).click();
@@ -191,6 +193,37 @@ test('a change made meanwhile: the fresh version drops the typed text', async ({
 test('a change made meanwhile: saving over it takes one press of its own', async ({ page }) => {
   const { id, name, other } = await conflict(page);
   await over(other).dblclick();
+  await expect(other.getByRole('dialog', { name: `${name} з другої` })).toBeVisible();
+  expect(stored(id).Name).toBe(`${name} з другої`);
+});
+
+test('a second change before the answer is asked about anew, not overwritten', async ({ page }) => {
+  // What the server draws can be kept from the second tab: its question then stays on the screen.
+  const held = [];
+  let holding = false;
+  let socket;
+  const { id, name, other } = await conflict(page, (tab) => tab.routeWebSocket(/_blazor/, (ws) => {
+    socket = ws;
+    ws.connectToServer().onMessage((message) => {
+      if (holding && message.includes('JS.RenderBatch')) held.push(message);
+      else ws.send(message);
+    });
+  }));
+  query((db) => db.prepare('UPDATE OwnRecipes SET Name = ? WHERE Id = ?').run(`${name} з телефону`, id));
+
+  holding = true;
+  await activate(save(other));
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  // The server has answered this press and opened the fields; the question on the screen is the earlier one.
+  await expect(nameField(other)).toBeEnabled();
+  await activate(over(other));
+  await expect(nameField(other)).toBeEnabled();
+  expect(stored(id).Name).toBe(`${name} з телефону`);
+
+  holding = false;
+  held.forEach((message) => socket.send(message));
+  await expect(question(other)).toBeFocused();
+  await activate(over(other));
   await expect(other.getByRole('dialog', { name: `${name} з другої` })).toBeVisible();
   expect(stored(id).Name).toBe(`${name} з другої`);
 });
