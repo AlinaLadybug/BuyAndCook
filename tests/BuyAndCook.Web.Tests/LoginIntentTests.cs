@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
-using BuyAndCook.Domain.Models;
 using BuyAndCook.Web.Data;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Hosting;
@@ -11,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BuyAndCook.Web.Tests;
@@ -53,11 +53,6 @@ public sealed class LoginIntentTests : IDisposable
                 : """{"id":"42","email":"cook@example.com","name":"Cook"}""";
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json, Encoding.UTF8, "application/json") });
         }
-    }
-
-    private sealed class BrokenRecipes : IRecipeProvider
-    {
-        public Task<IReadOnlyList<Recipe>> GetRecipesAsync() => throw new InvalidOperationException("broken");
     }
 
     private static HttpClient Client(WebApplicationFactory<Program> app) => app.CreateClient(new WebApplicationFactoryClientOptions
@@ -178,6 +173,16 @@ public sealed class LoginIntentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_returning_Google_user_gets_the_recipe()
+    {
+        await GoogleAsync(Client(), add: null);
+        Assert.Empty(await PlanAsync());
+
+        Assert.Equal(Catalogue, await GoogleAsync(Client()));
+        Assert.Equal([Recipe], await PlanAsync());
+    }
+
+    [Fact]
     public async Task Without_add_nothing_is_added()
     {
         await SubmitAsync(Client(), "/account/register", Fields(add: null));
@@ -214,7 +219,7 @@ public sealed class LoginIntentTests : IDisposable
         Assert.Equal($"/login?error=register&{Intent}", await SubmitAsync(Client(), "/account/register", Fields(password: "short")));
         await SubmitAsync(Client(), "/account/register", Fields(add: null));
         Assert.Equal($"/login?error=exists&{Intent}", await SubmitAsync(Client(), "/account/register", Fields()));
-        Assert.Equal($"/login?error=exists&{Intent}", await GoogleAsync(Client()));
+        Assert.Equal($"/login?error=exists-external&{Intent}", await GoogleAsync(Client()));
         Assert.Empty(await PlanAsync());
     }
 
@@ -232,9 +237,21 @@ public sealed class LoginIntentTests : IDisposable
         var client = Client(app);
         await SubmitAsync(client, "/account/login", Fields(password: "wrong-password"));
 
-        Assert.Equal($"/login?error=limit&{Intent}", await SubmitAsync(client, "/account/login", Fields()));
-        Assert.Equal("/login?error=limit", await SubmitAsync(client, "/account/login",
+        Assert.Equal($"/login?error=limit-login&{Intent}", await SubmitAsync(client, "/account/login", Fields()));
+        Assert.Equal("/login?error=limit-login", await SubmitAsync(client, "/account/login",
             new() { ["email"] = Email, ["password"] = Password, ["returnUrl"] = "//evil.example" }));
+    }
+
+    [Theory]
+    [InlineData("Facebook")]
+    [InlineData("no-such-provider")]
+    [InlineData("Identity.Application")]
+    public async Task A_provider_that_is_not_configured_leads_back_to_the_login_page(string provider)
+    {
+        var fields = Fields();
+        fields["provider"] = provider;
+
+        Assert.Equal($"/login?error=external&{Intent}", await SubmitAsync(Client(), "/account/external", fields));
     }
 
     [Theory]
@@ -277,10 +294,15 @@ public sealed class LoginIntentTests : IDisposable
     [Fact]
     public async Task A_failed_plan_write_does_not_stop_the_sign_in()
     {
-        using var app = _app.WithWebHostBuilder(builder =>
-            builder.ConfigureTestServices(services => services.AddSingleton<IRecipeProvider, BrokenRecipes>()));
+        var client = Client();
+        using (var scope = _app.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.ExecuteSqlRawAsync("DROP TABLE PlanItems");
+        }
 
-        Assert.Equal(Catalogue, await SubmitAsync(Client(app), "/account/register", Fields()));
-        Assert.Equal(0, await PlanCountAsync());
+        var response = await PostAsync(client, "/account/register", Fields());
+
+        Assert.Equal(Catalogue, response.Headers.Location!.OriginalString);
+        Assert.Contains(response.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("buyandcook-user="));
     }
 }

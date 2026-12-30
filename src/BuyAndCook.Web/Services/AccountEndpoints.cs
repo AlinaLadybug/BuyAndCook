@@ -21,7 +21,7 @@ public static class AccountEndpoints
     public static void MapAccount(this WebApplication app)
     {
         var limited = app.MapGroup("/account").RequireRateLimiting(ApiSetup.AuthLimit);
-        limited.MapPost("/login", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
+        limited.MapPost("/login", async (HttpContext context, SignInManager<IdentityUser> signIn,
             [FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl, [FromForm] string? add) =>
         {
             var result = await signIn.PasswordSignInAsync(email, password, isPersistent: true, lockoutOnFailure: true);
@@ -32,7 +32,7 @@ public static class AccountEndpoints
             }
 
             ForgetEmail(context);
-            await AddToPlanAsync(context, (await users.FindByNameAsync(email))!, add);
+            await AddToPlanAsync(context, add);
             return Results.LocalRedirect(Local(returnUrl));
         });
 
@@ -43,22 +43,24 @@ public static class AccountEndpoints
             var result = await users.CreateAsync(user, password);
             if (!result.Succeeded)
             {
-                var error = result.Errors.Any(error => error.Code.StartsWith("Duplicate")) ? "exists"
-                    : result.Errors.Any(error => error.Code is "InvalidUserName" or "InvalidEmail") ? "email"
-                    : "register";
                 KeepEmail(context, "/account/register", email);
-                return Results.LocalRedirect(LoginAddress(error, returnUrl, add));
+                return Results.LocalRedirect(LoginAddress(CreationError(result), returnUrl, add));
             }
 
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
-            await AddToPlanAsync(context, user, add);
+            await AddToPlanAsync(context, add);
             return Results.LocalRedirect(Local(returnUrl));
         });
 
-        limited.MapPost("/external", (SignInManager<IdentityUser> signIn,
+        limited.MapPost("/external", async (SignInManager<IdentityUser> signIn,
             [FromForm] string provider, [FromForm] string? returnUrl, [FromForm] string? add) =>
         {
+            if (!(await signIn.GetExternalAuthenticationSchemesAsync()).Any(scheme => scheme.Name == provider))
+            {
+                return Results.LocalRedirect(LoginAddress("external", returnUrl, add));
+            }
+
             var callback = $"/account/external-callback?returnUrl={Uri.EscapeDataString(Local(returnUrl))}";
             var properties = signIn.ConfigureExternalAuthenticationProperties(provider, callback);
             // Kept in the protected state, so the callback address cannot be used to change a plan.
@@ -85,22 +87,25 @@ public static class AccountEndpoints
             if (known.Succeeded)
             {
                 ForgetEmail(context);
-                await AddToPlanAsync(context, (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey))!, add);
+                await AddToPlanAsync(context, add);
                 return Results.LocalRedirect(Local(returnUrl));
             }
 
             // An existing account is never linked by email alone: sign-up does not confirm addresses,
             // so whoever registered it first would share it with the real owner of the address.
             var user = new IdentityUser { UserName = email, Email = email };
-            if (!(await users.CreateAsync(user)).Succeeded)
+            var created = await users.CreateAsync(user);
+            if (!created.Succeeded)
             {
-                return Results.LocalRedirect(LoginAddress("exists", asked, add));
+                // There is no password here, so anything but a taken or refused address is a failed sign-in.
+                var error = CreationError(created);
+                return Results.LocalRedirect(LoginAddress(error == "register" ? "external" : $"{error}-external", asked, add));
             }
 
             await users.AddLoginAsync(user, info);
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
-            await AddToPlanAsync(context, user, add);
+            await AddToPlanAsync(context, add);
             return Results.LocalRedirect(Local(returnUrl));
         });
 
@@ -115,6 +120,11 @@ public static class AccountEndpoints
             return Results.LocalRedirect("/");
         });
     }
+
+    private static string CreationError(IdentityResult result) =>
+        result.Errors.Any(error => error.Code.StartsWith("Duplicate")) ? "exists"
+        : result.Errors.Any(error => error.Code is "InvalidUserName" or "InvalidEmail") ? "email"
+        : "register";
 
     /// <summary>The login page with what a second try needs to finish the guest's action.</summary>
     internal static string LoginAddress(string error, string? returnUrl, string? add)
@@ -178,7 +188,7 @@ public static class AccountEndpoints
         Local(returnUrl) is var url && (url == "/" || url.StartsWith("/?")) ? url : "/";
 
     // The sign-in has already happened, so a failure here is logged and does not stop it.
-    private static async Task AddToPlanAsync(HttpContext context, IdentityUser user, string? recipeId)
+    private static async Task AddToPlanAsync(HttpContext context, string? recipeId)
     {
         if (string.IsNullOrEmpty(recipeId))
         {
@@ -191,7 +201,9 @@ public static class AccountEndpoints
             var recipes = await services.GetRequiredService<IRecipeProvider>().GetRecipesAsync();
             if (recipes.Any(recipe => recipe.Id == recipeId))
             {
-                await services.GetRequiredService<UserStore>().AddToPlanAsync(user.Id, recipeId);
+                // SignInManager has already put the signed-in user on the request.
+                var userId = services.GetRequiredService<UserManager<IdentityUser>>().GetUserId(context.User)!;
+                await services.GetRequiredService<UserStore>().AddToPlanAsync(userId, recipeId);
             }
         }
         catch (Exception exception)

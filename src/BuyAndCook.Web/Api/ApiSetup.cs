@@ -1,5 +1,6 @@
 using System.Threading.RateLimiting;
 using BuyAndCook.Web.Services;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
@@ -36,9 +37,26 @@ public static class ApiSetup
                 if (!IsApi(context.HttpContext))
                 {
                     var request = context.HttpContext.Request;
-                    var form = request.HasFormContentType ? await request.ReadFormAsync(cancellationToken) : FormCollection.Empty;
-                    AccountEndpoints.KeepEmail(context.HttpContext, request.Path, form["email"]);
-                    context.HttpContext.Response.Redirect(AccountEndpoints.LoginAddress("limit", form["returnUrl"], form["add"]));
+                    var address = AccountEndpoints.LoginAddress("limit", null, null);
+                    // The limiter runs before the antiforgery check: a foreign post must not fill in this guest's page.
+                    try
+                    {
+                        if (await context.HttpContext.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(context.HttpContext))
+                        {
+                            var form = await request.ReadFormAsync(cancellationToken);
+                            // Routing ignores case and a trailing slash.
+                            var path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
+                            AccountEndpoints.KeepEmail(context.HttpContext, path, form["email"]);
+                            // The last part of /account/... tells the login page which form to put the message next to.
+                            address = AccountEndpoints.LoginAddress($"limit-{path.Split('/')[^1]}", form["returnUrl"], form["add"]);
+                        }
+                    }
+                    catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException or AntiforgeryValidationException)
+                    {
+                        // An unreadable form is a post without fields.
+                    }
+
+                    context.HttpContext.Response.Redirect(address);
                 }
             };
             options.AddPolicy(AuthLimit, context => RateLimitPartition.GetFixedWindowLimiter(

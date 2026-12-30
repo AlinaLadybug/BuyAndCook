@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register, signUp, loginPageReady } = require('./account');
+const { register, signUp } = require('./account');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const plov = recipes.find((recipe) => recipe.id === 'plov-pork');
@@ -45,7 +45,6 @@ async function expectPlan(page, ...names) {
 }
 
 async function logIn(page, email, password) {
-  await loginPageReady(page);
   const form = page.locator('form[action="/account/login"]');
   await form.getByLabel('Email').fill(email);
   await form.getByLabel('Пароль').fill(password);

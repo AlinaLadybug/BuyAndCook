@@ -1,9 +1,6 @@
 const { test, expect } = require('@playwright/test');
 
-async function openLogin(page) {
-  await page.goto('/login');
-  await page.waitForSelector('[data-testid="login-ready"]', { state: 'attached' });
-}
+const openLogin = (page) => page.goto('/login');
 
 test('an empty or invalid email is explained and not sent', async ({ page }) => {
   await openLogin(page);
@@ -38,10 +35,8 @@ test('a failed sign-in keeps the email out of the address', async ({ page }) => 
   await form.getByLabel('Пароль').fill('wrong-password');
   await form.getByRole('button', { name: 'Увійти' }).click();
 
-  await page.waitForSelector('[data-testid="login-ready"]', { state: 'attached' });
   await expect(page).toHaveURL(/\/login\?error=login$/);
   await expect(page.getByRole('alert')).toContainText('Невірний email або пароль.');
-  // Still there after the interactive render has replaced the prerendered page.
   await expect(form.getByLabel('Email')).toHaveValue('nobody@example.com');
   await expect(form.getByLabel('Пароль')).toHaveValue('');
   await expect(page.locator('form[action="/account/register"]').getByLabel('Email')).toHaveValue('');
@@ -65,3 +60,46 @@ for (const width of [360, 768, 1440]) {
     await expect(page.getByRole('link', { name: 'Переглянути рецепти без входу' })).toHaveCSS('outline-width', '3px');
   });
 }
+
+test('text typed before the scripts arrive is not lost', async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  // The script, and with it everything that opens the _blazor websocket.
+  await page.route(/blazor\.web[^/]*\.js|\/_blazor/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/login', { waitUntil: 'commit' });
+  const email = page.locator('form[action="/account/login"]').getByLabel('Email');
+  await email.fill('early@example.com');
+
+  release();
+  await page.waitForLoadState('networkidle');
+  await expect(email).toHaveValue('early@example.com');
+});
+
+// Both leave with a full load: the interactive router does not know the static page's route.
+test('interactive pages lead to the static login page and Back returns', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const ready = () => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+  const expectLogin = async () => {
+    await expect(page).toHaveURL(/\/login(\?|$)/);
+    await expect(page).toHaveTitle('Вхід');
+    await expect(page.locator('form[action="/account/login"] input[name="__RequestVerificationToken"]')).toHaveCount(1);
+    await expect(page.locator('#components-reconnect-modal')).toBeHidden();
+  };
+
+  await page.goto('/');
+  await ready();
+  await page.locator('.ui-header').getByRole('link', { name: 'Увійти' }).click();
+  await expectLogin();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await ready();
+
+  // The NotAuthorized redirect, which runs in the circuit.
+  await page.evaluate(() => window.Blazor.navigateTo('/silpo'));
+  await expectLogin();
+  expect(errors).toEqual([]);
+});
