@@ -1,7 +1,8 @@
 """Run: python -m unittest discover tools/recipe-import"""
+import json
 import unittest
 
-from parse import clean_title, parse_line
+from parse import clean_title, parse_line, recipe_from_html
 
 
 def short(line):
@@ -43,6 +44,20 @@ class ParseLineTests(unittest.TestCase):
         self.assertEqual(clean_title("Справжній ЯБЛУЧНИЙ КИСІЛЬ: рецепт! 🥛/Українська Кухня"), "Яблучний кисіль")
         self.assertEqual(clean_title("Юшка з грибами. Українська кухня"), "Юшка з грибами")
         self.assertEqual(clean_title("Галушки 🥟"), "Галушки")
+
+    def test_author(self):
+        def recipe(**extra):
+            data = {"@type": "Recipe", "name": "Борщ", **extra}
+            page = f'<script type="application/ld+json">{json.dumps(data)}</script>'
+            return recipe_from_html(page, "1", "https://cookpad.com/ua/recipes/1")[0]
+
+        for author in ("  Інна ", {"@type": "Person", "name": "Інна"},
+                       [{"@type": "Organization", "name": " Інна"}, "Олег"], [{"@id": "#a"}, "Інна"]):
+            with self.subTest(author=author):
+                self.assertEqual(recipe(author=author)["author"], "Інна")
+        for extra in ({}, {"author": None}, {"author": "  "}, {"author": []}, {"author": {"@id": "#a"}}):
+            with self.subTest(extra=extra):
+                self.assertNotIn("author", recipe(**extra))
 
 
 if __name__ == "__main__":

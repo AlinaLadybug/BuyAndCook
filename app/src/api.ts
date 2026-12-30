@@ -10,9 +10,22 @@ export type Recipe = {
   name: string;
   imageUrl: string | null;
   sourceUrl: string | null;
+  author?: string | null;
   ingredients: Ingredient[];
   steps: string[];
 };
+
+/** Site name for the source link; null when it is not a web address. Same rule as the web panel. */
+export function sourceName(url: string | null): string | null {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const host = new URL(url).hostname;
+    if (host === 'cookpad.com' || host.endsWith('.cookpad.com')) return 'Cookpad';
+    return host.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
 
 /** status 0 means no answer: network failure or timeout. */
 export class ApiError extends Error {
