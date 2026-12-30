@@ -476,7 +476,7 @@
                     }
                 </div>
             </div>
-            @if (!_planFailed && _toBuy.Count > 0)
+            @if (!_planFailed && _shoppingList.Count > 0)
             {
                 <div class="ui-panel-foot">
                     <button type="button" class="ui-btn ui-btn-lime" @onclick="@(() => NavigationManager.NavigateTo("/silpo"))">Зібрати кошик у Сільпо</button>
@@ -727,15 +727,21 @@
         // The event can be late, after a newer recipe was opened. The browser runs calls in order,
         // so it knows of every "open" sent so far; the counter covers one sent while we wait.
         var opening = _opening;
-        // Already cleared when the address closed the panel.
-        if (_activeRecipe == null || await _module!.InvokeAsync<bool>("isOpen", _recipeDialog) || opening != _opening)
+        if (await _module!.InvokeAsync<bool>("isOpen", _recipeDialog) || opening != _opening)
         {
             return;
         }
 
+        // Already cleared when the address closed the panel.
+        var cleared = _activeRecipe == null;
+        // Before the next await: another recipe may be opened meanwhile.
         _activeRecipe = null;
         _recipeId = null;
-        await WriteAddressAsync();
+        await _module.InvokeVoidAsync("keepFocusIn", _listDialog, _listTitle);
+        if (!cleared)
+        {
+            await WriteAddressAsync();
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

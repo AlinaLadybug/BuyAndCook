@@ -156,6 +156,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-meal { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .ui-meal h3 { margin: 0; color: var(--muted); font-size: 14px; font-weight: 400; }
 .ui-meal ul { align-self: stretch; }
+.ui-meal h3 + .ui-btn { margin-top: 8px; }
 .ui-meal li + li { margin-top: 8px; }
 .ui-meal .ui-link { min-width: 44px; line-height: 1.25; }
 .ui-stepper { display: flex; align-items: center; gap: 4px; }
@@ -311,7 +312,7 @@ details.ui-sources { display: block; }
     .ui-meal h3 { grid-area: 1 / 1; }
     .ui-meal > .ui-btn { grid-area: 1 / 2; }
     .ui-meal ul { grid-column: 1 / -1; }
-    .ui-meal ul:not(:has(li)) { display: none; }
+    .ui-meal h3 + .ui-btn { margin-top: 0; }
     .ui-meal li:last-child { padding-bottom: 8px; }
 }
 

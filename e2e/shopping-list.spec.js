@@ -46,6 +46,14 @@ test('shows the dishes a product is for, and opens them', async ({ page }) => {
   await expect(recipe).toBeHidden();
   await expect(listPanel(page)).toBeVisible();
   await expect(link).toBeFocused();
+
+  // Taken off the plan there, the recipe leaves no product to return to: the focus stays in the list.
+  await page.keyboard.press('Enter');
+  await recipe.getByRole('button', { name: 'Прибрати з плану' }).press('Enter');
+  await expect(recipe.getByRole('button', { name: 'Додати в план' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(recipe).toBeHidden();
+  await expect(listPanel(page).getByRole('heading', { name: 'Список покупок' })).toBeFocused();
 });
 
 test('collapses the dishes of a product used by more than three', async ({ page }) => {
