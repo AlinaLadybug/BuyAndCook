@@ -37,12 +37,14 @@ public sealed class StubSilpoMcp : ISilpoMcp
 
     private readonly ConcurrentDictionary<string, JsonObject> _carts = new();
 
-    public Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
+    public async Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
     {
+        // Like the real server, never answer in the same turn: the page renders its progress meanwhile.
+        await Task.Yield();
         var input = JsonSerializer.SerializeToNode(arguments, JsonSerializerOptions.Web)!.AsObject();
         lock (_carts)
         {
-            return Task.FromResult(JsonSerializer.SerializeToElement(Respond(userId, tool, input)));
+            return JsonSerializer.SerializeToElement(Respond(userId, tool, input));
         }
     }
 
@@ -63,7 +65,8 @@ public sealed class StubSilpoMcp : ISilpoMcp
                     ["success"] = true,
                     ["addresses"] = new JsonArray(new JsonObject
                     {
-                        ["city"] = "Київ", ["street"] = "вулиця Тестова", ["houseNumber"] = "1", ["latitude"] = 50.45, ["longitude"] = 30.52
+                        ["city"] = "Київ", ["street"] = "вулиця Тестова", ["houseNumber"] = "1", ["latitude"] = 50.45, ["longitude"] = 30.52,
+                        ["houseNumberMatched"] = input["address"]!.GetValue<string>().Any(char.IsDigit)
                     })
                 };
             case "silpo_get_available_delivery_types":

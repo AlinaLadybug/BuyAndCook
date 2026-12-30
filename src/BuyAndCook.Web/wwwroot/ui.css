@@ -184,6 +184,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-panel-foot .ui-btn:disabled { opacity: .5; }
 
 /* Errors */
+.ui-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ui-error { padding: 12px 16px; border: 1px solid var(--error); border-radius: 8px; background: #fff; color: var(--error); font-size: 14px; }
 .ui-moved:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 12px; padding: 12px 16px; border-radius: 24px; background: var(--forest); color: var(--cream); }
 .ui .ui-moved .ui-link { color: var(--cream); }
@@ -287,7 +288,9 @@ details.ui-sources { display: block; }
 .ui-silpo-panel .ui-btn-outline:hover { background: var(--cream); }
 .ui .ui-silpo h2, .ui .ui-silpo h3 { margin: 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
 .ui .ui-silpo h3 { font-size: 20px; }
-.ui .ui-silpo .ui-btn:disabled, .ui .ui-silpo .ui-icon-btn:disabled { opacity: .5; }
+.ui .ui-silpo .ui-btn:disabled, .ui .ui-silpo .ui-btn[aria-disabled="true"], .ui .ui-silpo .ui-icon-btn:disabled { opacity: .5; }
+.ui .ui-silpo .ui-btn[aria-disabled="true"] { cursor: default; }
+.ui-silpo-message > * + * { margin-top: 8px; }
 .ui-silpo-terms { display: inline-flex; align-items: center; min-height: 44px; color: var(--forest); font-weight: 600; text-underline-offset: 4px; }
 .ui-silpo-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); }
 .ui-silpo-choice span { min-width: 0; overflow-wrap: anywhere; }
