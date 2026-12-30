@@ -56,7 +56,7 @@ createServer(async (req, res) => {
   if (route === 'POST /api/auth/register') {
     if (users.has(body.email)) return reply(400, { errors: { DuplicateUserName: ['taken'] } });
     if ((body.password ?? '').length < 6) return reply(400, { errors: { PasswordTooShort: ['short'] } });
-    users.set(body.email, { password: body.password, plan: new Set() });
+    users.set(body.email, { password: body.password, plan: new Set(), own: [] });
     return reply(200);
   }
   if (route === 'POST /api/auth/login')
@@ -65,11 +65,18 @@ createServer(async (req, res) => {
     const email = refresh.get(body.refreshToken);
     return users.has(email) ? reply(200, tokens(email)) : reply(401);
   }
-  if (route === 'GET /api/recipes')
-    return reply(200, recipes.map((r) => ({ id: r.id, name: r.name, imageUrl: r.imageUrl, ingredientCount: r.ingredients.length })));
+  // Public routes: a token, when sent, must be good, and adds the person's own recipes.
+  const bearer = req.headers.authorization?.slice(7);
+  const visitor = users.get(access.get(bearer));
+  const all = [...recipes, ...(visitor?.own ?? [])];
+  if (route === 'GET /api/recipes') {
+    if (bearer && !visitor) return reply(401);
+    return reply(200, all.map((r) => ({ id: r.id, name: r.name, imageUrl: r.imageUrl, ingredientCount: r.ingredients.length, isOwn: !!r.isOwn })));
+  }
   const detail = path.match(/^\/api\/recipes\/([^/]+)$/);
   if (detail && req.method === 'GET') {
-    const recipe = recipes.find((r) => r.id === decodeURIComponent(detail[1]));
+    if (bearer && !visitor) return reply(401);
+    const recipe = all.find((r) => r.id === decodeURIComponent(detail[1]));
     return recipe ? reply(200, recipe) : reply(404);
   }
 
@@ -77,19 +84,32 @@ createServer(async (req, res) => {
   const user = users.get(email);
   if (!user) return reply(401);
   if (route === 'DELETE /api/account') { users.delete(email); return reply(204); }
+  if (route === 'POST /api/own-recipes') {
+    if (!body.name?.trim()) return reply(400, { errors: { InvalidName: ['name is required.'] } });
+    const id = `own-${randomUUID().replaceAll('-', '')}`;
+    user.own.push({ ...body, id, imageUrl: null, isOwn: true });
+    return reply(201, { id });
+  }
+  const own = path.match(/^\/api\/own-recipes\/([^/]+)$/);
+  if (own && req.method === 'DELETE') {
+    const id = decodeURIComponent(own[1]);
+    user.own = user.own.filter((r) => r.id !== id);
+    user.plan.delete(id);
+    return reply(204);
+  }
   if (route === 'GET /api/plan') return reply(200, { recipeIds: [...user.plan] });
   const planned = path.match(/^\/api\/plan\/([^/]+)$/);
   if (planned) {
     const id = decodeURIComponent(planned[1]);
     if (req.method === 'PUT') {
-      if (!recipes.some((r) => r.id === id)) return reply(404);
+      if (!all.some((r) => r.id === id)) return reply(404);
       user.plan.add(id);
     } else user.plan.delete(id);
     return reply(204);
   }
   if (route === 'GET /api/shopping-list') {
     const items = new Map();
-    for (const r of recipes.filter((r) => user.plan.has(r.id)))
+    for (const r of all.filter((r) => user.plan.has(r.id)))
       for (const i of r.ingredients) {
         const key = `${i.name}|${i.unit}`;
         items.set(key, { ...i, quantity: i.quantity + (items.get(key)?.quantity ?? 0) });

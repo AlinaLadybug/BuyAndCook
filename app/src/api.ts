@@ -1,9 +1,10 @@
 // Client for docs/CONTRACT.md. No React Native imports, so `node --test` can load it.
+import type { NewRecipe } from './draft.ts';
 
 export type Tokens = { accessToken: string; refreshToken: string };
 export type TokenStore = { get(): Promise<Tokens | null>; set(tokens: Tokens | null): Promise<void> };
 
-export type RecipeSummary = { id: string; name: string; imageUrl: string | null; ingredientCount: number };
+export type RecipeSummary = { id: string; name: string; imageUrl: string | null; ingredientCount: number; isOwn?: boolean };
 export type Ingredient = { name: string; quantity: number; unit: string };
 export type Recipe = {
   id: string;
@@ -16,6 +17,8 @@ export type Recipe = {
   totalMinutes?: number | null;
   ingredients: Ingredient[];
   steps: string[];
+  /** Added by the person who sees it. */
+  isOwn?: boolean;
 };
 
 /** Site name for the source link; null when it is not a web address. Same rule as the web panel. */
@@ -123,18 +126,18 @@ export function createClient(options: Options) {
     return refreshing;
   }
 
-  async function authed(method: string, path: string) {
+  async function authed(method: string, path: string, body?: unknown) {
     const tokens = await store.get();
     if (!tokens) {
       onLoggedOut?.();
       throw new ApiError(401);
     }
-    let result = await send(method, path, undefined, tokens.accessToken);
+    let result = await send(method, path, body, tokens.accessToken);
     if (result.status === 401) {
       // Another request may have refreshed already.
       let next = await store.get();
       if (next?.accessToken === tokens.accessToken) next = await refresh(tokens);
-      if (next) result = await send(method, path, undefined, next.accessToken);
+      if (next) result = await send(method, path, body, next.accessToken);
       if (!next || result.status === 401) {
         await logOut();
         throw new ApiError(401);
@@ -161,7 +164,10 @@ export function createClient(options: Options) {
       await authed('DELETE', '/api/account');
       await logOut();
     },
-    recipes: async (): Promise<RecipeSummary[]> => unwrap(await send('GET', '/api/recipes')),
+    // With the token: the person's own recipes come only then.
+    recipes: async (): Promise<RecipeSummary[]> => authed('GET', '/api/recipes'),
+    addRecipe: async (recipe: NewRecipe): Promise<string> => (await authed('POST', '/api/own-recipes', recipe)).id,
+    deleteRecipe: async (recipeId: string): Promise<void> => authed('DELETE', `/api/own-recipes/${id(recipeId)}`),
     recipe: async (recipeId: string): Promise<Recipe> => authed('GET', `/api/recipes/${id(recipeId)}`),
     plan: async (): Promise<string[]> => (await authed('GET', '/api/plan')).recipeIds,
     addToPlan: async (recipeId: string): Promise<void> => authed('PUT', `/api/plan/${id(recipeId)}`),
