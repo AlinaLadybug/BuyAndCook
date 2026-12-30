@@ -655,6 +655,16 @@ public sealed class RecipePageFetcherTests : IDisposable
         Assert.Null((await FetchAsync()).Error);
     }
 
+    [Fact]
+    public async Task A_rule_cut_by_the_limit_is_not_read()
+    {
+        // The limit falls after "/b" of a rule that does not cover the page; the half line would.
+        const string start = "User-agent: *\n", cut = "\nDisallow: /b";
+        var text = start + new string('#', 512 * 1024 - start.Length - cut.Length) + cut + "orshch-old\n";
+        _server.Robots = _ => Reply.Text(text);
+        Assert.Null((await FetchAsync()).Error);
+    }
+
     // Limits
 
     [Fact]

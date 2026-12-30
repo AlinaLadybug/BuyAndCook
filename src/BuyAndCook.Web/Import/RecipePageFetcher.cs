@@ -233,8 +233,12 @@ public sealed partial class RecipePageFetcher : IDisposable
                 }
 
                 // A longer file is read up to the limit, as RFC 9309 allows.
-                var (body, _) = await ReadAsync(response.Content, MaxRobotsBytes, linked.Token);
-                return RobotsRules.Allows(Encoding.UTF8.GetString(body), page.PathAndQuery) ? null : RecipeFetchError.Robots;
+                // The line the limit cut is left out: half a "Disallow" forbids more than the whole one.
+                var (body, truncated) = await ReadAsync(response.Content, MaxRobotsBytes, linked.Token);
+                var length = truncated ? body.AsSpan().LastIndexOfAny((byte)'\n', (byte)'\r') + 1 : body.Length;
+                return RobotsRules.Allows(Encoding.UTF8.GetString(body, 0, length), page.PathAndQuery)
+                    ? null
+                    : RecipeFetchError.Robots;
             }
         }
         catch (Exception exception) when (own.IsCancellationRequested && !cancellationToken.IsCancellationRequested && !IsNotPublic(exception))
