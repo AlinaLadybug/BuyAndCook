@@ -6,6 +6,7 @@
 @inject IExternalLinkService ExternalLinkService
 @inject IMetroCartService MetroCartService
 @inject MetroApiSettings MetroApiSettings
+@inject NavigationManager Navigation
 
 <PageTitle>Metro Cart</PageTitle>
 
@@ -92,6 +93,12 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (!MetroApiSettings.Enabled)
+        {
+            Navigation.NotFound();
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(CartId) ||
             string.IsNullOrWhiteSpace(StoreId) ||
             string.IsNullOrWhiteSpace(AnonUserId))

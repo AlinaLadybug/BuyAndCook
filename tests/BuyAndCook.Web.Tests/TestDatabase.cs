@@ -1,6 +1,7 @@
 using BuyAndCook.Web.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -15,8 +16,10 @@ internal sealed class TestDatabase : IDbContextFactory<AppDbContext>, IDisposabl
 
     public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"buyandcook-{Guid.NewGuid():N}.db");
 
+    public IInterceptor[] Interceptors { get; set; } = [];
+
     public AppDbContext CreateDbContext() =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={Path}").Options);
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={Path}").AddInterceptors(Interceptors).Options);
 
     public void Dispose()
     {
