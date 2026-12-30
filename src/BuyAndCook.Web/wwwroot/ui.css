@@ -389,7 +389,14 @@ details.ui-sources { display: block; }
 .ui-silpo-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); }
 .ui-silpo-choice span { min-width: 0; overflow-wrap: anywhere; }
 .ui-silpo-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.ui-silpo-form > .ui-label, .ui-silpo-form > .ui-input { flex: 1 1 200px; }
+.ui-silpo-form > .ui-label, .ui-silpo-form > .ui-input, .ui-silpo-form > .ui-suggest { flex: 1 1 200px; }
+/* Address suggestions lie over the page: a list in the flow would shift it when it closes. */
+.ui-suggest { position: relative; min-width: 0; }
+.ui-suggest-list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: min(336px, 40vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.ui-suggest-title { padding: 10px 16px 6px; }
+.ui-suggest-option { display: flex; align-items: center; min-height: 44px; padding: 6px 16px; cursor: pointer; }
+.ui-suggest-option:hover, .ui-suggest-option[aria-selected="true"] { background: var(--sage); }
+.ui-suggest-option[aria-selected="true"] { outline: 3px solid var(--forest); outline-offset: -3px; }
 .ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; font-size: 16px; color: var(--ink); }
 .ui-silpo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0 4px; border-bottom: 1px solid rgba(14, 21, 14, .12); overflow-wrap: anywhere; }
 .ui-silpo-row > * { flex: 0 0 100%; min-width: 0; }
