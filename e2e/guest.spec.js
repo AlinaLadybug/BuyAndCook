@@ -315,14 +315,14 @@ test('the cookie of a deleted account gets no steps', async ({ page, request }) 
 test('guest "Список" leads to sign-in and back', async ({ page }) => {
   await openHome(page);
   await page.getByRole('button', { name: 'Список', exact: true }).click();
-  await expect(page).toHaveURL(/\/login\?returnUrl=%2F$/);
+  await expect(page).toHaveURL(/\/login\?returnUrl=%2F%3Flist%3D1$/);
 
   await signUp(page);
-  await expect(page).toHaveURL((url) => url.pathname === '/');
+  await expect(page.getByRole('dialog', { name: 'Список покупок' })).toContainText('Додай страву');
+  await expect(page).toHaveURL((url) => url.pathname === '/' && url.search === '');
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Вийти' })).toBeVisible();
   await expect(page.getByTestId('plan-bar')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Список', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Додай страву');
 });
 
 // DESIGN.md: no sideways scrolling, targets from 44px.

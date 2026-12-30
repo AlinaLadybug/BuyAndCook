@@ -210,6 +210,8 @@
                     }
                 }
             }
+
+            <HelpFooter />
         </div>
     </main>
 
@@ -356,7 +358,7 @@
                                     <li @key="recipe.Id">
                                         <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
                                         <span>@recipe.Name</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="() => RemoveDishAsync(recipe.Id)">
+                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="press => RemoveDishAsync(recipe.Id, press)">
                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                                         </button>
                                     </li>
@@ -371,7 +373,7 @@
                                 {
                                     <li @key="day.Key">
                                         <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => _recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="() => RemoveDayAsync(day.Key)">
+                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="press => RemoveDayAsync(day.Key, press)">
                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                                         </button>
                                     </li>
@@ -490,7 +492,7 @@
 
 @code {
     private const int PageSize = 24;
-    private const string ListLoginUrl = "/login?returnUrl=%2F";
+    private const string ListLoginUrl = "/login?returnUrl=%2F%3Flist%3D1";
     private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
     private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
 
@@ -545,6 +547,7 @@
     private string? _userId; // null for a guest
     private bool _loadFailed;
     private IJSObjectReference? _module;
+    private bool _left; // the page was left
     private ElementReference _recipeDialog;
     private ElementReference _listDialog;
     private ElementReference _listTitle;
@@ -736,8 +739,25 @@
         _toggled = null;
     }
 
-    // Opens or closes the recipe panel to match the address; an unknown id leaves the address.
+    // Runs after the first render, the end of loading and a navigation: the page may be left by then.
     private async Task ShowRecipeFromAddressAsync()
+    {
+        try
+        {
+            await MatchPanelsToAddressAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The page was left meanwhile: the module is gone.
+        }
+        catch (JSException) when (_left)
+        {
+            // Left before the module was imported: the panels are gone.
+        }
+    }
+
+    // Opens or closes the recipe panel to match the address; an unknown id leaves the address.
+    private async Task MatchPanelsToAddressAsync()
     {
         // Not ready yet: the first render or the end of loading calls this again.
         if (_module == null || _recipes == null)
@@ -821,6 +841,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        _left = true;
         NavigationManager.LocationChanged -= OnLocationChanged;
         if (_module == null)
         {
@@ -962,8 +983,14 @@
     }
 
     // A press in the list panel: the pressed button goes at once.
-    private async Task RemoveDishAsync(string id)
+    private async Task RemoveDishAsync(string id, MouseEventArgs press)
     {
+        // The second click of a double click lands on the row that moved up, or puts this dish back.
+        if (press.Detail > 1 || !_selectedIds.Contains(id))
+        {
+            return;
+        }
+
         var removal = ToggleRecipeAsync(id);
         await _listTitle.FocusAsync();
         await removal;
@@ -1025,9 +1052,10 @@
     }
 
     // The row goes only after the store has accepted the removal.
-    private async Task RemoveDayAsync(DateOnly date)
+    private async Task RemoveDayAsync(DateOnly date, MouseEventArgs press)
     {
-        if (!_removingDays.Add(date))
+        // The second click of a double click lands on the row that moved up.
+        if (press.Detail > 1 || !_removingDays.Add(date))
         {
             return;
         }

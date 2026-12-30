@@ -127,7 +127,7 @@
                                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
                                                         </button>
                                                         <button type="button" class="ui-icon-btn ui-remove" disabled="@(!_isInteractive)"
-                                                                aria-label="@($"Прибрати: {about}")" @onclick="() => RemoveAsync(entry)">
+                                                                aria-label="@($"Прибрати: {about}")" @onclick="press => RemoveAsync(entry, press)">
                                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></svg>
                                                         </button>
                                                     </div>
@@ -143,6 +143,8 @@
                     }
                 </div>
             }
+
+            <HelpFooter />
         </div>
     </main>
 
@@ -287,6 +289,7 @@
     private int _load; // counts the week loads: only the latest one may show its result
 
     private IJSObjectReference? _module;
+    private bool _left; // the page was left
     private ElementReference _dialog;
     private readonly ElementReference[] _daySections = new ElementReference[7];
     private readonly Dictionary<(DateOnly, Meal), ElementReference> _addButtons = new();
@@ -334,6 +337,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        _left = true;
         if (_module == null)
         {
             return;
@@ -380,7 +384,7 @@
         return (entries.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList(), listDays);
     }
 
-    private async Task ReloadAfterFailureAsync()
+    private async Task ReloadWeekAsync()
     {
         var load = _load;
         try
@@ -417,7 +421,7 @@
         {
             Logger.LogError(ex, "Calendar change failed");
             _error = error;
-            await ReloadAfterFailureAsync();
+            await ReloadWeekAsync();
             return false;
         }
         finally
@@ -448,7 +452,7 @@
                 // Never an insert: the dish may have been removed in another tab or through the API.
                 if (!await UserData.UpdateCalendarServingsAsync(_userId, entry.Date, entry.Meal, entry.RecipeId, next))
                 {
-                    await ReloadAfterFailureAsync();
+                    await ReloadWeekAsync();
                     _error = "Страву вже прибрано.";
                     await FocusAddAsync(entry);
                     break;
@@ -469,23 +473,25 @@
         }
     }
 
-    private async Task RemoveAsync(CalendarEntry entry)
+    private async Task RemoveAsync(CalendarEntry entry, MouseEventArgs press)
     {
+        // The second click of a double click lands on the dish that moved up.
+        if (press.Detail > 1)
+        {
+            return;
+        }
+
         if (await ChangeAsync(entry, () => UserData.RemoveCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId), "Не вдалося прибрати страву."))
         {
             _entries?.RemoveAll(other => SameDish(other, entry));
-            // The store takes a day without dishes off the list.
-            if (_entries?.Any(other => other.Date == entry.Date) == false)
-            {
-                _listDays.Remove(entry.Date);
-            }
-
             if (_added?.Date == entry.Date)
             {
                 _added = null;
             }
 
             await FocusAddAsync(entry);
+            // Whether the day is still listed: another device may have changed it, so it is not guessed.
+            await ReloadWeekAsync();
         }
     }
 
@@ -494,7 +500,7 @@
     {
         if (_addButtons.TryGetValue((entry.Date, entry.Meal), out var add) && entry.Date >= _monday && entry.Date <= _monday.AddDays(6))
         {
-            await add.FocusAsync();
+            await UnlessLeftAsync(() => add.FocusAsync());
         }
     }
 
@@ -540,11 +546,11 @@
                 else
                 {
                     _error = "У цьому дні вже немає страв.";
-                    await ReloadAfterFailureAsync();
+                    await ReloadWeekAsync();
                     // The pressed button is gone with the last dish: the focus goes to the day.
                     if (_entries?.Any(entry => entry.Date == day) == false && day >= _monday && day <= _monday.AddDays(6))
                     {
-                        await _daySections[day.DayNumber - _monday.DayNumber].FocusAsync();
+                        await UnlessLeftAsync(() => _daySections[day.DayNumber - _monday.DayNumber].FocusAsync());
                     }
                 }
             }
@@ -553,7 +559,7 @@
         {
             Logger.LogError(ex, "List day change failed");
             _error = add ? "Не вдалося додати день у список." : "Не вдалося прибрати день зі списку.";
-            await ReloadAfterFailureAsync();
+            await ReloadWeekAsync();
         }
         finally
         {
@@ -631,15 +637,17 @@
 
             if (opening == _opening)
             {
-                await _module!.InvokeVoidAsync("close", _dialog);
+                await UnlessLeftAsync(() => _module!.InvokeVoidAsync("close", _dialog));
             }
         }
         catch (Exception ex)
         {
             Logger.LogError(ex, "Calendar add failed");
-            await ReloadAfterFailureAsync();
+            await ReloadWeekAsync();
             // The alert goes where the user can see it.
-            if (opening == _opening && await _module!.InvokeAsync<bool>("isOpen", _dialog))
+            var open = false;
+            await UnlessLeftAsync(async () => open = await _module!.InvokeAsync<bool>("isOpen", _dialog));
+            if (opening == _opening && open)
             {
                 _addError = "Не вдалося додати страву. Спробуй ще раз.";
             }
@@ -651,6 +659,21 @@
         finally
         {
             _adding = false;
+        }
+    }
+
+    // For a JS call after a wait: the page may be left by then, with the module or the element gone.
+    private async Task UnlessLeftAsync(Func<ValueTask> call)
+    {
+        try
+        {
+            await call();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (JSException) when (_left)
+        {
         }
     }
 

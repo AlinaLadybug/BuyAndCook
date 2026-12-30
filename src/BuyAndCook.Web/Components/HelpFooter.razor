@@ -1,0 +1,8 @@
+<footer class="ui-footer">
+    <a class="ui-link" href="/help" target="@Target" aria-current="@(Current ? "page" : null)">Допомога</a>
+</footer>
+
+@code {
+    [Parameter] public string? Target { get; set; }
+    [Parameter] public bool Current { get; set; }
+}

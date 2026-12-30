@@ -159,4 +159,13 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await open.click();
   await expect(listDays(page)).toHaveText(['Середа, 30 грудня: Сирники, Грецький салат']);
   await expect(product(page, 'Яйце')).toContainText('1 шт');
+
+  // Taken off the list on another device: removing a dish here does not claim that the day is still listed.
+  await page.goto(week);
+  await ready(page);
+  await expect(listedDay(page, wednesday)).toBeVisible();
+  expect((await request.delete('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+  await page.getByRole('button', { name: `Прибрати: Сирники, сніданок, ${wednesday}` }).click();
+  await expect(addDay(page, wednesday)).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: `Додати: сніданок, ${wednesday}` })).toBeFocused();
 });
