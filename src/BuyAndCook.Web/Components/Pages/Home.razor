@@ -112,6 +112,10 @@
                 </div>
             </div>
             <MenusLink />
+            @if (_userId != null)
+            {
+                <a class="ui-link ui-menus-link" href="/recipes/new" target="_top">Додати свій рецепт</a>
+            }
 
             @if (_loadFailed)
             {
@@ -224,6 +228,10 @@
                                 </button>
                                 <p class="ui-muted">
                                     <span class="ui-card-meta">
+                                        @if (recipe.IsOwn)
+                                        {
+                                            <span class="ui-own">Мій&nbsp;·&nbsp;</span>
+                                        }
                                         <span>@Plural(recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</span>
                                         @if (recipe.TotalMinutes is > 0)
                                         {
@@ -269,6 +277,8 @@
     {
         <div class="ui-toast ui-error" role="alert">@_mealPlanError</div>
     }
+    @* Always on the page, so a screen reader announces it. *@
+    <div class="ui-toast ui-moved" role="status">@_deleted</div>
 
     @if (_toBuy.Count > 0)
     {
@@ -318,6 +328,10 @@
                     }
                     <div class="ui-panel-body">
                         <h2 id="ui-recipe-title" class="ui-panel-title @(string.IsNullOrWhiteSpace(active.ImageUrl) ? "ui-clear-close" : "")">@active.Name</h2>
+                        @if (active.IsOwn)
+                        {
+                            <p class="ui-muted ui-noprint" role="status">@_added</p>
+                        }
                         @if (!string.IsNullOrWhiteSpace(active.Author))
                         {
                             <p class="ui-muted">Автор: <a class="ui-link ui-author-link" href="@AuthorUrl(active.Author)" aria-label="@active.Author, усі рецепти автора">@active.Author</a></p>
@@ -394,7 +408,7 @@
                                 </div>
                                 if (changed)
                                 {
-                                    <p class="ui-muted ui-noprint">У плані, календарі та списку покупок кількість лишається як у рецепті.</p>
+                                    <p class="ui-muted ui-noprint">Ці порції лише для перегляду рецепта. Порції для списку покупок задаються в календарі.</p>
                                 }
                                 <p class="ui-print-only">Порції: @chosen</p>
                             }
@@ -442,6 +456,17 @@
                         {
                             <a class="ui-link ui-noprint" href="@active.SourceUrl" target="_blank" rel="noopener" aria-label="Рецепт на @SourceName(active.SourceUrl), відкриється в новій вкладці">Рецепт на @SourceName(active.SourceUrl)</a>
                             <p class="ui-print-only">Джерело: @active.SourceUrl</p>
+                        }
+                        @if (active.IsOwn)
+                        {
+                            @* Next to the button: the top of a long recipe is out of view. *@
+                            @if (_deleteError.Length > 0)
+                            {
+                                <div class="ui-error ui-noprint" role="alert">@_deleteError</div>
+                            }
+                            <div class="ui-actions">
+                                <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="() => DeleteRecipeAsync(active)">Видалити рецепт</button>
+                            </div>
                         }
                     </div>
                 }
@@ -504,7 +529,7 @@
                         }
                         else
                         {
-                            <ProductList @ref="_products" UserId="@_userId" Lines="_listLines" Sources="Sources" Module="_module" />
+                            <ProductList @ref="_products" UserId="@_userId" Lines="_listLines" Note="@_wholeNote" Sources="Sources" Module="_module" />
                         }
                     }
 
@@ -620,7 +645,6 @@
     private string? _categoryParameter; // the "category" parameter as it came in the address
     private ElementReference _authorTitle;
     private ElementReference _allAuthors;
-    private ElementReference _heading;
     private ElementReference _timeSelect;
     private ElementReference _anyTime;
     private int _shown = PageSize;
@@ -631,6 +655,7 @@
     private readonly HashSet<string> _selectedIds = new();
     private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
     private List<Recipe> _toBuy = new(); // with repetitions
+    private string _wholeNote = "";
     private readonly HashSet<DateOnly> _removingDays = new();
     private readonly List<string> _writing = new(); // plan changes not yet stored
     private HashSet<string>? _toggled; // not null while the list is read again: what a stale answer must not undo
@@ -660,6 +685,12 @@
     private ElementReference _listDialog;
     private ElementReference _listTitle;
     private ElementReference _finder;
+    private ElementReference _heading;
+    private bool _justAdded; // the "added" parameter of the address
+    private string _added = string.Empty; // said in the panel of a new recipe
+    private string _deleted = string.Empty;
+    private bool _deleting;
+    private string _deleteError = string.Empty;
     private ElementReference _grid;
     private int? _focusCard; // the first card added by "Показати ще"
     private ProductList? _products;
@@ -704,6 +735,7 @@
         _query = parameters.TryGetValue("q", out var q) ? q.ToString() : string.Empty;
         _recipeId = parameters.TryGetValue("recipe", out var recipe) ? recipe.ToString() : null;
         _openList = parameters.ContainsKey("list");
+        _justAdded = parameters.ContainsKey("added");
         _timeParameter = parameters.TryGetValue("time", out var time) ? time.ToString() : null;
         _time = ParseTime(_timeParameter);
         _categoryParameter = parameters.TryGetValue("category", out var key) ? key.ToString() : null;
@@ -756,7 +788,8 @@
             ["time"] = TimeLimit,
             ["category"] = _category.Key,
             ["author"] = _author,
-            ["list"] = null
+            ["list"] = null,
+            ["added"] = null
         });
         try
         {
@@ -962,7 +995,16 @@
 
         if (_recipes.Find(recipe => recipe.Id == _recipeId) is { } found)
         {
+            var justAdded = _justAdded && found.IsOwn;
+            _justAdded = false;
             await OpenRecipeAsync(found);
+            if (justAdded)
+            {
+                // After the panel is open: a status is announced when its text appears.
+                _added = "Рецепт збережено";
+                StateHasChanged();
+            }
+
             return;
         }
 
@@ -1079,7 +1121,9 @@
 
     private List<Recipe> Filtered()
     {
-        return _recipes!.Where(r => _category.Matches(r) && Matches(r, _query, TimeLimit, _author)).ToList();
+        var found = _recipes!.Where(r => _category.Matches(r) && Matches(r, _query, TimeLimit, _author)).ToList();
+        // Own recipes first, the newest at the top; they come from the store oldest first.
+        return [.. found.Where(r => r.IsOwn).Reverse(), .. found.Where(r => !r.IsOwn)];
     }
 
     // The search, the time limit and the author together. A recipe without a stated time passes no limit.
@@ -1182,10 +1226,81 @@
         _activeRecipe = recipe;
         _servings = null;
         _recipeId = recipe.Id;
+        _added = _deleted = _deleteError = string.Empty;
         // The content must be on the page before the dialog opens and takes the focus.
         StateHasChanged();
         await _module!.InvokeVoidAsync("open", _recipeDialog);
         await WriteAddressAsync();
+    }
+
+    // Own recipes only. The plan, saved and calendar rows go with it in the store.
+    private async Task DeleteRecipeAsync(Recipe recipe)
+    {
+        if (_deleting || _userId == null || _recipes == null)
+        {
+            return;
+        }
+
+        _deleting = true;
+        _deleteError = string.Empty;
+        try
+        {
+            var question = $"Видалити «{recipe.Name}»? Рецепт зникне також із плану, календаря та збережених. Повернути його не вийде.";
+            // No time limit: the person may think longer than a minute.
+            if (!await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, [question]))
+            {
+                return;
+            }
+
+            try
+            {
+                await UserData.DeleteOwnRecipeAsync(_userId, recipe.Id);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Own recipe deleting failed");
+                _deleteError = "Не вдалося видалити рецепт. Спробуй ще раз.";
+                return;
+            }
+
+            _recipes.RemoveAll(found => found.Id == recipe.Id);
+            _selectedIds.Remove(recipe.Id);
+            _savedIds?.Remove(recipe.Id);
+            _listDays.RemoveAll(entry => entry.RecipeId == recipe.Id);
+            _categories = CategoryTable.Where(category => _recipes.Any(category.Matches)).ToList();
+            if (!_categories.Contains(_category))
+            {
+                _category = AllCategory;
+            }
+
+            _hasTimes = _recipes.Any(found => found.TotalMinutes is > 0);
+            _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
+            GenerateShoppingList();
+            _activeRecipe = null;
+            _recipeId = null;
+            await _module!.InvokeVoidAsync("close", _recipeDialog);
+            _deleted = "Рецепт видалено";
+            // The button and the card that opened the panel are gone.
+            await _heading.FocusAsync(preventScroll: true);
+            await WriteAddressAsync();
+            await ForgetTicksOfRemovedAsync();
+            _ = HideDeletedAsync();
+        }
+        finally
+        {
+            _deleting = false;
+        }
+    }
+
+    // The message lies over the page: it goes by itself.
+    private async Task HideDeletedAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        if (!_left)
+        {
+            _deleted = string.Empty;
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     private async Task AsWrittenAsync()
@@ -1407,8 +1522,10 @@
             return;
         }
 
-        _toBuy = new ToBuy(_selectedIds, _listDays).Of(_recipes);
-        _listLines = ShoppingListGenerator.GenerateWithSources(_toBuy);
+        var toBuy = new ToBuy(_selectedIds, _listDays);
+        _toBuy = toBuy.Of(_recipes);
+        _wholeNote = toBuy.WholeRecipesNote(_recipes);
+        _listLines = ShoppingListGenerator.GenerateWithSources(toBuy.Dishes(_recipes));
         _shoppingList = _listLines.Select(line => line.Item).ToList();
         _metroCart = null;
         _metroCartError = string.Empty;
@@ -1439,9 +1556,16 @@
     </text>;
 
     // 0 means the amount is unknown: show only the unit.
-    public static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
-        ? ingredient.Unit
-        : $"{ingredient.Quantity.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
+    public static string Amount(Ingredient ingredient)
+    {
+        if (ingredient.Quantity <= 0)
+        {
+            return ingredient.Unit;
+        }
+
+        var (mark, shown) = ServingsScale.Show((decimal)ingredient.Quantity);
+        return $"{mark}{shown.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
+    }
 
     private static string Plural(int count, string one, string few, string many)
     {

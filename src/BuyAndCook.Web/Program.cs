@@ -18,7 +18,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents();
+    .AddInteractiveServerComponents()
+    // A field's event carries its text twice: the default 32 KB drops the connection on a long paste.
+    .AddHubOptions(options => options.MaximumReceiveMessageSize = 128 * 1024);
 
 builder.Services.AddSingleton<IRecipeDataSource, WebRecipeDataSource>();
 builder.Services.AddSingleton<RecipeDataService>();

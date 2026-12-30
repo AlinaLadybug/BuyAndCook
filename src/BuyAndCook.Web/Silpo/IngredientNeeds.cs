@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
 
 namespace BuyAndCook.Web.Silpo;
@@ -133,7 +134,9 @@ public static class IngredientNeeds
                     rule,
                     rule.Key,
                     string.Join(" + ", group.Select(entry => FormatAmount(entry.item))),
-                    group.Key.known ? group.Sum(entry => entry.amount) : null,
+                    // A scaled third is 1.666666666667 pieces: without the rounding 200 g would read as a bit more
+                    // and take one more step or pack.
+                    group.Key.known ? Math.Round(group.Sum(entry => entry.amount!.Value), 6) : null,
                     group.Key.pieces);
             })
             .ToList();
@@ -190,6 +193,14 @@ public static class IngredientNeeds
         };
     }
 
-    private static string FormatAmount(Ingredient item) =>
-        item.Quantity <= 0 ? item.Unit : $"{item.Quantity.ToString("0.##", CultureInfo.GetCultureInfo("uk-UA"))} {item.Unit}".Trim();
+    private static string FormatAmount(Ingredient item)
+    {
+        if (item.Quantity <= 0)
+        {
+            return item.Unit;
+        }
+
+        var (mark, shown) = ServingsScale.Show((decimal)item.Quantity);
+        return $"{mark}{shown.ToString("0.##", CultureInfo.GetCultureInfo("uk-UA"))} {item.Unit}".Trim();
+    }
 }

@@ -336,6 +336,21 @@ test.describe('a name with signs of an address', () => {
     });
   }
 
+  test('an own recipe is found by its author link too', async ({ page }) => {
+    await page.goto(`${url}/login`);
+    await signUp(page);
+    await page.goto(`${url}/recipes/new`);
+    const own = 'Тестова своя каша';
+    await page.getByRole('textbox', { name: 'Назва рецепта', exact: true }).fill(own);
+    await page.getByRole('textbox', { name: 'Автор', exact: true }).fill(name);
+    await page.getByRole('combobox', { name: 'Інгредієнт 1: назва', exact: true }).fill('олія');
+    await page.getByRole('button', { name: 'Зберегти рецепт' }).click();
+    const dialog = page.getByRole('dialog', { name: own });
+    await dialog.getByRole('link', { name: `${name}, усі рецепти автора` }).click();
+    // Own recipes first.
+    await expect(cardNames(page)).toHaveText([own, dish, second]);
+  });
+
   test('the link shows all of them whatever was chosen; Back brings the choice back', async ({ page }) => {
     const time = page.getByRole('combobox', { name: 'Час' });
     const category = (label) => page.getByRole('button', { name: label, exact: true });
