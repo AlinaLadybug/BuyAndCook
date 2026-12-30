@@ -85,20 +85,23 @@ test('a changed cart is said next to the add button', async ({ page }) => {
 
 test('progress is shown next to the pressed button, which keeps the focus', async ({ page }) => {
   await openSilpo(page);
-  await chooseDelivery(page);
-  // The stub answers quickly: keep what appeared after the press.
+  // A quick answer can reach the browser in one frame with the progress, which is then gone before anyone can look.
+  await chooseDelivery(page, 'Київ, Тестова, 1 повільно');
+  // Gone again once the cart is written: keep what appeared after the press.
   await page.evaluate(() => {
     window.seen = [];
     new MutationObserver(() => {
       const message = document.querySelector('[data-testid="silpo-message"]');
       const button = [...document.querySelectorAll('button')].find((item) => item.textContent === 'Додати в кошик');
-      if (message && button) window.seen.push({ focused: document.activeElement === button, text: message.textContent.trim(), gap: message.getBoundingClientRect().top - button.getBoundingClientRect().bottom, bottom: message.getBoundingClientRect().bottom });
+      const announced = [...document.querySelectorAll('[role="alert"], [role="status"]')].filter((item) => item.textContent.trim() === message?.textContent.trim()).length;
+      if (message && button) window.seen.push({ announced, focused: document.activeElement === button, text: message.textContent.trim(), gap: message.getBoundingClientRect().top - button.getBoundingClientRect().bottom, bottom: message.getBoundingClientRect().bottom });
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
   await add(page).click();
   await expect(page.getByTestId('silpo-result')).toContainText('Готово');
   const [first] = await page.evaluate(() => window.seen);
   expect(first.text).toBe('Додаю в кошик…');
+  expect(first.announced).toBe(1);
   expect(first.focused).toBe(true);
   expect(first.gap).toBeGreaterThanOrEqual(0);
   expect(first.gap).toBeLessThanOrEqual(24);
