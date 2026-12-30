@@ -322,7 +322,7 @@
                             </button>
                         </div>
                         @* Home.razor.js does both presses itself: Safari shares and copies only inside the click. *@
-                        <div class="ui-share ui-noprint" @key="active.Id">
+                        <div class="ui-share ui-noprint" @key="_opening">
                             @{ var link = RecipeLink(active.Id); }
                             <div class="ui-actions">
                                 <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-share data-title="@active.Name" data-url="@link">Поділитися</button>
@@ -355,8 +355,8 @@
                             if (written > 0)
                             {
                                 var most = Math.Max(20, written);
-                                @* A new status region for each recipe: opening one announces nothing. *@
-                                <div class="ui-actions ui-portions" @key="@($"portions-{active.Id}")">
+                                @* A new status region for each opening: opening a recipe announces nothing. *@
+                                <div class="ui-actions ui-portions" @key="@($"portions-{_opening}")">
                                     <div class="ui-stepper" role="group" aria-label="Порції">
                                         <button type="button" class="ui-icon-btn" @ref="_fewer" aria-label="Менше порцій" aria-disabled="@(chosen <= 1 ? "true" : null)"
                                                 @onclick="() => _servings = Math.Max(1, (_servings ?? written) - 1)">
