@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, signUp } = require('./account');
 
 const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
 const footerLink = (page) => page.locator('.ui-footer').getByRole('link', { name: 'Допомога' });
@@ -44,7 +44,16 @@ test('a guest reaches the help from the home page', async ({ page }) => {
   await footerLink(page).click();
   await expect(heading(page)).toBeVisible();
   await help(page).getByRole('link', { name: 'Відкрити список' }).click();
-  await expect(page).toHaveURL(/\/login\?returnUrl=%2F$/);
+  await expect(page).toHaveURL(/\/login\?returnUrl=%2F%3Flist%3D1$/);
+  // "Browse without signing in" leads to the recipes and opens nothing for a guest.
+  await page.getByRole('link', { name: 'Переглянути рецепти без входу' }).click();
+  await ready(page);
+  await expect(page.getByTestId('recipe-card').first()).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goBack();
+  await signUp(page);
+  await expect(page.getByRole('dialog', { name: 'Список покупок' })).toBeVisible();
+  await page.context().clearCookies();
   await page.goto('/help');
   await help(page).getByRole('link', { name: 'Увійти або зареєструватися' }).click();
   await expect(page).toHaveURL(/\/login\?returnUrl=%2Fhelp$/);

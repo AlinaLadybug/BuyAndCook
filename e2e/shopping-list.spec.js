@@ -84,14 +84,21 @@ test('collapses the dishes of a product used by more than three', async ({ page 
   await expect(salt.locator('details')).toHaveAttribute('open', '');
   await expect(salt.getByRole('button', { name: 'Плов' })).toBeVisible();
 
-  // A double click removes the dish; the second click must not put it back.
+  // A real double press: by the second click the next row is under the cursor, and it must stay.
   const dishes = page.getByTestId('plan-dishes').getByRole('listitem');
   await expect(dishes).toHaveCount(4);
-  await listPanel(page).getByRole('button', { name: /^Прибрати: Борщ/ }).dblclick();
-  await expect(dishes.filter({ hasText: 'Борщ' })).toHaveCount(0);
+  const box = await dishes.first().getByRole('button', { name: /^Прибрати: / }).boundingBox();
+  const point = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.click(...point);
+  await page.waitForTimeout(150);
+  // Down and up alone: mouse.click with a clickCount of 2 would press twice more.
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(500);
+  await expect(dishes).toHaveCount(3);
   await page.reload();
   await ready(page);
   await page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' }).click();
   await expect(listPanel(page)).toBeVisible();
-  await expect(dishes.filter({ hasText: 'Борщ' })).toHaveCount(0);
+  await expect(dishes).toHaveCount(3);
 });
