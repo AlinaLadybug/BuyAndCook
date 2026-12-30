@@ -22,6 +22,14 @@
     {
         <div class="ui-error" role="alert">Не вдалося зберегти позначку. Спробуй ще раз.</div>
     }
+    @if (Lines.Count > 0)
+    {
+        @* Not disabled while it runs: that would drop the keyboard focus. *@
+        <div class="ui-actions">
+            <button type="button" class="ui-btn ui-btn-outline ui-btn-small" disabled="@(_ticks == null || _readFailed)"
+                    @onclick="ToggleAllAsync">@(AllTicked ? "Зняти всі позначки" : "Позначити все купленим")</button>
+        </div>
+    }
     @if (Note != "")
     {
         <p class="ui-muted ui-list-note">@Note</p>
@@ -85,7 +93,8 @@
     private bool _readFailed;
     private bool _writeFailed;
     private int _reads;
-    private readonly HashSet<(string Product, string Unit)> _writing = new();
+    private readonly Dictionary<(string Product, string Unit), Task<bool>> _writing = new(); // true: stored
+    private bool _writingAll;
     private readonly HashSet<(string Product, string Unit)> _written = new(); // stored since the last read began
     private bool _double; // the last press was the second of a double click
     private bool _grouped = true;
@@ -167,27 +176,70 @@
         // The second click of a double click must not undo the first.
         var second = _double;
         _double = false;
-        if (second || _ticks == null || !_writing.Add(key))
+        if (second || _ticks == null || _writing.ContainsKey(key))
         {
             return;
         }
 
-        var tick = !IsTicked(item);
         _writeFailed = false;
+        await WriteAsync(item, !IsTicked(item));
+    }
+
+    private async Task ToggleAllAsync(MouseEventArgs press)
+    {
+        // The second click of a double click, or a press while this runs, must not undo the first.
+        if (press.Detail > 1 || _writingAll || _ticks == null || _readFailed)
+        {
+            return;
+        }
+
+        var tick = !AllTicked;
+        _writingAll = true;
+        _writeFailed = false;
+        foreach (var item in Lines.Select(line => line.Item).ToList())
+        {
+            var stored = true;
+            // A line being written is waited for: only then is it known whether it still differs.
+            while (stored && _writing.TryGetValue(ShoppingListGenerator.KeyOf(item), out var earlier))
+            {
+                stored = await earlier;
+            }
+
+            if (stored && IsTicked(item) != tick)
+            {
+                stored = await WriteAsync(item, tick);
+            }
+
+            if (!stored)
+            {
+                break;
+            }
+        }
+
+        _writingAll = false;
+    }
+
+    private async Task<bool> WriteAsync(Ingredient item, bool tick)
+    {
+        var key = ShoppingListGenerator.KeyOf(item);
+        var done = new TaskCompletionSource<bool>();
+        _writing.Add(key, done.Task);
+        var stored = false;
         try
         {
             if (tick)
             {
                 await UserData.SetTickAsync(UserId, item);
-                _ticks[key] = ShoppingListGenerator.BaseQuantityOf(item);
+                _ticks![key] = ShoppingListGenerator.BaseQuantityOf(item);
             }
             else
             {
                 await UserData.RemoveTickAsync(UserId, key);
-                _ticks.Remove(key);
+                _ticks!.Remove(key);
             }
 
             _written.Add(key);
+            stored = true;
         }
         catch (Exception ex)
         {
@@ -197,7 +249,11 @@
         }
 
         _writing.Remove(key);
+        done.SetResult(stored);
+        return stored;
     }
+
+    private bool AllTicked => Lines.All(line => IsTicked(line.Item));
 
     private bool IsTicked(Ingredient item) => _ticks != null && UserStore.IsTicked(_ticks, item);
 

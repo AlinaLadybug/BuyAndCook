@@ -82,6 +82,50 @@ test('ticks a product off, keeps it, and opens it again when more is needed', as
   await expect(tick(page, 'Морква')).not.toBeChecked();
 });
 
+test('ticks the whole list and unticks it with one button', async ({ page }) => {
+  await register(page);
+  await add(page, 'Борщ');
+  await openList(page);
+  const count = await products(page).count();
+  const boxes = list(page).getByRole('checkbox');
+  const checked = list(page).locator('input:checked');
+  const all = view(page, 'Позначити все купленим');
+  const none = view(page, 'Зняти всі позначки');
+
+  await tick(page, 'Морква').click();
+  await expect(tick(page, 'Морква')).toBeChecked();
+  await all.click();
+  await expect(checked).toHaveCount(count);
+  await expect(left(page)).toHaveText(`Лишилося 0 з ${count}`);
+  await expect(none).toBeFocused();
+
+  await reopen(page);
+  await expect(checked).toHaveCount(count);
+  await none.press('Enter');
+  await expect(checked).toHaveCount(0);
+  await expect(left(page)).toHaveText(`Лишилося ${count} з ${count}`);
+  await expect(all).toBeFocused();
+
+  await reopen(page);
+  await expect(boxes).toHaveCount(count);
+  await expect(checked).toHaveCount(0);
+  await all.dblclick();
+  await expect(none).toBeVisible();
+  // Time for a second run, were there one.
+  await page.waitForTimeout(1000);
+  await expect(checked).toHaveCount(count);
+  await reopen(page);
+  await expect(checked).toHaveCount(count);
+
+  await view(page, 'За порядком').click();
+  await none.click();
+  await expect(checked).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const area of [page.locator('html'), listPanel(page).locator('.ui-panel-scroll')]) {
+    expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+});
+
 // The cleanup follows the removal and shows nothing when it is done.
 const cleanedUp = (page) => page.waitForTimeout(1000);
 
@@ -302,7 +346,7 @@ test('prints the list and nothing else, over several pages when long', async ({ 
   for (const shown of ['Список покупок', 'Овочі та фрукти', 'Морква', 'Цибуля']) {
     expect(text).toContain(shown);
   }
-  for (const hidden of ['Що готуємо', 'Страва дня', 'Сирники', 'Скопіювати', 'За групами', 'Лишилося', 'Сільпо', 'Борщ', 'Допомога']) {
+  for (const hidden of ['Що готуємо', 'Страва дня', 'Сирники', 'Скопіювати', 'За групами', 'Лишилося', 'Позначити все купленим', 'Сільпо', 'Борщ', 'Допомога']) {
     expect(text).not.toContain(hidden);
   }
   // The box is drawn on paper: empty, or ticked.
