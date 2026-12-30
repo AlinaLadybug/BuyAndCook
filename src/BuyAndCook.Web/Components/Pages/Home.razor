@@ -144,7 +144,7 @@
                     {
                         <label class="ui-time">
                             Час
-                            <select class="ui-input" @ref="_timeSelect" value="@TimeLimit?.ToString()" disabled="@(!_isInteractive)" @onchange="e => SelectTimeAsync(e.Value)">
+                            <select class="ui-input" @ref="_timeSelect" disabled="@(!_isInteractive)" @bind:get="TimeLimit?.ToString() ?? string.Empty" @bind:set="SelectTimeAsync">
                                 <option value="">будь-який</option>
                                 @foreach (var limit in TimeLimits)
                                 {
@@ -157,10 +157,9 @@
 
                 var found = Filtered();
                 var noMatch = found.Count == 0 && (_query.Trim().Length > 0 || TimeLimit != null);
-                @if (TimeLimit != null && _recipes.Any(r => r.TotalMinutes is not > 0 && _category.Matches(r) && Matches(r, _query, null)))
-                {
-                    <p class="ui-muted ui-time-note">Рецепти без вказаного часу не показано.</p>
-                }
+                var unstatedHidden = TimeLimit != null && _recipes.Any(r => r.TotalMinutes is not > 0 && _category.Matches(r) && Matches(r, _query, null));
+                @* Always on the page, so a screen reader announces the line when it appears. *@
+                <p class="ui-muted ui-time-note" role="status">@(unstatedHidden ? "Рецепти без вказаного часу не показано." : "")</p>
                 <div class="@(noMatch ? "ui-empty" : null)">
                     @* Always on the page, so a screen reader announces what appears in it. *@
                     <div role="status">
@@ -176,7 +175,7 @@
                     }
                     @if (noMatch && TimeLimit != null)
                     {
-                        <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="AnyTimeAsync">Показати з будь-яким часом</button>
+                        <button type="button" class="ui-btn ui-btn-outline" @ref="_anyTime" disabled="@(!_isInteractive)" @onclick="AnyTimeAsync">Показати з будь-яким часом</button>
                     }
                 </div>
                 @if (_recipes.Count == 0 && !noMatch)
@@ -600,6 +599,7 @@
     private string? _timeParameter; // the "time" parameter as it came in the address
     private bool _hasTimes; // some recipe states its time
     private ElementReference _timeSelect;
+    private ElementReference _anyTime;
     private int _shown = PageSize;
     private bool _heroWasShown = true;
     private int _opening; // counts the recipes opened in the panel
@@ -1007,24 +1007,30 @@
 
     private string NoMatchHint() => (_query.Trim().Length > 0, _category == AllCategory) switch
     {
-        (true, true) => "Перевір написання або спробуй інший продукт.",
         (true, false) => "Спробуй категорію «Усі» або інший продукт.",
+        (true, _) when TimeLimit != null => "Спробуй довший час або інший продукт.",
+        (true, true) => "Перевір написання або спробуй інший продукт.",
         (false, true) => "Спробуй довший час.",
         (false, false) => "Спробуй категорію «Усі» або довший час."
     };
 
-    private Task SelectTimeAsync(object? value)
+    private Task SelectTimeAsync(string? value)
     {
-        _time = ParseTime(value?.ToString());
+        _time = ParseTime(value);
         ResetShown();
         return WriteAddressAsync();
     }
 
     private async Task AnyTimeAsync()
     {
+        // Before any await: a newer choice may arrive meanwhile.
+        _time = null;
+        ResetShown();
         // The pressed button goes away.
-        await _timeSelect.FocusAsync();
-        await SelectTimeAsync(null);
+        await _module!.InvokeVoidAsync("focusInstead", _anyTime, _timeSelect);
+        // The render of this press may have reached the browser after a newer choice.
+        await _module.InvokeVoidAsync("restoreChoice", _timeSelect, TimeLimit?.ToString() ?? string.Empty);
+        await WriteAddressAsync();
     }
 
     private IEnumerable<Recipe> Chosen() => _recipes?.Where(r => _selectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();

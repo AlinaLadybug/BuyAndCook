@@ -84,7 +84,7 @@ async function open(page, url) {
 const time = (page) => page.getByRole('combobox', { name: 'Час' });
 const search = (page) => page.getByLabel('Страва або продукт');
 const cardNames = (page) => page.locator('.ui-card-name');
-const shown = (page) => page.getByRole('status').filter({ hasText: 'Показано' });
+const shown = (page) => page.getByRole('status').filter({ hasText: /^Показано/ });
 const noMatch = (page) => page.getByRole('status').filter({ hasText: 'Нічого не знайшли' });
 const anyTime = (page) => page.getByRole('button', { name: 'Показати з будь-яким часом' });
 const parameter = (page, name) => () => new URL(page.url()).searchParams.get(name);
@@ -99,6 +99,10 @@ for (const width of [360, 1440]) {
       await expect(cardNames(page)).toHaveCount(34);
       await expect(page.getByTestId('hero')).toBeVisible();
       await expect(page.getByText(note)).toHaveCount(0);
+      // A screen reader hears the line only if its region is on the page before the words are.
+      const region = page.locator('.ui-time-note[role="status"]');
+      await expect(region).toHaveText('');
+      await region.evaluate((element) => { element.dataset.mounted = 'before'; });
       expect((await time(page).boundingBox()).height).toBeGreaterThanOrEqual(44);
 
       // The keyboard changes a closed select without a mouse.
@@ -108,6 +112,8 @@ for (const width of [360, 1440]) {
       await expect(shown(page)).toHaveText('Показано 24 з 31');
       await expect(page.getByTestId('hero')).toHaveCount(0);
       await expect(page.getByText(note)).toBeVisible();
+      await expect(region).toHaveText(note);
+      await expect(region).toHaveAttribute('data-mounted', 'before');
       await expect.poll(parameter(page, 'time')).toBe('60');
 
       await page.getByRole('button', { name: 'Супи', exact: true }).click();
@@ -127,6 +133,7 @@ for (const width of [360, 1440]) {
       await search(page).fill('довгий');
       await expect(noMatch(page)).toContainText('Нічого не знайшли за запитом «довгий» з часом до 30 хв');
       await expect(shown(page)).toHaveCount(0);
+      await expect(noMatch(page)).toContainText('Спробуй довший час або інший продукт.');
 
       await page.getByRole('button', { name: 'Очистити пошук' }).click();
       await expect(time(page)).toHaveValue('30');
@@ -140,6 +147,25 @@ for (const width of [360, 1440]) {
       await expect(cardNames(page)).toHaveText(['Тестовий суп довгий']);
       await expect.poll(parameter(page, 'time')).toBeNull();
       expect(parameter(page, 'q')()).toBe('довгий');
+    });
+
+    test('a late answer keeps a newer limit and the focus in the search', async ({ page }) => {
+      await page.routeWebSocket(/\/_blazor/, (socket) => {
+        const app = socket.connectToServer();
+        socket.onMessage((message) => setTimeout(() => app.send(message), 500));
+        app.onMessage((message) => setTimeout(() => socket.send(message), 500));
+      });
+      await open(page, `${address}/?time=30&q=довгий`);
+      await anyTime(page).click();
+      // Both before the server answers.
+      await time(page).selectOption('120');
+      await search(page).click();
+
+      // Longer than the round trips that follow the press.
+      await page.waitForTimeout(2500);
+      await expect(time(page)).toHaveValue('120');
+      await expect(search(page)).toBeFocused();
+      expect(parameter(page, 'time')()).toBe('120');
     });
 
     test('the limit stays in the address: reload, a recipe, another page and back', async ({ page }) => {
@@ -192,9 +218,18 @@ for (const width of [360, 1440]) {
       await expect(lines.nth(2)).toHaveText('1 інгредієнт');
       const heights = await lines.evaluateAll((all) => all.map((line) => line.getBoundingClientRect().height));
       expect(new Set(heights).size).toBe(1);
-      // Either beside the count or wholly clipped away below it.
-      const [line, part] = await lines.nth(3).evaluate((meta) => [meta, meta.lastElementChild].map((e) => e.getBoundingClientRect().toJSON()));
-      expect(part.top < line.top + 1 || part.top >= line.bottom - 1).toBe(true);
+      const [card, line, part] = await lines.nth(3).evaluate((meta) =>
+        [meta.closest('.ui-card'), meta, meta.lastElementChild].map((e) => e.getBoundingClientRect().toJSON()));
+      if (width === 1440) {
+        // On the visible line, all of it inside the card.
+        expect(part.top).toBeLessThan(line.top + 1);
+        expect(part.bottom).toBeLessThanOrEqual(line.bottom + 1);
+        expect(part.left).toBeGreaterThanOrEqual(card.left);
+        expect(part.right).toBeLessThanOrEqual(card.right + 0.5);
+      } else {
+        // Wholly below the visible line, so clipped away.
+        expect(part.top).toBeGreaterThanOrEqual(line.bottom - 1);
+      }
     });
 
     test('without a single stated time there is no control', async ({ page }) => {
