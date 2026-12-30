@@ -289,6 +289,12 @@ public sealed class ApiTests : IDisposable
     [InlineData("POST", "/api/calendar/2027-01-01/supper/plov-pork/move", """{"date":"2027-01-01","meal":"lunch"}""", HttpStatusCode.NotFound)]
     [InlineData("POST", "/api/calendar/2027-01-01/lunch/plov-pork/move", """{"date":"2027-01-01","meal":"supper"}""", HttpStatusCode.NotFound)]
     [InlineData("POST", "/api/calendar/2027-01-01/lunch/plov-pork/move", """{"date":"2027-01-02","meal":"lunch"}""", HttpStatusCode.NotFound)]
+    [InlineData("POST", "/api/calendar/weeks/2027-02-30/move", """{"date":"2027-01-11"}""", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/weeks/2027-01-01/move", """{"date":"11.01.2027"}""", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/weeks/2027-01-01/move", "{}", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/weeks/2027-01-01/move", """{"date":"9999-12-31"}""", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/weeks/2027-01-01/move", """{"date":"2026-12-28"}""", HttpStatusCode.BadRequest)]
+    [InlineData("POST", "/api/calendar/weeks/2027-01-01/move", """{"date":"2027-01-11"}""", HttpStatusCode.NotFound)]
     public async Task Calendar_input_is_checked(string method, string url, string? body, HttpStatusCode expected)
     {
         var (client, _) = await SignUpAsync("a@example.com");
@@ -299,6 +305,29 @@ public sealed class ApiTests : IDisposable
 
         Assert.Equal(expected, response.StatusCode);
         Assert.NotEqual("text/html", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task A_week_moves_for_its_owner_only_and_reports_what_stayed()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+        await first.PutAsJsonAsync("/api/calendar/2027-01-01/lunch/plov-pork", new { servings = 5 });
+        await first.PutAsJsonAsync("/api/calendar/2027-01-01/dinner/greek-salad", new { servings = 2 });
+        await first.PutAsJsonAsync("/api/calendar/2027-01-08/lunch/plov-pork", new { servings = 1 });
+        await second.PutAsJsonAsync("/api/calendar/2027-01-01/lunch/plov-pork", new { servings = 3 });
+
+        var result = await JsonAsync(await first.PostAsJsonAsync("/api/calendar/weeks/2026-12-28/move", new { date = "2027-01-10" }));
+
+        Assert.Equal("""[{"date":"2027-01-08","meal":"dinner","recipeId":"greek-salad","servings":2}]""", result.GetProperty("moved").GetRawText());
+        Assert.Equal("""[{"date":"2027-01-01","meal":"lunch","recipeId":"plov-pork","servings":5}]""", result.GetProperty("stayed").GetRawText());
+        var all = await first.PostAsJsonAsync("/api/calendar/weeks/2027-01-01/move", new { date = "2027-01-08" });
+        Assert.Equal(HttpStatusCode.Conflict, all.StatusCode);
+        Assert.True((await all.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors").TryGetProperty("Occupied", out _));
+        var other = await JsonAsync(await second.GetAsync("/api/calendar?from=2026-12-28&to=2027-01-17"));
+        Assert.Equal("""[{"date":"2027-01-01","meal":"lunch","recipeId":"plov-pork","servings":3}]""", other.GetProperty("entries").GetRawText());
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await _app.CreateClient().PostAsJsonAsync("/api/calendar/weeks/2027-01-01/move", new { date = "2027-01-11" })).StatusCode);
     }
 
     [Fact]
@@ -336,6 +365,7 @@ public sealed class ApiTests : IDisposable
     [InlineData("POST", "/api/calendar/2027-01-01/lunch/greek-salad/move", """{"date":"2027-01-02","meal":"lunch"}""")]
     [InlineData("DELETE", "/api/calendar/2027-01-01/lunch/greek-salad", null)]
     [InlineData("DELETE", "/api/list-days/2027-01-01", null)]
+    [InlineData("POST", "/api/calendar/weeks/2027-01-01/move", """{"date":"2027-01-08"}""")]
     public async Task A_removal_forgets_the_ticks_of_what_left_the_list(string method, string url, string? body)
     {
         var (client, _) = await SignUpAsync("a@example.com");
@@ -358,7 +388,7 @@ public sealed class ApiTests : IDisposable
         var request = new HttpRequestMessage(new HttpMethod(method), url);
         request.Content = body == null ? null : new StringContent(body, null, "application/json");
 
-        Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(request)).StatusCode);
+        Assert.True((await client.SendAsync(request)).IsSuccessStatusCode);
 
         Assert.Empty(await store.GetTicksAsync(userId));
     }

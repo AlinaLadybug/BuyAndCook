@@ -36,12 +36,15 @@ Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: 
 | PUT /api/calendar/{date}/{meal}/{recipeId} | yes | {servings} | 204; 400; 404 unknown recipe or meal |
 | DELETE /api/calendar/{date}/{meal}/{recipeId} | yes | | 204; 400 bad date; 404 unknown meal |
 | POST /api/calendar/{date}/{meal}/{recipeId}/move | yes | {date,meal} | 204; 400 bad date; 404 unknown meal or missing entry; 409 the target meal already has this recipe |
+| POST /api/calendar/weeks/{date}/move | yes | {date} | 200 {moved:[entry],stayed:[entry]}; 400 bad date or the same week; 404 the week is empty; 409 every dish is already in the target week |
 | GET /api/list-days | yes | | 200 {dates:[]} |
 | PUT /api/list-days/{date} | yes | | 204; 400 bad date; 409 the day has no dishes |
 | DELETE /api/list-days/{date} | yes | | 204; 400 bad date |
 | GET /api/shopping-list | yes | | 200 {items:[{name,quantity,unit}]} |
 
 Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` or `dinner`; `from`..`to` is inclusive, at most 31 days; entries are ordered by date, meal, recipe. `servings` is 1..20 and is only stored: amounts are not scaled. PUT adds the recipe to the meal or replaces its servings. Recipes no longer in the dataset are left out. The calendar is separate from the plan. Move changes the date and meal of an entry and keeps its servings; an entry is never lost or doubled; an old day left without dishes leaves the list days, the new day is not added to them. Moving to the same place is 204.
+
+Week move: both `date`s are any day of their week (Monday to Sunday). Every dish of the source week goes to the same weekday and meal of the target week and keeps its servings; one whose recipe is already there stays. All or nothing. `moved` has the new dates, `stayed` what is still in the source week, entries shaped as in GET. List days follow the rule of a single move.
 
 List days: the calendar days whose dishes are on the shopping list, `yyyy-MM-dd`, ordered. The shopping list is every planned recipe once plus every calendar entry of every listed day, each occurrence counted; servings do not scale amounts. Dishes are not copied: a later change of the day changes the list. PUT and DELETE are idempotent; a day whose last dish is removed leaves the list; past days stay until removed.
 

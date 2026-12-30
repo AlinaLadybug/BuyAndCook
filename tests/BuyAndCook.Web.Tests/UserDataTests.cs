@@ -306,6 +306,96 @@ public sealed class UserDataTests : IDisposable
     }
 
     [Fact]
+    public async Task A_week_move_keeps_weekday_meal_and_servings_over_a_new_year()
+    {
+        // Day is Thursday 31 December 2026; the week starts on Monday 28 December.
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(-3), Meal.Breakfast, "eggs", 3);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 6);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(3), Meal.Dinner, "borscht", 4);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(4), Meal.Dinner, "soup", 1); // the next week
+        await _store.SetCalendarEntryAsync("b", Day, Meal.Lunch, "plov", 1);
+        await _store.AddListDayAsync("b", Day);
+
+        var result = await _store.MoveCalendarWeekAsync("a", Day, Day.AddDays(14));
+
+        Assert.Equal(3, result.Moved.Count);
+        Assert.Empty(result.Stayed);
+        Assert.Equal(new[] { "01-04 Dinner soup 1", "01-11 Breakfast eggs 3", "01-14 Lunch plov 6", "01-17 Dinner borscht 4" },
+            await CalendarAsync("a", Day.AddDays(-3), Day.AddDays(20)));
+        Assert.Equal(new[] { "12-31 Lunch plov 1" }, await CalendarAsync("b", Day.AddDays(-3), Day.AddDays(20)));
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("b"));
+        Assert.Empty((await _store.MoveCalendarWeekAsync("a", Day, Day.AddDays(14))).Moved);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _store.MoveCalendarWeekAsync("a", Day, Day.AddDays(1)));
+    }
+
+    [Fact]
+    public async Task A_week_move_leaves_taken_dishes_where_they_are_and_keeps_their_days_listed()
+    {
+        var next = Day.AddDays(7);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 6);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "borscht", 1);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(1), Meal.Dinner, "borscht", 1);
+        await _store.SetCalendarEntryAsync("a", next, Meal.Lunch, "plov", 2);
+        await _store.AddListDayAsync("a", Day);
+        await _store.AddListDayAsync("a", Day.AddDays(1));
+
+        var result = await _store.MoveCalendarWeekAsync("a", Day, next);
+
+        Assert.Equal(new[] { (next, "borscht"), (next.AddDays(1), "borscht") }, result.Moved.Select(entry => (entry.Date, entry.RecipeId)));
+        Assert.Equal(new[] { (Day, "plov") }, result.Stayed.Select(entry => (entry.Date, entry.RecipeId)));
+        Assert.Equal(new[] { "12-31 Lunch plov 6", "01-07 Lunch plov 2", "01-07 Dinner borscht 1", "01-08 Dinner borscht 1" },
+            await CalendarAsync("a", Day, next.AddDays(1)));
+        // The day with a dish left stays listed, the emptied one leaves, the new days are not added.
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
+    [Theory]
+    [InlineData("CREATE TRIGGER keep BEFORE UPDATE ON \"CalendarEntries\" WHEN OLD.\"RecipeId\" = 'last' BEGIN SELECT RAISE(ABORT, 'no'); END")]
+    [InlineData("CREATE TRIGGER keep BEFORE DELETE ON \"ListDays\" BEGIN SELECT RAISE(ABORT, 'no'); END")]
+    public async Task A_week_move_that_fails_part_way_changes_nothing(string trigger)
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "first", 2);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(1), Meal.Lunch, "last", 2);
+        await _store.AddListDayAsync("a", Day);
+        using (var db = _database.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlRawAsync(trigger);
+        }
+
+        await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => _store.MoveCalendarWeekAsync("a", Day, Day.AddDays(7)));
+
+        Assert.Equal(new[] { "12-31 Lunch first 2", "01-01 Lunch last 2" }, await CalendarAsync("a", Day, Day.AddDays(8)));
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
+    [Fact]
+    public async Task Two_week_moves_at_once_never_lose_or_double_a_dish()
+    {
+        var ids = Enumerable.Range(0, 30).Select(i => $"r{i}").ToList();
+        foreach (var id in ids)
+        {
+            await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 3);
+        }
+
+        // One week to two places: one of the two moves all of it.
+        var results = await Task.WhenAll(
+            Task.Run(() => _store.MoveCalendarWeekAsync("a", Day, Day.AddDays(7))),
+            Task.Run(() => _store.MoveCalendarWeekAsync("a", Day, Day.AddDays(14))));
+
+        Assert.Equal(new[] { 0, 30 }, results.Select(result => result.Moved.Count).Order());
+        var entries = await _store.GetCalendarAsync("a", Day, Day.AddDays(14));
+        Assert.Equal(ids.Order(), entries.Select(entry => entry.RecipeId).Order());
+
+        // A dish moved on its own at the same time as its week.
+        var from = entries[0].Date;
+        var single = Task.Run(() => _store.MoveCalendarEntryAsync("a", from, Meal.Lunch, "r0", from, Meal.Dinner));
+        var week = Task.Run(() => _store.MoveCalendarWeekAsync("a", from, from.AddDays(21)));
+        await Task.WhenAll(single, week);
+
+        Assert.Equal(ids.Order(), (await _store.GetCalendarAsync("a", Day, Day.AddDays(60))).Select(entry => entry.RecipeId).Order());
+    }
+
+    [Fact]
     public async Task Every_occurrence_of_a_dish_is_bought_and_named_once()
     {
         await _store.AddToPlanAsync("a", "plov");
