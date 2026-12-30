@@ -9,6 +9,8 @@
 
 <NavigationLock ConfirmExternalNavigation="_dirty" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
 
+@if (!Editing)
+{
 <form class="ui-form" novalidate @ref="_importForm" @onsubmit:preventDefault @onsubmit="ImportAsync">
     <fieldset disabled="@(!_ready)">
         <label class="ui-label">
@@ -55,6 +57,7 @@
             }
         </div>
     </div>
+}
 }
 
 <form class="ui-form" novalidate @ref="_form" @onsubmit:preventDefault @onsubmit="() => { }" @onfocusout="StoreDueAsync">
@@ -201,7 +204,16 @@
             @* A new element for each press, so the same words are announced again. *@
             <p class="ui-error" role="alert" @key="@($"summary-{_attempt}")">@_summary</p>
         }
-        <button type="button" class="ui-btn ui-btn-lime" data-save aria-disabled="@(_saving ? "true" : null)" @onclick="SaveAsync">@(_saving ? "Зберігаю…" : "Зберегти рецепт")</button>
+        @if (_conflict is { } asked)
+        {
+            @* Asked in the page, next to the button that was pressed. A new element for each press. *@
+            <div class="ui-ask" id="f-conflict" tabindex="-1" role="alertdialog" aria-labelledby="f-conflict-text" @key="@($"conflict-{_attempt}")">
+                <p id="f-conflict-text">Рецепт змінили в іншій вкладці чи на іншому пристрої. Набране лишилося тут. Свіжа версія замінить набране, а «Зберегти поверх» замінить ті зміни набраним.</p>
+                <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenFreshAsync">Відкрити свіжу версію</button>
+                <button type="button" class="ui-btn ui-btn-outline" data-save @onclick="() => SaveAsync(asked.Version)">Зберегти поверх</button>
+            </div>
+        }
+        <button type="button" class="ui-btn ui-btn-lime" id="f-save" data-save aria-disabled="@(_saving || _filling ? "true" : null)" @onclick="() => SaveAsync()">@(_saving ? "Зберігаю…" : Editing ? "Зберегти зміни" : "Зберегти рецепт")</button>
     </fieldset>
 </form>
 
@@ -210,12 +222,19 @@
     [Parameter, EditorRequired] public RecipeFormModel Model { get; set; } = default!;
 
     /// <summary>Reads the page at the address the person gave.</summary>
-    [Parameter, EditorRequired] public Func<string, CancellationToken, Task<RecipeFetchResult>> Fetch { get; set; } = default!;
+    [Parameter] public Func<string, CancellationToken, Task<RecipeFetchResult>> Fetch { get; set; } = default!;
 
-    /// <summary>Where the typed text is kept in the tab; one for each account.</summary>
+    /// <summary>Where the typed text is kept in the tab; one for each account and edited recipe.</summary>
     [Parameter, EditorRequired] public string DraftKey { get; set; } = default!;
 
-    [Parameter, EditorRequired] public Func<OwnRecipeDraft, string, Task<OwnRecipeAdded>> Save { get; set; } = default!;
+    /// <summary>Stores a new recipe.</summary>
+    [Parameter] public Func<OwnRecipeDraft, string, Task<OwnRecipeAdded>> Save { get; set; } = default!;
+
+    /// <summary>Set for an edit: replaces the stored recipe, when it still has the given version.</summary>
+    [Parameter] public Func<OwnRecipeDraft, string, Task<OwnRecipeUpdated>>? Update { get; set; }
+
+    /// <summary>For an edit: the recipe as stored now; null when it is gone.</summary>
+    [Parameter] public Func<Task<VersionedRecipe?>>? Latest { get; set; }
 
     /// <summary>The id of the stored recipe.</summary>
     [Parameter] public EventCallback<string> Saved { get; set; }
@@ -234,6 +253,8 @@
     private bool _done; // saved or left: nothing is stored any more
     private bool _summaryOfCheck;
     private string? _refused; // the field whose paste was too big
+    private VersionedRecipe? _conflict; // stored meanwhile by another tab or device: the person is asked
+    private string? _baseline; // of the recipe as it was loaded, for an edit
     private ElementReference _form;
     private ElementReference _importForm;
     private CancellationTokenSource? _import; // the import under way
@@ -248,9 +269,20 @@
     private IJSObjectReference? _module;
     private DotNetObjectReference<RecipeForm>? _self;
 
+    private const string Gone = "Цього рецепта вже немає: його видалено. Набране лишилося на екрані.";
+
+    private bool Editing => Update != null;
+
+    // What a save would store; null when the form cannot be saved as it is.
+    private static string? Signature(RecipeFormModel model) =>
+        model.Check().Draft is { } draft ? JsonSerializer.Serialize(draft) : null;
+
+    private bool Differs() => Editing ? Signature(Model) is not { } now || now != _baseline : !Model.IsEmpty();
+
     protected override async Task OnInitializedAsync()
     {
-        _dirty = !Model.IsEmpty();
+        _baseline = Editing ? Signature(Model) : null;
+        _dirty = Differs();
         try
         {
             _names = (await RecipeProvider.GetRecipesAsync()).SelectMany(recipe => recipe.Ingredients).Select(ingredient => ingredient.Name)
@@ -272,8 +304,12 @@
             _self = DotNetObjectReference.Create(this);
             await _module.InvokeVoidAsync("limitPaste", _form, _self, RecipeFormModel.MaxFieldLength);
             await _module.InvokeVoidAsync("lockOnSave", _form);
-            await _module.InvokeVoidAsync("limitPaste", _importForm, _self, RecipeFormModel.MaxFieldLength);
-            await _module.InvokeVoidAsync("keepFocusOnImport", _importForm, _form);
+            if (!Editing)
+            {
+                await _module.InvokeVoidAsync("limitPaste", _importForm, _self, RecipeFormModel.MaxFieldLength);
+                await _module.InvokeVoidAsync("keepFocusOnImport", _importForm, _form);
+            }
+
             await _module.InvokeVoidAsync("followServer", _form, _self);
             _ready = true;
             StateHasChanged();
@@ -292,7 +328,7 @@
 
     private async Task RestoreAsync()
     {
-        if (!Model.IsEmpty())
+        if (!Editing && !Model.IsEmpty())
         {
             return;
         }
@@ -303,7 +339,13 @@
             await using var stream = await bytes.OpenReadStreamAsync(maxAllowedSize: 2_000_000);
             using var reader = new StreamReader(stream);
             var json = await reader.ReadToEndAsync();
-            if (json.Length > 0 && JsonSerializer.Deserialize<RecipeFormModel>(json) is { } draft && (!draft.IsEmpty() || draft.Link.Length > 0))
+            var draft = json.Length > 0 ? JsonSerializer.Deserialize<RecipeFormModel>(json) : null;
+            if (draft != null && Editing && Signature(draft) is { } kept && kept == _baseline)
+            {
+                await _module!.InvokeVoidAsync("clearDraft", DraftKey);
+            }
+            // An edit keeps its draft's version: a save over a later change is then refused and asked about.
+            else if (draft != null && (Editing ? draft.Version != null : !draft.IsEmpty() || draft.Link.Length > 0))
             {
                 // The browser's storage can be edited: the id is taken only when it is one.
                 if (!Guid.TryParseExact(draft.SubmissionId, "N", out _))
@@ -311,8 +353,8 @@
                     draft.SubmissionId = RecipeFormModel.NewSubmissionId();
                 }
 
-                Model = draft;
-                _dirty = !draft.IsEmpty();
+                Model.CopyFrom(draft);
+                _dirty = Differs();
                 _restored = true;
             }
         }
@@ -362,7 +404,15 @@
 
         try
         {
-            await _module!.InvokeVoidAsync("saveDraft", DraftKey, JsonSerializer.Serialize(Model));
+            // An edit with nothing changed keeps no draft: it would bring an old version back later.
+            if (Editing && !_dirty)
+            {
+                await _module!.InvokeVoidAsync("clearDraft", DraftKey);
+            }
+            else
+            {
+                await _module!.InvokeVoidAsync("saveDraft", DraftKey, JsonSerializer.Serialize(Model));
+            }
         }
         catch (Exception ex)
         {
@@ -372,11 +422,11 @@
 
     private void Changed()
     {
-        _dirty = !Model.IsEmpty();
+        _dirty = Differs();
         _restored = false;
         _refused = null;
         // An emptied form is a new recipe.
-        if (!_dirty)
+        if (!Editing && !_dirty)
         {
             Model.SubmissionId = RecipeFormModel.NewSubmissionId();
             Model.Imported = null;
@@ -660,7 +710,8 @@
         return ChangedAsync();
     }
 
-    private async Task SaveAsync()
+    // over: the version the person has agreed to replace.
+    private async Task SaveAsync(string? over = null)
     {
         // A second press while the first is being stored, or one while a page is taking the form: the end of the
         // filling opens the fields that this press locked in the browser.
@@ -697,35 +748,170 @@
         OwnRecipeAdded added;
         // The id is in the browser before the first write: after a reload the same save does not add a second recipe.
         await StoreAsync();
+        if (Editing)
+        {
+            await UpdateAsync(draft, over ?? Model.Version ?? "");
+            return;
+        }
+
         try
         {
             added = await Save(draft, Model.SubmissionId);
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Own recipe saving failed");
-            _summary = "Не вдалося зберегти рецепт. Набране лишилося на місці, спробуй ще раз.";
-            await UnlockAsync();
+            await FailSaveAsync(ex);
             return;
         }
 
         if (added.Error is { } error)
         {
-            _summary = RecipeFormModel.Explain(error);
-            await UnlockAsync();
-            if (RecipeFormModel.FieldOf(error) is { } field)
+            await RefuseAsync(error);
+            return;
+        }
+
+        await FinishAsync(added.Id!);
+    }
+
+    private async Task UpdateAsync(OwnRecipeDraft draft, string version)
+    {
+        OwnRecipeUpdated updated;
+        VersionedRecipe? latest = null;
+        try
+        {
+            updated = await Update!(draft, version);
+            if (updated.Outcome == OwnRecipeUpdate.ChangedMeanwhile)
             {
-                _errors[field] = _summary;
-                _focus = field;
+                latest = await Latest!();
+            }
+        }
+        catch (Exception ex)
+        {
+            await FailSaveAsync(ex);
+            if (_conflict != null)
+            {
+                _focus = "conflict";
             }
 
             return;
         }
 
-        // Stays "saving": the page is on its way out.
+        switch (updated.Outcome)
+        {
+            case OwnRecipeUpdate.Saved:
+                await FinishAsync("");
+                break;
+            case OwnRecipeUpdate.Invalid:
+                _conflict = null;
+                await RefuseAsync(updated.Error!.Value);
+                if (_focus == null)
+                {
+                    _focus = "save";
+                }
+
+                break;
+            default:
+                // Changed, or gone: a recipe that changed and then went is gone too.
+                _conflict = latest;
+                _summary = latest == null ? Gone : "";
+                await UnlockAsync();
+                _focus = latest == null ? "save" : "conflict";
+                break;
+        }
+    }
+
+    private async Task FailSaveAsync(Exception ex)
+    {
+        Logger.LogError(ex, "Own recipe saving failed");
+        _summary = "Не вдалося зберегти рецепт. Набране лишилося на місці, спробуй ще раз.";
+        await UnlockAsync();
+    }
+
+    private async Task RefuseAsync(OwnRecipeError error)
+    {
+        _summary = RecipeFormModel.Explain(error);
+        await UnlockAsync();
+        if (RecipeFormModel.FieldOf(error) is { } field)
+        {
+            _errors[field] = _summary;
+            _focus = field;
+        }
+    }
+
+    // Stays "saving": the page is on its way out.
+    private async Task FinishAsync(string id)
+    {
         _dirty = false;
         await ForgetAsync();
-        await Saved.InvokeAsync(added.Id);
+        await Saved.InvokeAsync(id);
+    }
+
+    // Drops the typed text for the recipe as stored now. A save pressed meanwhile is not taken.
+    private async Task OpenFreshAsync()
+    {
+        if (_saving || _filling || _conflict == null)
+        {
+            return;
+        }
+
+        using var hold = _hold = new CancellationTokenSource();
+        _filling = true;
+        string? focus = null;
+        try
+        {
+            await _module!.InvokeVoidAsync("hold", hold.Token, _form);
+            _hold = null;
+            var latest = await Latest!();
+            // A reconnect may have unlocked the form meanwhile: what was typed since then is not replaced.
+            if (_done || !_filling)
+            {
+                return;
+            }
+
+            _conflict = null;
+            focus = "save";
+            if (latest == null)
+            {
+                _summary = Gone;
+                return;
+            }
+
+            Model.CopyFrom(RecipeFormModel.Of(latest));
+            _baseline = Signature(Model);
+            _errors.Clear();
+            _summary = _pasted = "";
+            _refused = null;
+            _restored = _dirty = false;
+            await StoreAsync();
+            focus = "name";
+        }
+        catch (OperationCanceledException) when (hold.IsCancellationRequested)
+        {
+            // The connection was lost before the browser answered: nothing is replaced, the question stays.
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Own recipe loading failed");
+            _summary = "Не вдалося відкрити свіжу версію. Набране лишилося на місці, спробуй ще раз.";
+        }
+        finally
+        {
+            _hold = null;
+            if (!_done && !_saving)
+            {
+                // The new values go to the browser before the fields open.
+                StateHasChanged();
+                await ReleaseAsync(refocus: false);
+            }
+
+            // Only now: a field that is still locked takes no focus.
+            if (_filling)
+            {
+                _focus = focus;
+            }
+
+            _filling = false;
+        }
     }
 
     private async Task ConfirmLeaveAsync(LocationChangingContext context)
@@ -736,7 +922,8 @@
         }
 
         // No time limit: the person may think longer than a minute.
-        if (await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, ["Покинути сторінку? Набраний рецепт не збережеться."]))
+        var question = Editing ? "Покинути сторінку? Зміни не збережуться." : "Покинути сторінку? Набраний рецепт не збережеться.";
+        if (await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, [question]))
         {
             _dirty = false;
             await ForgetAsync();
