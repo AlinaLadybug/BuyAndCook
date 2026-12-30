@@ -267,14 +267,14 @@
                             }
                         </ul>
                         <h3>Приготування</h3>
-                        @if (_userId == null)
+                        @if (active.Steps.Count == 0)
+                        {
+                            <p class="ui-muted">@(IsWebUrl(active.SourceUrl) ? "Кроки приготування дивись в оригіналі." : "Кроків приготування немає.")</p>
+                        }
+                        else if (_userId == null)
                         {
                             <p class="ui-muted">Кроки приготування видно після входу.</p>
                             <a class="ui-link" href="@LoginUrl" target="_top">Увійти</a>
-                        }
-                        else if (active.Steps.Count == 0)
-                        {
-                            <p class="ui-muted">@(IsWebUrl(active.SourceUrl) ? "Кроки приготування дивись в оригіналі." : "Кроків приготування немає.")</p>
                         }
                         else
                         {
@@ -480,6 +480,7 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Account check failed");
+            _mealPlanError = "Не вдалося завантажити план.";
             return null;
         }
     }
