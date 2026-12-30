@@ -60,7 +60,7 @@
             </div>
             <nav class="ui-actions ui-weeks" aria-label="Тижні">
                 <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(-7))" aria-label="Попередній тиждень"><span>Попередній<span> тиждень</span></span></a>
-                <a class="ui-btn ui-btn-outline ui-btn-small" href="/calendar" aria-label="Поточний тиждень"><span>Поточний<span> тиждень</span></span></a>
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="/calendar" aria-label="Поточний тиждень" @onclick="ShowCurrentWeekAsync"><span>Поточний<span> тиждень</span></span></a>
                 <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(7))" aria-label="Наступний тиждень"><span>Наступний<span> тиждень</span></span></a>
             </nav>
 
@@ -499,6 +499,9 @@
             await _daySections[index].FocusAsync();
         }
     }
+
+    // Over a Sunday night the address stays the same, so following the link alone would change nothing.
+    private Task ShowCurrentWeekAsync() => Week == null ? OnParametersSetAsync() : Task.CompletedTask;
 
     // Draws the page with the current day. Nothing is read: an idle or returning tab costs no queries.
     [JSInvokable]

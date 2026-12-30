@@ -66,11 +66,17 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
             if (then == null)
             {
                 // "До сьогодні" pressed on a page drawn before midnight: there is no such day to go to.
-                await (Task)typeof(CalendarPage).GetMethod("FocusTodayAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(renderer.Page, null)!;
+                await CallAsync(renderer.Page, "FocusTodayAsync");
+                // "Поточний тиждень" on the same address.
+                await CallAsync(renderer.Page, "ShowCurrentWeekAsync");
+                renderer.Page.Returned();
+                Assert.Equal("day-0", renderer.Today());
             }
         });
     }
+
+    private static Task CallAsync(CalendarPage page, string method) =>
+        (Task)typeof(CalendarPage).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
 
 #pragma warning disable BL0006 // the render tree is read to see what the person would see
     private sealed class Renderer_(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
