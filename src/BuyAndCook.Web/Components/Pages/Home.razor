@@ -46,7 +46,7 @@
         @if (_userId == null)
         {
             @* target="_top" makes the browser load the login page instead of the interactive router. *@
-            <a class="ui-btn ui-btn-outline ui-btn-small ui-logout" href="/login" target="_top">Увійти</a>
+            <a class="ui-btn ui-btn-outline ui-btn-small ui-logout" href="@LoginUrl()" target="_top">Увійти</a>
         }
         else
         {
@@ -268,7 +268,7 @@
                         @if (_userId == null)
                         {
                             <p class="ui-muted">Кроки приготування видно після входу.</p>
-                            <a class="ui-link" href="@LoginUrl" target="_top">Увійти</a>
+                            <a class="ui-link" href="@LoginUrl(active.Id)" target="_top">Увійти</a>
                         }
                         else if (active.Steps.Count == 0)
                         {
@@ -409,7 +409,7 @@
 
 @code {
     private const int PageSize = 24;
-    private const string LoginUrl = "/login?returnUrl=%2F";
+    private const string ListLoginUrl = "/login?returnUrl=%2F";
 
     private sealed record Category(string Name, Func<Recipe, bool> Matches);
 
@@ -660,11 +660,26 @@
         await WriteAddressAsync();
     }
 
+    // The login page with the way back: built from the state, as NavigationManager.Uri misses replaceState.
+    private string LoginUrl(string? recipeId = null, bool add = false)
+    {
+        var back = QueryHelpers.AddQueryString("/", new Dictionary<string, string?>
+        {
+            ["recipe"] = recipeId,
+            ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query
+        });
+        return QueryHelpers.AddQueryString("/login", new Dictionary<string, string?>
+        {
+            ["returnUrl"] = back,
+            ["add"] = add ? recipeId : null
+        });
+    }
+
     private async Task OpenListAsync()
     {
         if (_userId == null)
         {
-            NavigationManager.NavigateTo(LoginUrl, forceLoad: true);
+            NavigationManager.NavigateTo(ListLoginUrl, forceLoad: true);
             return;
         }
 
@@ -675,7 +690,7 @@
     {
         if (_userId == null)
         {
-            NavigationManager.NavigateTo(LoginUrl, forceLoad: true);
+            NavigationManager.NavigateTo(LoginUrl(id, add: true), forceLoad: true);
             return;
         }
 
