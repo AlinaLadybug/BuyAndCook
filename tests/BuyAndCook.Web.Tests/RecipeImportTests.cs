@@ -48,6 +48,8 @@ public sealed class RecipeImportTests
     [InlineData("\"recipeYield\":[\"Serves 4\",\"12 pieces\"]", RecipeCut.ServingsUnread)]
     [InlineData("\"totalTime\":\"1 година\"", RecipeCut.TimeUnread)]
     [InlineData("\"prepTime\":\"PT20M\",\"cookTime\":\"довго\"", RecipeCut.TimeUnread)]
+    [InlineData("\"totalTime\":\"PT0M\"", RecipeCut.None)]
+    [InlineData("\"totalTime\":\"PT999999999999999999999M\"", RecipeCut.TimeUnread)]
     [InlineData("\"author\":{\"@id\":\"#cook\"}", RecipeCut.AuthorUnread)]
     [InlineData("\"recipeYield\":\"\",\"totalTime\":null,\"author\":[]", RecipeCut.None)]
     public void What_a_page_states_and_cannot_be_read_is_recorded(string properties, RecipeCut cut)

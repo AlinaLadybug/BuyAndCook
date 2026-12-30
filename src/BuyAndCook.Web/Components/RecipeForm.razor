@@ -32,7 +32,7 @@
             @* Asked in the page: a native confirm stops the browser, and the server drops a silent connection. *@
             <div class="ui-ask" id="f-ask" tabindex="-1" role="alertdialog" aria-labelledby="f-ask-text" @key="@($"ask-{_imports}")">
                 <p id="f-ask-text">У формі вже є набране. Замінити його даними зі сторінки @pending.Address.Host?</p>
-                <button type="button" class="ui-btn ui-btn-outline" @onclick="ReplaceAsync">Замінити</button>
+                <button type="button" class="ui-btn ui-btn-outline" data-replace @onclick="ReplaceAsync">Замінити</button>
                 <button type="button" class="ui-btn ui-btn-outline" @onclick="KeepMine">Залишити моє</button>
             </div>
         }
@@ -273,7 +273,7 @@
             await _module.InvokeVoidAsync("limitPaste", _form, _self, RecipeFormModel.MaxFieldLength);
             await _module.InvokeVoidAsync("lockOnSave", _form);
             await _module.InvokeVoidAsync("limitPaste", _importForm, _self, RecipeFormModel.MaxFieldLength);
-            await _module.InvokeVoidAsync("keepFocusOnImport", _importForm);
+            await _module.InvokeVoidAsync("keepFocusOnImport", _importForm, _form);
             await _module.InvokeVoidAsync("followServer", _form, _self);
             _ready = true;
             StateHasChanged();
@@ -479,8 +479,17 @@
 
     private async Task ReplaceAsync()
     {
-        if (_pending is not { } page || _filling || _saving)
+        if (_filling || _saving)
         {
+            return;
+        }
+
+        if (_pending is not { } page)
+        {
+            // The browser locked the fields at the press. "Filling" until they are open: see UnlockAsync.
+            _filling = true;
+            await ReleaseAsync(refocus: false);
+            _filling = false;
             return;
         }
 
@@ -521,8 +530,11 @@
             _summary = _pasted = "";
             _restored = false;
             _dirty = true;
-            await StoreAsync();
+            // Before the store: a reply lost with the connection must not move the focus a minute later.
+            // Rendered at once: the answer to an earlier render may take the focus request before the notice is there.
             _focus = "imported";
+            StateHasChanged();
+            await StoreAsync();
             filled = true;
         }
         catch (OperationCanceledException) when (hold.IsCancellationRequested)
