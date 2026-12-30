@@ -102,6 +102,53 @@ test('a wrong password first, then the right one adds the dish once', async ({ p
   await expectPlan(page, plov.name);
 });
 
+// The heading is on screen and not covered, also after the circuit has drawn the page again.
+async function expectSignInHelp(page) {
+  // The help has no ready marker: the first render batch of the circuit tells that Blazor has drawn the page.
+  const rendered = new Promise((resolve) => page.once('websocket', (socket) => socket.on('framereceived', ({ payload }) => {
+    if (payload.includes('JS.RenderBatch')) {
+      resolve();
+    }
+  })));
+  await page.getByRole('link', { name: 'Не вдається увійти?' }).click();
+  await expect(page).toHaveURL(/\/help#vhid$/);
+  await rendered;
+  const title = page.getByRole('heading', { level: 2, name: 'Не вдається увійти' });
+  await expect(title).toBeInViewport({ ratio: 1 });
+  // Late scripts must not jump back to the top.
+  await page.waitForTimeout(500);
+  await expect(title).toBeInViewport({ ratio: 1 });
+  expect(await title.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(box.x + 1, box.y + box.height / 2));
+  })).toBe(true);
+}
+
+test('the sign-in help after a wrong password keeps the dish of the guest', async ({ page }) => {
+  const account = await register(page);
+  await logOut(page);
+
+  for (const [width, height] of [[360, 640], [768, 800], [1440, 800]]) {
+    await page.setViewportSize({ width, height });
+    await openHome(page);
+    await pressAdd(page);
+    await logIn(page, account.email, 'Wrong-password-1');
+    await expect(page.getByRole('alert')).toContainText('Невірний email або пароль.');
+    await test.info().attach(`login-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+
+    await expectSignInHelp(page);
+    await test.info().attach(`help-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/login\?/);
+    await expectLoginPage(page, recipeAddress);
+  }
+
+  await logIn(page, account.email, account.password);
+  await expectReturned(page);
+  await expectPlan(page, plov.name);
+});
+
 test('browsing without sign-in returns to the recipe with nothing added', async ({ page }) => {
   await openHome(page);
   await pressAdd(page);

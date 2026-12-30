@@ -164,7 +164,7 @@
                 }
                 else if (found.Count > 0)
                 {
-                    <ul class="ui-grid">
+                    <ul class="ui-grid" @ref="_grid">
                         @foreach (var recipe in found.Take(_shown))
                         {
                             var selected = IsSelected(recipe);
@@ -203,13 +203,17 @@
                             </li>
                         }
                     </ul>
+                }
+                @* Fixed for this render: the second click of a double click still carries the old count. *@
+                var shown = _shown;
+                <div class="@(found.Count > 0 ? "ui-more" : null)">
+                    @* Always on the page, like the status above; empty when nothing is found. *@
+                    <p class="ui-muted" role="status">@(found.Count > 0 ? $"Показано {Math.Min(_shown, found.Count)} з {found.Count}" : "")</p>
                     @if (found.Count > _shown)
                     {
-                        <div class="ui-more">
-                            <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="() => _shown += PageSize">Показати ще</button>
-                        </div>
+                        <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="() => ShowMore(shown)">Показати ще</button>
                     }
-                }
+                </div>
             }
 
             <HelpFooter />
@@ -546,6 +550,8 @@
     private ElementReference _listDialog;
     private ElementReference _listTitle;
     private ElementReference _finder;
+    private ElementReference _grid;
+    private int? _focusCard; // the first card added by "Показати ще"
     private ProductList? _products;
 
     private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory;
@@ -829,6 +835,12 @@
             StateHasChanged();
             await ShowRecipeFromAddressAsync();
         }
+        else if (_focusCard is { } index)
+        {
+            // Only now are the new cards in the browser: a call from the click handler comes too early.
+            _focusCard = null;
+            await _module!.InvokeVoidAsync("focusCard", _grid, index);
+        }
         else if (_module != null && _recipes != null && ShowHero != _heroWasShown)
         {
             _heroWasShown = ShowHero;
@@ -884,6 +896,17 @@
     private bool IsSelected(Recipe recipe) => _selectedIds.Contains(recipe.Id);
 
     private void ResetShown() => _shown = PageSize;
+
+    private void ShowMore(int shown)
+    {
+        if (shown != _shown)
+        {
+            return;
+        }
+
+        _focusCard = _shown;
+        _shown += PageSize;
+    }
 
     private bool IsSaved(Recipe recipe) => _savedIds?.Contains(recipe.Id) == true;
 

@@ -204,6 +204,17 @@ public sealed class LoginPageTests : IDisposable
         Assert.Contains("expires=Thu, 01 Jan 1970", EmailCookie(response));
     }
 
+    [Theory]
+    [InlineData("/login")]
+    [InlineData("/login?error=login&returnUrl=%2F%3Frecipe%3Dplov-pork&add=plov-pork")]
+    public async Task The_sign_in_form_links_to_the_help(string url)
+    {
+        var html = await Client(_app).GetStringAsync(url);
+
+        Assert.Contains("href=\"/help#vhid\" target=\"_top\"", Form(html, "/account/login"));
+        Assert.DoesNotContain("/help#vhid", Form(html, "/account/register"));
+    }
+
     [Fact]
     public async Task Without_providers_only_the_email_forms_are_shown()
     {
