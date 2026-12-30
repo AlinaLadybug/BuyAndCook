@@ -1,7 +1,13 @@
 """Run: python -m unittest discover tools/recipe-import"""
+import io
 import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
 
+import update
 from parse import clean_title, parse_line, recipe_from_html, servings, total_minutes
 
 
@@ -62,7 +68,8 @@ class ParseLineTests(unittest.TestCase):
     def test_servings(self):
         cases = {"8 порцій": 8, "1 порція": 1, "3 порції": 3, "4 особи": 4, "на 6 осіб": 6, "5-7 порцій": 7,
                  "1 торт": None, "20 шт": None, "2 кг": None, "4": None, "2 по 5 шт.": None,
-                 "0 порцій": None, "101 порція": None, "": None}
+                 "0 порцій": None, "101 порція": None, "": None,
+                 "на 1 порцію": 1, "4 людини": 4, "5 людей": 5, "1 людина": 1}
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(servings(text), expected)
@@ -70,6 +77,7 @@ class ParseLineTests(unittest.TestCase):
     def test_total_minutes(self):
         cases = {"50 хвилин": 50, "15 хв.": 15, "1 година": 60, "3 години": 180, "2 год 10 хв": 130,
                  "20–35 хвилин": 35, "Час приготування: 25-40 хвилин": 40,
+                 "1–2 години": 120, "1,5 години": 90, "1.5 год": 90,
                  "3 години на тісто і ще випікати": None, "швидко": None, "90": None, "": None}
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -87,6 +95,36 @@ class ParseLineTests(unittest.TestCase):
         self.assertNotIn("servings", found)
         self.assertNotIn("totalMinutes", found)
         self.assertEqual(unreadable, ["servings: '1 торт'"])
+
+    def test_update_adds_servings_only_to_unchanged_ingredients(self):
+        def recipe(rid):
+            return {"id": f"cookpad-{rid}", "name": "Борщ", "imageUrl": None, "sourceUrl": f"https://cookpad.com/ua/recipes/{rid}",
+                    "ingredients": [{"name": "Вода", "quantity": 2, "unit": "л"}], "steps": ["Зварити."]}
+
+        class Pages:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *error):
+                pass
+
+            def get(self, url):
+                water = "2 л води" if url.endswith("/1") else "3 л води"
+                data = {"@type": "Recipe", "name": "Борщ", "author": "Оля", "recipeYield": "4 порції",
+                        "recipeIngredient": [water]}
+                return f'<script type="application/ld+json">{json.dumps(data)}</script>'
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(update, "Fetcher", Pages), \
+                redirect_stdout(io.StringIO()) as report:
+            source, target = Path(folder, "in.json"), Path(folder, "out.json")
+            source.write_text(json.dumps({"recipes": [recipe("1"), recipe("2")]}), encoding="utf-8")
+            update.main(source, target)
+            same, edited = json.loads(target.read_text(encoding="utf-8"))["recipes"]
+
+        self.assertEqual(same["servings"], 4)
+        self.assertNotIn("servings", edited)
+        self.assertEqual(edited["author"], "Оля")
+        self.assertIn("Ingredients changed, servings not added: 1\n  cookpad-2\n", report.getvalue())
 
 
 if __name__ == "__main__":
