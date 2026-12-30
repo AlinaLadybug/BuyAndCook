@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using BuyAndCook.Web.Import;
 
@@ -213,6 +214,109 @@ public class RecipeJsonLdTests
     }
 
     [Fact]
+    public void RemovesTagsByWholeNameAndOutsideQuotes()
+    {
+        var draft = Parse(Recipe(("recipeIngredient", new[]
+        {
+            "<span title=\"a > b\">2 моркви</span>",
+            "<style-note>сіль</style-note> морська",
+            "<<b>script>alert(1)</script>перець",
+            "<!-- it's > hidden -->кріп"
+        })))!;
+
+        Assert.Equal(new[] { "2 моркви", "сіль морська", "alert(1)перець", "кріп" }, draft.Ingredients);
+    }
+
+    [Fact]
+    public void UnreadableStringSpoilsItsOwnRecipeOnly()
+    {
+        const string good = """{"@type":"Recipe","name":"Юшка","recipeIngredient":["2 моркви"]}""";
+
+        foreach (var bad in new[]
+        {
+            """{"@type":"Recipe","name":"\ud800","recipeIngredient":["1"]}""",
+            """{"@type":"Recipe","name":"Х","recipeIngredient":["\ud800"]}""",
+            """{"@type":"\ud800"}"""
+        })
+        {
+            Assert.Equal("Юшка", RecipeJsonLd.Parse(Page($"[{bad},{good}]"))?.Name);
+        }
+    }
+
+    private static RecipeDraft WithIngredients(string json) =>
+        Parse(Recipe(("recipeIngredient", JsonDocument.Parse(json).RootElement)))!;
+
+    [Fact]
+    public void ReadsEveryShapeOfIngredient()
+    {
+        var draft = WithIngredients("""
+            ["2 моркви\n3 яйця", "<ul><li>сіль</li><li>кріп</li></ul>", {"text":"1 л води"}, [["перець"]],
+             {"@type":"PropertyValue","name":"Борошно","value":200,"unitText":"г"},
+             {"@type":"ItemList","itemListElement":[{"@type":"ListItem","item":{"name":"Олія"}}]}, "", null]
+            """);
+
+        Assert.Equal(new[] { "2 моркви", "3 яйця", "сіль", "кріп", "1 л води", "перець", "Борошно 200 г", "Олія" },
+            draft.Ingredients);
+        Assert.Equal(RecipeCut.None, draft.Cut);
+    }
+
+    [Theory]
+    [InlineData("42")]
+    [InlineData("true")]
+    [InlineData("""{"@id":"#x"}""")]
+    [InlineData("""{"name":"Сіль","value":5,"unitCode":"GRM"}""")]
+    [InlineData("""{"name":"Сіль","minValue":1,"maxValue":2}""")]
+    public void SaysWhenAnIngredientCannotBeRead(string item)
+    {
+        Assert.Equal(RecipeCut.Unread, WithIngredients($"[\"2 моркви\",{item}]").Cut);
+    }
+
+    [Fact]
+    public void ReadsTextBesideNestedStepsAndSkipsLinks()
+    {
+        var instructions = JsonDocument.Parse("""
+            [{"@type":"HowToSection","name":"Тісто","itemListElement":[],"text":"Замісіть."},
+             {"@type":"HowToSection","name":"Порожньо","itemListElement":[]},
+             {"@type":"ListItem","item":"https://example.test/step-2","name":"Спечіть."},
+             {"@type":"ListItem","item":{"@id":"#s","text":"Подайте."}}]
+            """).RootElement;
+
+        var draft = Parse(Recipe(("recipeInstructions", instructions)))!;
+
+        Assert.Equal(new[] { "Замісіть.", "Спечіть.", "Подайте." }, draft.Steps);
+        Assert.Equal(RecipeCut.None, draft.Cut);
+
+        var link = JsonDocument.Parse("""[{"@type":"ListItem","item":"https://example.test/step"}]""").RootElement;
+        var empty = Parse(Recipe(("recipeInstructions", link)))!;
+
+        Assert.Empty(empty.Steps);
+        Assert.Equal(RecipeCut.Unread, empty.Cut);
+    }
+
+    [Theory]
+    [InlineData("""{"@type":"Recipe","name":"Юшка","recipeIngredient":["2 моркви"]};""")]
+    [InlineData("""{"@type":"Recipe","name":"Юшка","recipeIngredient":["2 моркви"]} ; """)]
+    [InlineData("""{"@type":"Recipe","name":"Юшка","description":"м\'яка","recipeIngredient":["2 моркви"]}""")]
+    public void ForgivesCommonJsonMistakes(string json)
+    {
+        Assert.NotNull(RecipeJsonLd.Parse(Page(json)));
+    }
+
+    [Theory]
+    [InlineData("\"P0Y0M0DT0H35M0.000S\"", "\"PT5M\"", "\"PT5M\"", 35)]
+    [InlineData("\"1 година\"", "\"PT5M\"", "\"PT5M\"", null)]
+    [InlineData("45", "\"PT5M\"", "\"PT5M\"", null)]
+    [InlineData("null", "\"15 хв\"", "\"PT1H\"", null)]
+    [InlineData("\"PT0M\"", "\"PT15M\"", "\"година\"", null)]
+    public void DoesNotGuessTotalFromUnreadableTime(string total, string prep, string cook, int? expected)
+    {
+        var draft = RecipeJsonLd.Parse(Page(
+            $$"""{"@type":"Recipe","name":"Юшка","recipeIngredient":["2 моркви"],"totalTime":{{total}},"prepTime":{{prep}},"cookTime":{{cook}}}"""))!;
+
+        Assert.Equal(expected, draft.TotalMinutes);
+    }
+
+    [Fact]
     public void SkipsDeeplyNestedJson()
     {
         var deep = new string('[', 100_000) + new string(']', 100_000);
@@ -224,6 +328,7 @@ public class RecipeJsonLdTests
     [InlineData("<")]
     [InlineData("<a ")]
     [InlineData("<a b='")]
+    [InlineData("<<b>")]
     [InlineData("<!--")]
     [InlineData("<script type=\"application/ld+json\">")]
     [InlineData("</script")]
@@ -231,12 +336,18 @@ public class RecipeJsonLdTests
     public void HandlesTwoMegabytesOfJunkQuickly(string piece)
     {
         var junk = string.Concat(Enumerable.Repeat(piece, 2 * 1024 * 1024 / piece.Length));
-        var inText = JsonSerializer.Serialize(Recipe(("name", "Юшка " + junk[..(junk.Length / 4)])));
+        // Unescaped, so that the text reaches the tag remover inside a page under the size limit.
+        var options = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var inText = Page(JsonSerializer.Serialize(Recipe(("name", "Юшка " + junk[..(512 * 1024)])), options)
+            .Replace("</s", "<\\/s").Replace("<!--", "<\\u0021--"));
+        Assert.True(inText.Length < 2 * 1024 * 1024);
         var watch = Stopwatch.StartNew();
 
         RecipeJsonLd.Parse(junk);
-        RecipeJsonLd.Parse(Page(inText));
+        var draft = RecipeJsonLd.Parse(inText);
 
+        Assert.NotNull(draft);
+        Assert.False(draft.Cut.HasFlag(RecipeCut.Page));
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
     }
 }

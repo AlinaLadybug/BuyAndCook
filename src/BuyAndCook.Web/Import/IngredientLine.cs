@@ -35,7 +35,7 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
     };
 
     private static readonly string AnyUnit = string.Join("|", Units.Select((u, i) => $"(?<u{i}>{u.Forms})"));
-    private const string Number = @"(?:\d{1,3}\s+\d/\d{1,2}|\d{1,3}/\d{1,3}|\d{1,3}\s?[½¼¾]|\d{1,6}(?:[.,]\d{1,3})?|[½¼¾])";
+    private const string Number = @"(?:[0-9]{1,3}\s+[0-9]/[0-9]{1,2}|[0-9]{1,3}/[0-9]{1,3}|[0-9]{1,3}\s?[½¼¾]|[0-9]{1,6}(?:[.,][0-9]{1,3})?|[½¼¾])";
     private const string Amount = $@"(?<a>{Number})(?:\s*[-–—]\s*(?<b>{Number}))?";
     private const string Phrase = "(?:за смаком|до смаку|по смаку|на смак|за бажанням|за потреби)";
     private const string Pinch = "(?:щіпка|щіпку|дрібка|дрібку)";
@@ -58,8 +58,19 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
         @"^(?:(?:ложк|ложок|ложечк|пачк|пачок|пачечк|упаковк|скибк|скибоч|скибок|шматк|шматоч|жмен|крапл|крапель|стакан)\p{L}*" +
         $@"|пучка|кіло|пів|ст\.|ч\.|х|x|{string.Join("|", Units.Select(u => u.Forms))})(?![\p{{L}}\d])");
 
-    // A second amount means two ingredients or a sum: the user has to sort that out.
-    private static readonly Regex SecondAmount = Make($@"\d\s*(?:{AnyUnit})(?![\p{{L}}\d])|\+");
+    // Without a unit the amount would become "шт", so anything that looks like a measure of its own is
+    // refused: Latin text, abbreviations, containers and every unit word.
+    private static readonly Regex OtherMeasure = Make(
+        @"^[^\p{L}]*[a-z]|^\p{L}{1,4}\.|(?<!\p{L})(?:(?:ст|ч|дес|стак)\.|(?:(?:ложк|ложок|ложеч|склянк|склянок|стакан|чаш|горнят|горщик" +
+        "|пляшк|пляшок|пляшеч|відр|відер|качан|пачк|пачок|пачеч|упаковк|упаковок|пакет|слоїк|слоїч|бляшан|жерстян|коробк|коробок" +
+        "|миск|мисок|тарілк|тарілок|келих|чарк|чарок|кухол|кухл|банк|банок|баноч|пучк|пучок|пучеч|жмен|жмін|шматк|шматоч|скибк" +
+        "|скибоч|скибок|крапл|крапел|кубик|брикет|гілк|гілоч|гілок|стебл|стебел|кіло|грам|літр|порці|пів(?:ложк|склянк|чашк|літр|пачк|банк))\\p{L}*" +
+        $@"|{string.Join("|", Units.Select(u => u.Forms))}|см|мм|дл|уп|пач|бан|пів|або)(?!\p{{L}}))");
+
+    // A half or a second amount: "2 з половиною", "2 яйця і 3 жовтки". A percentage is not an amount.
+    private static readonly Regex SecondAmount = Make(
+        @"[0-9½¼¾](?![0-9]*(?:[.,][0-9]+)?\s?%)|\+|^(?:і|й|та)(?!\p{L})|(?<!\p{L})з (?:половиною|чвертю)(?!\p{L})");
+    private static readonly Regex Thousands = Make(@"^[1-9][0-9]{0,2}[.,][0-9]{3}$");
     private static readonly Regex Brackets = Make(@"\([^()]*\)");
 
     public static IngredientLine Parse(string line)
@@ -129,6 +140,7 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
         if (match.Success)
         {
             return ReadQuantity(match) is { } quantity && ReadName(match) is { } name
+                && (ReadUnit(match) != null || !OtherMeasure.IsMatch(Brackets.Replace(name, note => note.Value.Any(char.IsDigit) ? " " : note.Value)))
                 ? new IngredientLine(original, name, quantity, ReadUnit(match) ?? "шт", true)
                 : null;
         }
@@ -203,9 +215,9 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
         return bottom == 0 ? 0 : (parts.Length == 2 ? Plain(parts[0]) : 0) + Plain(parts[^1]) / bottom;
     }
 
-    // \d also matches non-ASCII digits, which do not parse: they count as 0, so the line is not recognised.
+    // "1.000" and "1,500" may be a thousand or one: they count as 0, so the line is not recognised.
     private static double Plain(string text) =>
-        double.TryParse(text.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)
+        !Thousands.IsMatch(text) && double.TryParse(text.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)
             ? value
             : 0;
 

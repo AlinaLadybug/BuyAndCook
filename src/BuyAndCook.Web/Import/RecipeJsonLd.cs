@@ -17,7 +17,10 @@ public enum RecipeCut
     IngredientText = 8,
     Ingredients = 16,
     StepText = 32,
-    Steps = 64
+    Steps = 64,
+
+    /// <summary>An ingredient or a step was there but could not be read.</summary>
+    Unread = 128
 }
 
 public sealed record RecipeDraft(
@@ -42,6 +45,7 @@ public static class RecipeJsonLd
     private const int MaxIngredients = 100;
     private const int MaxSteps = 60;
     private const int MaxMinutes = 7 * 24 * 60;
+    private const int TagPasses = 3;
 
     private static readonly JsonDocumentOptions Json = new()
     {
@@ -50,12 +54,12 @@ public static class RecipeJsonLd
         CommentHandling = JsonCommentHandling.Skip
     };
 
-    private static readonly string[] Wrappers = { "<!--", "-->", "<![CDATA[", "]]>", "//", "/*", "*/" };
+    private static readonly string[] Wrappers = { "<!--", "-->", "<![CDATA[", "]]>", "//", "/*", "*/", ";" };
     private static readonly string[] RawText = { "script", "style", "textarea", "title" };
     private static readonly string[] BlockTags = { "br", "p", "div", "li", "ul", "ol", "tr", "h1", "h2", "h3", "h4", "h5", "h6" };
 
     private static readonly Regex Duration = new(
-        @"^P(?:(\d{1,4})D)?(?:T(?:(\d{1,5})H)?(?:(\d{1,6})M)?(?:(\d{1,7})S)?)?$",
+        @"^P(?:0+Y)?(?:0+M)?(?:0+W)?(?:([0-9]{1,4})D)?(?:T(?:([0-9]{1,5})H)?(?:([0-9]{1,6})M)?(?:([0-9]{1,7})(?:\.[0-9]{1,6})?S)?)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private static readonly Regex Yield = new(
@@ -75,17 +79,16 @@ public static class RecipeJsonLd
         {
             try
             {
-                using var document = JsonDocument.Parse(EscapeControls(Unwrap(block)), Json);
+                using var document = JsonDocument.Parse(Repair(Unwrap(block)), Json);
                 foreach (var node in Recipes(document.RootElement))
                 {
-                    if (Draft(node, cut) is { } draft)
+                    if (Candidate(node, cut) is { } draft)
                     {
                         return draft;
                     }
                 }
             }
-            // InvalidOperationException: an escaped lone surrogate in a string or a key.
-            catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
+            catch (Exception error) when (error is JsonException or ArgumentException)
             {
             }
         }
@@ -93,38 +96,46 @@ public static class RecipeJsonLd
         return null;
     }
 
+    /// <summary>An unreadable string spoils its own recipe only.</summary>
+    private static RecipeDraft? Candidate(JsonElement recipe, RecipeCut cut)
+    {
+        try
+        {
+            return Draft(recipe, cut);
+        }
+        // An escaped lone surrogate in a string or a key.
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static RecipeDraft? Draft(JsonElement recipe, RecipeCut cut)
     {
         var name = Cap(OneLine(Text(recipe, "name")), MaxName, RecipeCut.Name, ref cut);
 
         var ingredients = new List<string>();
-        var lines = Property(recipe, "recipeIngredient") ?? Property(recipe, "ingredients");
-        foreach (var line in IngredientTexts(lines))
-        {
-            if (ingredients.Count == MaxIngredients)
-            {
-                cut |= RecipeCut.Ingredients;
-                break;
-            }
-
-            ingredients.Add(Cap(line, MaxIngredient, RecipeCut.IngredientText, ref cut));
-        }
-
+        AddIngredients(Property(recipe, "recipeIngredient") ?? Property(recipe, "ingredients"), ingredients, ref cut);
         if (name.Length == 0 || ingredients.Count == 0)
         {
             return null;
         }
 
         var steps = new List<string>();
-        foreach (var step in StepTexts(Property(recipe, "recipeInstructions")))
+        if (Property(recipe, "recipeInstructions") is { } instructions)
         {
-            if (steps.Count == MaxSteps)
+            // One string for all steps: a line per step.
+            if (instructions.ValueKind == JsonValueKind.String)
             {
-                cut |= RecipeCut.Steps;
-                break;
+                foreach (var line in Lines(instructions.GetString()!))
+                {
+                    AddStep(line, steps, ref cut);
+                }
             }
-
-            steps.Add(Cap(step, MaxStep, RecipeCut.StepText, ref cut));
+            else
+            {
+                AddSteps(instructions, steps, ref cut);
+            }
         }
 
         var author = Author(Property(recipe, "author"));
@@ -171,7 +182,7 @@ public static class RecipeJsonLd
             }
 
             var tag = html[start..Math.Min(i, start + 10)].ToLowerInvariant();
-            var type = TypeAttribute(html, ref i);
+            SkipTag(html, ref i, out var type);
             at = i;
             if (!RawText.Contains(tag))
             {
@@ -189,10 +200,13 @@ public static class RecipeJsonLd
         }
     }
 
-    /// <summary>Walks the attributes, leaves the position after the '>' and returns the value of "type".</summary>
-    private static string? TypeAttribute(string html, ref int i)
+    /// <summary>
+    /// Walks the attributes, leaves the position after the '>' and gives the value of "type".
+    /// False when the tag never ends; a '>' inside a quoted value does not end it.
+    /// </summary>
+    private static bool SkipTag(string html, ref int i, out string? type)
     {
-        string? type = null;
+        type = null;
         while (i < html.Length && html[i] != '>')
         {
             if (char.IsWhiteSpace(html[i]) || html[i] == '/')
@@ -241,12 +255,13 @@ public static class RecipeJsonLd
             }
         }
 
-        if (i < html.Length)
+        if (i >= html.Length)
         {
-            i++;
+            return false;
         }
 
-        return type;
+        i++;
+        return true;
     }
 
     private static void SkipSpace(string html, ref int i)
@@ -302,8 +317,8 @@ public static class RecipeJsonLd
         return span.ToString();
     }
 
-    /// <summary>Sites put raw line breaks inside JSON strings; browsers' readers accept them, ours does not.</summary>
-    private static string EscapeControls(string json)
+    /// <summary>Raw line breaks and \' inside strings are common on sites; the JSON reader refuses both.</summary>
+    private static string Repair(string json)
     {
         var result = new StringBuilder(json.Length);
         bool inString = false, escaped = false;
@@ -319,6 +334,11 @@ public static class RecipeJsonLd
 
                 result.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
                 continue;
+            }
+
+            if (escaped && c == '\'')
+            {
+                result.Length--;
             }
 
             result.Append(c);
@@ -370,8 +390,17 @@ public static class RecipeJsonLd
     }
 
     private static bool IsRecipe(JsonElement? type) => Items(type).Any(item =>
-        item.ValueKind == JsonValueKind.String
-        && item.GetString()!.Split('/', ':')[^1].Equals("Recipe", StringComparison.OrdinalIgnoreCase));
+    {
+        try
+        {
+            return item.ValueKind == JsonValueKind.String
+                && item.GetString()!.Split('/', ':')[^1].Equals("Recipe", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    });
 
     private static JsonElement? Property(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : null;
@@ -391,49 +420,164 @@ public static class RecipeJsonLd
         .Select(entry => OneLine(entry.ValueKind == JsonValueKind.String ? entry.GetString()! : Text(entry, "name")))
         .FirstOrDefault(name => name.Length > 0);
 
-    private static IEnumerable<string> IngredientTexts(JsonElement? lines)
+    /// <summary>Strings, arrays, ItemList wrappers, {text} and PropertyValue {name, value, unitText}.</summary>
+    private static void AddIngredients(JsonElement? element, List<string> into, ref RecipeCut cut)
     {
-        // One string for the whole list: a line per ingredient.
-        if (lines is { ValueKind: JsonValueKind.String } single)
+        if (element is not { } item || item.ValueKind == JsonValueKind.Null || cut.HasFlag(RecipeCut.Ingredients))
         {
-            return Lines(single.GetString()!);
+            return;
         }
 
-        return Items(lines)
-            .Select(item => OneLine(item.ValueKind == JsonValueKind.String ? item.GetString()! : Text(item, "name")))
-            .Where(line => line.Length > 0);
+        switch (item.ValueKind)
+        {
+            case JsonValueKind.String:
+                foreach (var line in Lines(item.GetString()!))
+                {
+                    AddIngredient(line, into, ref cut);
+                }
+
+                break;
+            case JsonValueKind.Array:
+                foreach (var child in item.EnumerateArray())
+                {
+                    AddIngredients(child, into, ref cut);
+                }
+
+                break;
+            case JsonValueKind.Object when (Property(item, "itemListElement") ?? Property(item, "item")) is { } nested:
+                AddIngredients(nested, into, ref cut);
+                break;
+            case JsonValueKind.Object:
+                var text = OneLine(Text(item, "text"));
+                if (text.Length == 0)
+                {
+                    var value = Property(item, "value") switch
+                    {
+                        { ValueKind: JsonValueKind.Number } number => number.GetRawText(),
+                        _ => Text(item, "value")
+                    };
+                    var unit = Text(item, "unitText");
+                    text = OneLine($"{Text(item, "name")} {value} {unit}");
+
+                    // An amount this does not read: the line is kept, but it is not the whole of it.
+                    if (Property(item, "minValue") != null || Property(item, "maxValue") != null
+                        || (unit.Length == 0 && Property(item, "unitCode") != null)
+                        || (value.Length == 0 && Property(item, "value") != null))
+                    {
+                        cut |= RecipeCut.Unread;
+                    }
+                }
+
+                if (text.Length > 0)
+                {
+                    AddIngredient(text, into, ref cut);
+                }
+                else
+                {
+                    cut |= RecipeCut.Unread;
+                }
+
+                break;
+            default:
+                cut |= RecipeCut.Unread;
+                break;
+        }
     }
 
-    private static IEnumerable<string> StepTexts(JsonElement? instructions)
+    private static void AddIngredient(string line, List<string> into, ref RecipeCut cut)
     {
-        if (instructions is { ValueKind: JsonValueKind.String } single)
+        if (into.Count == MaxIngredients)
         {
-            return Lines(single.GetString()!);
+            cut |= RecipeCut.Ingredients;
+            return;
         }
 
-        return Items(instructions).SelectMany(StepsOf);
+        into.Add(Cap(line, MaxIngredient, RecipeCut.IngredientText, ref cut));
     }
 
-    private static IEnumerable<string> StepsOf(JsonElement item)
+    /// <summary>HowToStep, HowToSection and ItemList with nested steps, ListItem, strings and arrays.</summary>
+    private static void AddSteps(JsonElement item, List<string> into, ref RecipeCut cut)
     {
-        // HowToSection and ItemList hold steps; a ListItem wraps one.
-        if ((Property(item, "itemListElement") ?? Property(item, "item")) is { } nested)
+        if (item.ValueKind == JsonValueKind.Null || cut.HasFlag(RecipeCut.Steps))
         {
-            return Items(nested).SelectMany(StepsOf);
+            return;
         }
 
         if (item.ValueKind == JsonValueKind.Array)
         {
-            return item.EnumerateArray().SelectMany(StepsOf);
+            foreach (var child in item.EnumerateArray())
+            {
+                AddSteps(child, into, ref cut);
+            }
+
+            return;
         }
 
-        var text = OneLine(item.ValueKind == JsonValueKind.String ? item.GetString()! : Text(item, "text"));
-        if (text.Length == 0)
+        if (item.ValueKind is not (JsonValueKind.String or JsonValueKind.Object))
         {
-            text = OneLine(Text(item, "name"));
+            cut |= RecipeCut.Unread;
+            return;
         }
 
-        return text.Length > 0 ? new[] { text } : Enumerable.Empty<string>();
+        if (item.ValueKind == JsonValueKind.String)
+        {
+            var line = OneLine(item.GetString()!);
+            if (line.Length > 0)
+            {
+                AddStep(line, into, ref cut);
+            }
+
+            return;
+        }
+
+        var text = OneLine(Text(item, "text"));
+        if (text.Length > 0)
+        {
+            AddStep(text, into, ref cut);
+        }
+
+        var nested = Property(item, "itemListElement") ?? Property(item, "item");
+        // A ListItem may only point at its step.
+        if (nested is { ValueKind: JsonValueKind.String } link && IsLink(link.GetString()!))
+        {
+            nested = null;
+        }
+
+        var count = into.Count;
+        if (nested is { } children)
+        {
+            AddSteps(children, into, ref cut);
+        }
+
+        if (text.Length == 0 && into.Count == count)
+        {
+            // The name of an empty section is a title, not a step.
+            var name = Property(item, "itemListElement") == null ? OneLine(Text(item, "name")) : string.Empty;
+            if (name.Length > 0)
+            {
+                AddStep(name, into, ref cut);
+            }
+            else if (Property(item, "itemListElement") is not { ValueKind: JsonValueKind.Array } empty || empty.GetArrayLength() > 0)
+            {
+                cut |= RecipeCut.Unread;
+            }
+        }
+    }
+
+    private static bool IsLink(string text) =>
+        text.StartsWith('#') || text.StartsWith('/')
+        || text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+        || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+    private static void AddStep(string step, List<string> into, ref RecipeCut cut)
+    {
+        if (into.Count == MaxSteps)
+        {
+            cut |= RecipeCut.Steps;
+            return;
+        }
+
+        into.Add(Cap(step, MaxStep, RecipeCut.StepText, ref cut));
     }
 
     private static int? Servings(JsonElement? yield)
@@ -472,29 +616,49 @@ public static class RecipeJsonLd
         return other ? null : bare;
     }
 
+    /// <summary>totalTime, else prepTime + cookTime; null when a time that is needed cannot be read.</summary>
     private static int? TotalMinutes(JsonElement recipe)
     {
-        var total = Minutes(Text(recipe, "totalTime"))
-            ?? (Minutes(Text(recipe, "prepTime")) ?? 0) + (Minutes(Text(recipe, "cookTime")) ?? 0);
+        var total = Minutes(recipe, "totalTime");
+        if (total == 0)
+        {
+            total = Minutes(recipe, "prepTime") + Minutes(recipe, "cookTime");
+        }
+
         return total is >= 1 and <= MaxMinutes ? (int)total : null;
     }
 
-    /// <summary>ISO 8601 duration in whole minutes; null when unreadable or zero.</summary>
-    private static long? Minutes(string text)
+    /// <summary>An ISO 8601 duration in whole minutes; 0 when absent, null when unreadable.</summary>
+    private static long? Minutes(JsonElement recipe, string name)
     {
-        var match = text.Length <= 40 ? Duration.Match(text.Trim()) : Match.Empty;
+        if (Property(recipe, name) is not { } value || value.ValueKind == JsonValueKind.Null)
+        {
+            return 0;
+        }
+
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var text = value.GetString()!.Trim();
+        if (text.Length == 0)
+        {
+            return 0;
+        }
+
+        var match = text.Length <= 40 ? Duration.Match(text) : Match.Empty;
         if (!match.Success)
         {
             return null;
         }
 
         long Part(int group) => match.Groups[group].Success
-            && long.TryParse(match.Groups[group].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
-                ? value
+            && long.TryParse(match.Groups[group].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                ? number
                 : 0;
 
-        var minutes = Part(1) * 1440 + Part(2) * 60 + Part(3) + Part(4) / 60;
-        return minutes > 0 ? minutes : null;
+        return Part(1) * 1440 + Part(2) * 60 + Part(3) + Part(4) / 60;
     }
 
     // ---- Text ----
@@ -506,10 +670,27 @@ public static class RecipeJsonLd
         .Select(IngredientLine.SingleLine)
         .Where(line => line.Length > 0);
 
-    /// <summary>Entities decoded, then tags removed (with the content of script and style).</summary>
+    /// <summary>Entities decoded, then tags removed until none is left (a few passes at most).</summary>
     private static string PlainText(string html)
     {
         var text = WebUtility.HtmlDecode(html);
+        for (var pass = 0; pass < TagPasses; pass++)
+        {
+            var stripped = StripTags(text);
+            if (stripped == text)
+            {
+                break;
+            }
+
+            text = stripped;
+        }
+
+        return text;
+    }
+
+    /// <summary>Removes tags and comments, with the content of script and style.</summary>
+    private static string StripTags(string text)
+    {
         var result = new StringBuilder(text.Length);
         var at = 0;
         while (at < text.Length)
@@ -521,6 +702,7 @@ public static class RecipeJsonLd
             }
 
             result.Append(text, at, open - at);
+            at = open;
             var next = text[open + 1];
             if (!(char.IsAsciiLetter(next) || next is '/' or '!'))
             {
@@ -530,27 +712,41 @@ public static class RecipeJsonLd
                 continue;
             }
 
-            var end = text.IndexOf('>', open + 1);
-            if (end < 0)
+            var nameStart = next == '/' ? open + 2 : open + 1;
+            var i = nameStart;
+            while (i < text.Length && !char.IsWhiteSpace(text[i]) && text[i] is not ('/' or '>' or '<'))
             {
-                at = open;
+                i++;
+            }
+
+            var tag = text[nameStart..i].ToLowerInvariant();
+            if (next == '!')
+            {
+                var comment = string.CompareOrdinal(text, open, "<!--", 0, 4) == 0;
+                var end = text.IndexOf(comment ? "-->" : ">", open + 2, StringComparison.Ordinal);
+                if (end < 0)
+                {
+                    break;
+                }
+
+                at = end + (comment ? 3 : 1);
+                continue;
+            }
+
+            // A tag that never ends is text; stopping here keeps the pass linear.
+            if (!SkipTag(text, ref i, out _))
+            {
                 break;
             }
 
-            var nameStart = next == '/' ? open + 2 : open + 1;
-            var nameEnd = nameStart;
-            while (nameEnd < end && char.IsAsciiLetterOrDigit(text[nameEnd]))
-            {
-                nameEnd++;
-            }
-
-            var tag = text[nameStart..nameEnd].ToLowerInvariant();
             if (BlockTags.Contains(tag))
             {
                 result.Append('\n');
             }
 
-            at = next != '/' && tag is "script" or "style" ? ClosingTag(text, tag, end + 1) : end + 1;
+            // Without a closing tag only the tag goes: the rest of the line must not vanish.
+            var close = next != '/' && tag is "script" or "style" ? ClosingTag(text, tag, i) : text.Length;
+            at = close < text.Length ? close : i;
         }
 
         return result.Append(text, at, text.Length - at).ToString();
