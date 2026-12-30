@@ -394,6 +394,7 @@ details.ui-sources { display: block; }
 .ui-suggest-title { padding: 10px 16px 6px; }
 .ui-suggest-option { display: flex; align-items: center; min-height: 44px; padding: 6px 16px; cursor: pointer; }
 .ui-suggest-option:hover, .ui-suggest-option[aria-selected="true"] { background: var(--sage); }
+.ui-suggest-option[aria-selected="true"] { outline: 3px solid var(--forest); outline-offset: -3px; }
 .ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; font-size: 16px; color: var(--ink); }
 .ui-silpo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0 4px; border-bottom: 1px solid rgba(14, 21, 14, .12); overflow-wrap: anywhere; }
 .ui-silpo-row > * { flex: 0 0 100%; min-width: 0; }

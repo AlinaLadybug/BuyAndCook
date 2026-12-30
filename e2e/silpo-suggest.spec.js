@@ -41,6 +41,44 @@ test('typing suggests stores and addresses, and a store is saved as pickup', asy
   await expect(page.getByTestId('silpo-delivery')).toContainText(STORE);
 });
 
+test('stores appear while the address answer is still slow', async ({ page }) => {
+  await openEditor(page);
+  await field(page).fill('Наварія, Вигадана'); // the stub answers these addresses late
+  await expect(option(page, STORE)).toBeVisible();
+  expect(await places(page).count()).toBe(0);
+  await expect(places(page).getByRole('option')).toHaveText([STREET]);
+});
+
+test('a street without a house drops the time of the chosen store', async ({ page }) => {
+  await openEditor(page);
+  const confirm = page.getByRole('button', { name: 'Підтвердити час' });
+  const chooseStoreThenStreet = async () => {
+    await field(page).fill('Нава');
+    await option(page, STORE).click();
+    await expect(page.getByRole('button', { name: 'Обрати магазин' })).toBeVisible();
+    await expect(confirm).toHaveCount(1);
+    await field(page).fill('Нава');
+    await option(page, STREET).click();
+    await expect(page.getByRole('button', { name: 'Обрати магазин' })).toHaveCount(0);
+  };
+
+  await chooseStoreThenStreet();
+  await expect(confirm).toHaveCount(0);
+
+  // With a ready cart the time picker of that cart comes back with its own times.
+  await field(page).fill('Нава');
+  await option(page, STORE).click();
+  await confirm.click();
+  await page.getByRole('button', { name: 'Змінити' }).click();
+  await expect(page.getByRole('heading', { name: 'Інший час' })).toBeVisible();
+  const times = await page.locator('.ui-silpo select option').allTextContents();
+  expect(times.length).toBeGreaterThan(0);
+  await chooseStoreThenStreet();
+  await expect(page.getByRole('heading', { name: 'Інший час' })).toBeVisible();
+  await expect(confirm).toHaveCount(1);
+  await expect(page.locator('.ui-silpo select option')).toHaveText(times);
+});
+
 test('a street, then a house number, then delivery home', async ({ page }) => {
   await openEditor(page);
   await field(page).fill('Нава');
@@ -132,7 +170,7 @@ test('a slow older answer does not replace a newer one or come back after a sear
 
   await field(page).fill('Нава дуже довго');
   await page.waitForTimeout(700);
-  await page.getByRole('button', { name: 'Знайти' }).press('Enter');
+  await field(page).press('Enter'); // the focus stays in the field: no blur closes the list
   await expect(page.getByTestId('silpo-message').filter({ hasText: 'не знайдено' })).toBeVisible();
   await page.waitForTimeout(1500);
   await expect(list(page)).toBeHidden();

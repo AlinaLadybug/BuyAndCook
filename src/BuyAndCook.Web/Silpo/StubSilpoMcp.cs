@@ -50,8 +50,8 @@ public sealed class StubSilpoMcp : ISilpoMcp
         }
 
         var input = JsonSerializer.SerializeToNode(arguments, JsonSerializerOptions.Web)!.AsObject();
-        // This address alone is slow to answer: a later request overtakes it.
-        if (input["address"] is JsonValue asked && asked.ToString().Contains("дуже довго"))
+        // These addresses alone are slow to answer: a later request or the store list overtakes them.
+        if (input["address"] is JsonValue asked && (asked.ToString().Contains("дуже довго") || asked.ToString().Contains("Вигадана")))
         {
             await Task.Delay(1500, cancellationToken);
         }
@@ -153,6 +153,7 @@ public sealed class StubSilpoMcp : ISilpoMcp
                 cart!["deliveryType"] = input["deliveryType"]!.DeepClone();
                 cart["timeslot"] = input["timeslot"]!.DeepClone();
                 cart["address"] = input["address"]!.DeepClone();
+                cart["shipments"]![0]!["branchId"] = input["shipments"]![0]!["branchId"]!.DeepClone();
                 return new JsonObject { ["success"] = true };
             case "silpo_find_products_batch":
                 return new JsonObject
@@ -198,7 +199,7 @@ public sealed class StubSilpoMcp : ISilpoMcp
             ["street"] = input["street"]?.DeepClone(),
             ["house"] = input["house"]?.DeepClone()
         },
-        ["shipments"] = new JsonArray(new JsonObject { ["branchId"] = Branch, ["companyId"] = Company, ["products"] = new JsonArray() }),
+        ["shipments"] = new JsonArray(new JsonObject { ["branchId"] = input["branchId"]!.DeepClone(), ["companyId"] = Company, ["products"] = new JsonArray() }),
         ["calculation"] = new JsonObject
         {
             ["totalAfterDiscounts"] = 473.01,

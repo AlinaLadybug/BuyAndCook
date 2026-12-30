@@ -127,7 +127,7 @@
                                         <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
                                         <p class="ui-muted">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
                                     </div>
-                                    <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
+                                    <SlotPicker Slots="_currentSlots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
                                     @Message(Spot.CurrentSlot)
                                 }
                                 <div>
@@ -184,7 +184,7 @@
                                     </div>
                                     <button class="ui-btn ui-btn-outline" aria-disabled="@AriaBusy">Знайти</button>
                                 </form>
-                                <p class="ui-muted" id="silpo-address-hint">@(_needsHouse ? "Допиши номер будинку" : "Почни вводити місто чи вулицю: підкажемо магазини Сільпо й адреси.")</p>
+                                <p class="ui-muted" id="silpo-address-hint">@(_houseHint != "" ? _houseHint : "Почни вводити місто чи вулицю: підкажемо магазини Сільпо й адреси.")</p>
                                 @Message(Spot.Search)
                                 @if (_address != null)
                                 {
@@ -445,7 +445,8 @@
     private SilpoDeliveryOption? _option;
     private IReadOnlyList<SilpoBranchInfo> _branches = Array.Empty<SilpoBranchInfo>();
     private SilpoBranchInfo? _pickup;
-    private IReadOnlyList<SilpoSlot> _slots = Array.Empty<SilpoSlot>();
+    private IReadOnlyList<SilpoSlot> _slots = Array.Empty<SilpoSlot>(); // for the new address
+    private IReadOnlyList<SilpoSlot> _currentSlots = Array.Empty<SilpoSlot>(); // for the store of the current cart
 
     // Suggestions under the address field. Stores are kept in memory only, while the editor is open.
     private IReadOnlyList<SilpoBranchInfo> _stores = Array.Empty<SilpoBranchInfo>();
@@ -454,7 +455,7 @@
     private string _suggestNote = "";
     private int _active = -1; // the option chosen with the arrows: stores first, then addresses
     private int _asked; // the newest request: an older answer is dropped
-    private bool _needsHouse;
+    private string _houseHint = ""; // what to add to the chosen place
     private bool _reveal; // the list or the active option may be out of sight
 
     private bool Suggesting => _stores.Count > 0 || _places.Count > 0 || _suggestNote != "";
@@ -723,10 +724,11 @@
         _option = null;
         _pickup = null;
         _slots = Array.Empty<SilpoSlot>();
+        _currentSlots = Array.Empty<SilpoSlot>();
         _addresses = await Shop.GetSavedAddressesAsync(_userId!);
         if (_cart != null && _cart.BranchId != "")
         {
-            _slots = await Shop.GetSlotsAsync(_userId!, _cart.BranchId, _cart.DeliveryType);
+            _currentSlots = await Shop.GetSlotsAsync(_userId!, _cart.BranchId, _cart.DeliveryType);
         }
     }
 
@@ -743,7 +745,7 @@
     // Not RunAsync: typing stays free and the buttons stay enabled.
     private async Task SuggestAsync()
     {
-        (_needsHouse, _active) = (false, -1);
+        (_houseHint, _active) = ("", -1);
         var text = _addressText.Trim();
         if (text.Length < 3)
         {
@@ -753,7 +755,8 @@
 
         var asked = ++_asked;
         await Task.Delay(400);
-        if (asked != _asked)
+        // No calls while an action runs: an expired sign-in would clear _userId under it.
+        if (asked != _asked || IsBusy)
         {
             return;
         }
@@ -765,7 +768,22 @@
             // No cancelling: it could cut a token refresh in half. A late answer is dropped instead.
             var storeList = LoadStoresAsync(_userId!);
             var found = TryLoadAsync(Shop.SuggestAddressesAsync(_userId!, text, CancellationToken.None));
-            (stores, places) = (await storeList, await found);
+            // We may return before awaiting this call: its failure must not stay unobserved.
+            _ = found.ContinueWith(task => task.Exception, TaskScheduler.Default);
+            stores = await storeList;
+
+            // With the arrows in use the shown list stays.
+            if (asked != _asked || _active >= 0)
+            {
+                return;
+            }
+
+            // Stores first: addresses may take much longer.
+            _stores = SilpoShop.MatchBranches(stores ?? Array.Empty<SilpoBranchInfo>(), text);
+            _places = Array.Empty<SilpoAddress>();
+            (_suggestNote, _reveal) = ("", true);
+            StateHasChanged();
+            places = await found;
         }
         catch (SilpoSignInRequiredException)
         {
@@ -782,8 +800,6 @@
             return;
         }
 
-        _active = -1;
-        _stores = SilpoShop.MatchBranches(stores ?? Array.Empty<SilpoBranchInfo>(), text);
         _places = places ?? Array.Empty<SilpoAddress>();
         _suggestNote = _stores.Count > 0 || _places.Count > 0 ? ""
             : stores == null || places == null ? "Підказки зараз недоступні. Введи адресу повністю й натисни «Знайти»."
@@ -830,7 +846,7 @@
     {
         CloseSuggestions();
         _storeList = null;
-        _needsHouse = false;
+        _houseHint = "";
     }
 
     private void AddressKey(KeyboardEventArgs key)
@@ -882,7 +898,9 @@
             // The field keeps the focus, and setting its text puts the caret at the end.
             _addressText = place.Text + ", ";
             CloseSuggestions();
-            _needsHouse = true;
+            _houseHint = string.IsNullOrEmpty(place.Street) ? "Допиши вулицю й номер будинку" : "Допиши номер будинку";
+            // The time chosen for another place must not stay ready to confirm.
+            (_address, _option, _pickup, _slots) = (null, null, null, Array.Empty<SilpoSlot>());
             return Task.CompletedTask;
         }
 
@@ -1009,7 +1027,7 @@
         }
 
         CloseSuggestions();
-        _needsHouse = false;
+        _houseHint = "";
         _busy = message;
         _error = "";
         _at = at;

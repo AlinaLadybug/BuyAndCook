@@ -136,6 +136,35 @@ public class SilpoShopTests
         Assert.Equal(new[] { "", "5", "", "", "" }, found.Select(address => address.House));
     }
 
+    [Theory]
+    [InlineData("Міс", "")]
+    [InlineData("Міс 7", "7")]
+    public async Task Without_the_match_flag_a_house_needs_a_typed_number(string text, string house)
+    {
+        var shop = new SilpoShop(new Answering(new
+        {
+            addresses = new[] { new { city = "Місто", street = "вулиця Перша", houseNumber = "7", latitude = 50, longitude = 30 } }
+        }));
+
+        Assert.Equal(house, (await shop.SuggestAddressesAsync(User, text, CancellationToken.None)).Single().House);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_cart_moves_to_the_chosen_store(bool hasCart)
+    {
+        // Before the Kyiv address: after it the stub lists the Kyiv store only.
+        var store = (await _shop.GetBranchesAsync(User, CancellationToken.None)).Single(branch => branch.City == "Наварія");
+        var cart = hasCart ? await CreateCartAsync() : null;
+        var address = new SilpoAddress(store.Address, store.City, store.Address, "", null, false, store.Latitude, store.Longitude);
+        var slot = (await _shop.GetSlotsAsync(User, store.Id, "SelfPickup")).First();
+
+        cart = await _shop.SetDeliveryAsync(User, cart, address, "SelfPickup", store, store.Id, slot);
+
+        Assert.Equal(store.Id, cart.BranchId);
+    }
+
     [Fact]
     public async Task All_open_stores_are_listed()
     {
