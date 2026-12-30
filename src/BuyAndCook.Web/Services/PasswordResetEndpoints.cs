@@ -44,8 +44,11 @@ public static class PasswordResetEndpoints
             {
                 // A second factor set up before the address was proven would lock its owner out. The only tokens
                 // Identity stores are the authenticator key and the recovery codes.
+                // A provider linked before that may be a stranger's (Facebook does not verify addresses) and would
+                // keep its way in. The owner links theirs again by entering the new password once.
                 user.TwoFactorEnabled = false;
                 db.UserTokens.RemoveRange(await db.UserTokens.Where(stored => stored.UserId == user.Id).ToListAsync());
+                db.UserLogins.RemoveRange(await db.UserLogins.Where(login => login.UserId == user.Id).ToListAsync());
                 user.EmailConfirmed = true;
             }
 
@@ -55,7 +58,7 @@ public static class PasswordResetEndpoints
             // Also changes the security stamp: the token cannot be used again, and old cookies and tokens stop.
             // An account made with Google or Facebook has no password, and this adds one. That is safe although sign-up
             // does not confirm addresses: only the reader of the letter gets here, and whoever had registered someone
-            // else's address before loses their password and sessions.
+            // else's address before loses their password, sessions and linked providers.
             var result = await users.ResetPasswordAsync(user, token, password ?? "");
             if (!result.Succeeded)
             {

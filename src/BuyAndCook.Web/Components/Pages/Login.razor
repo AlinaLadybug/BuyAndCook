@@ -129,7 +129,14 @@
     private IReadOnlyList<Microsoft.AspNetCore.Authentication.AuthenticationScheme> providers = [];
 
     private RenderFragment? Alert => Message is { } message
-        ? @<p class="ui-error" role="alert">@message</p>
+        ? @<p class="ui-error" role="alert">
+            @(message + " ")
+            @if (Error == "exists" && providers.Count > 0)
+            {
+                <span>Якщо акаунт створено через @string.Join(" чи ", providers.Select(provider => provider.DisplayName)), увійди так само, а потім</span>
+                <a class="ui-link" href="/set-password" target="_top">додай пароль</a>
+            }
+        </p>
         : null;
 
     private string? Message => Error switch
@@ -139,7 +146,7 @@
         "exists" or "exists-external" => "Такий email уже зареєстрований. Увійди тим способом, яким реєструвався.",
         "register" => "Не вдалося зареєструватися. Пароль має містити щонайменше 8 символів.",
         "email" or "email-external" => "Ця адреса email не підходить. Перевір її або спробуй іншу.",
-        "external" => "Вхід не вдався: провайдер не підтвердив доступ або не передав email.",
+        "external" => "Вхід не вдався: провайдер не підтвердив доступ, не передав email або минуло забагато часу. Спробуй ще раз.",
         _ => null
     };
 
