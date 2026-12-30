@@ -49,6 +49,14 @@ public sealed class CalendarPageTests : IDisposable
     private static string Range(string html) => Regex.Match(html, "<p class=\"ui-range\">(.*?)</p>").Groups[1].Value;
 
     [Fact]
+    public async Task An_empty_week_links_to_the_ready_menus()
+    {
+        var client = await SignedInAsync(_app);
+
+        Assert.Contains("href=\"/menus\"", await PageAsync(client, "/calendar"));
+    }
+
+    [Fact]
     public async Task The_address_chooses_the_week()
     {
         var client = await SignedInAsync(_app);

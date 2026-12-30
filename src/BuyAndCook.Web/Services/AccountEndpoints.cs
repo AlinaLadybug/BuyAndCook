@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Web.Api;
 using BuyAndCook.Web.Data;
@@ -185,7 +186,12 @@ public static class AccountEndpoints
 
     // Where "browse without signing in" leads: back to the catalogue, never to a page that needs an account.
     internal static string GuestAddress(string? returnUrl) =>
-        Local(returnUrl) is var url && (url == "/" || url.StartsWith("/?")) ? url : "/";
+        Local(returnUrl) is var url && (url == "/" || url.StartsWith("/?") || IsMenus(url)) ? url : "/";
+
+    // The catalogue of menus or one menu, in the forms the router takes. A menu id has no dot, percent sign or
+    // slash, so nothing here can lead the browser out of /menus.
+    private static bool IsMenus(string url) =>
+        Regex.IsMatch(url, @"^/menus(/[a-z0-9-]+)?/?([?#].*)?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static async Task CompleteAsync(HttpContext context, GuestAction action)
     {

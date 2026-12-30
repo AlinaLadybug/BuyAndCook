@@ -83,6 +83,8 @@
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/16389217",
       "author": "Anastasiia Kalina",
+      "servings": 6,
+      "totalMinutes": 90,
       "ingredients": [
         { "name": "Борошно", "quantity": 200, "unit": "г" },
         { "name": "Молоко", "quantity": 500, "unit": "мл" },
@@ -105,6 +107,8 @@
       "imageUrl": "",
       "sourceUrl": "https://cookpad.com/ua/recipes/25020130",
       "author": "Rita Istomina",
+      "servings": 4,
+      "totalMinutes": 20,
       "ingredients": [
         { "name": "Помідори", "quantity": 3, "unit": "шт" },
         { "name": "Огірки", "quantity": 3, "unit": "шт" },
@@ -145,6 +149,34 @@
         "Додати борошно з розпушувачем і замісити тісто.",
         "Вмішати вершковий сир, охолодити тісто 15 хвилин.",
         "Сформувати кульки та випікати до легкого золотистого кольору."
+      ]
+    }
+  ],
+  "menus": [
+    {
+      "id": "home-week",
+      "title": "Домашній тиждень",
+      "author": "BuyAndCook",
+      "topics": ["Українська кухня", "Для родини"],
+      "dishes": [
+        { "day": 1, "meal": "dinner", "recipeId": "borscht-ua" },
+        { "day": 2, "meal": "breakfast", "recipeId": "syrnyky" },
+        { "day": 3, "meal": "lunch", "recipeId": "plov-pork" },
+        { "day": 4, "meal": "dinner", "recipeId": "greek-salad" },
+        { "day": 6, "meal": "breakfast", "recipeId": "mlynci-milk" },
+        { "day": 7, "meal": "lunch", "recipeId": "american-cookies" }
+      ]
+    },
+    {
+      "id": "weekend",
+      "title": "Смачні вихідні",
+      "author": "BuyAndCook",
+      "topics": ["Вихідні", "Випічка"],
+      "dishes": [
+        { "day": 6, "meal": "breakfast", "recipeId": "mlynci-milk" },
+        { "day": 6, "meal": "dinner", "recipeId": "plov-pork" },
+        { "day": 7, "meal": "breakfast", "recipeId": "syrnyky" },
+        { "day": 7, "meal": "lunch", "recipeId": "american-cookies" }
       ]
     }
   ]
