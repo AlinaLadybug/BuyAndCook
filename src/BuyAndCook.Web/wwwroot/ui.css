@@ -151,6 +151,9 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-range { margin: 0; font-size: 24px; font-weight: 300; text-wrap: balance; }
 .ui .ui-to-today { display: none; }
 .ui .ui-note { margin-top: 16px; }
+.ui .ui-move-week { margin-top: 12px; }
+.ui-preview { display: flex; flex-direction: column; gap: 12px; align-self: stretch; }
+.ui .ui-preview p { margin: 0; }
 .ui-week { margin-top: 24px; }
 .ui-day { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 20px 14px; border: 2px solid transparent; border-top-color: rgba(14, 21, 14, .12); }
 .ui-day[aria-current] { border-color: var(--forest); border-radius: 24px; }
@@ -184,7 +187,9 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-panel-foot .ui-stepper { justify-content: center; margin-bottom: 12px; }
 .ui .ui-panel-foot .ui-error { margin-bottom: 12px; }
 .ui .ui-panel-foot p { margin: 0 0 8px; }
-.ui .ui-panel-foot .ui-btn:disabled { opacity: .5; }
+.ui .ui-panel-foot .ui-btn:is(:disabled, [aria-disabled="true"]) { opacity: .5; }
+/* Not disabled while saving: that would drop the keyboard focus. */
+.ui .ui-label input[aria-disabled="true"] { opacity: .5; }
 
 /* Errors */
 .ui-error { padding: 12px 16px; border: 1px solid var(--error); border-radius: 8px; background: #fff; color: var(--error); font-size: 14px; }
