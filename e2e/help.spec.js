@@ -84,3 +84,42 @@ test('a signed-in user reaches the help from the calendar', async ({ page }) => 
   await help(page).getByRole('link', { name: 'Відкрити кошик Сільпо' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Кошик Сільпо' })).toBeVisible();
 });
+
+// The circuit is told the address once, when it starts. Until the server answers, a followed link is not reported to it.
+for (const [link, role, title] of [['Відкрити список', 'dialog', 'Список покупок'], ['Відкрити кошик Сільпо', 'heading', 'Кошик Сільпо']]) {
+  test(`a link pressed while the connection starts is not lost: ${link}`, async ({ page }) => {
+    await register(page);
+    // Hold back every answer of the server from the start of the circuit until the link is followed.
+    const held = [];
+    let started = false;
+    let rendered = false;
+    let release;
+    await page.routeWebSocket(/\/_blazor\?/, (socket) => {
+      const server = socket.connectToServer();
+      let holding = true;
+      socket.onMessage((message) => {
+        started ||= message.includes('StartCircuit');
+        rendered ||= message.includes('OnRenderCompleted');
+        server.send(message);
+      });
+      server.onMessage((message) => (started && holding ? held.push(message) : socket.send(message)));
+      release = () => {
+        holding = false;
+        held.forEach((message) => socket.send(message));
+      };
+    });
+    await page.goto('/help');
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await help(page).getByRole('link', { name: link }).click();
+    // The circuit is silent, so only the fetched page can take the help off the screen.
+    await expect(heading(page)).toHaveCount(0);
+    release();
+    // The fetched page is on screen already: look only after the circuit has drawn over it.
+    await expect.poll(() => rendered).toBe(true);
+    await expect(page.getByRole(role, { name: title })).toBeVisible();
+    await expect(heading(page)).toHaveCount(0);
+    // The history is the same as after an ordinary press.
+    await page.goBack();
+    await expect(heading(page)).toBeVisible();
+  });
+}
