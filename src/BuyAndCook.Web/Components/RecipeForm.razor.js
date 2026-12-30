@@ -73,7 +73,11 @@ export function followServer(form, component) {
         // A press made while the answer was on its way locks for itself.
         if (!await component.invokeMethodAsync('IsBusy') && presses === form.presses) unlock(form);
     };
-    modal?.addEventListener('components-reconnect-state-changed', sync);
+    if (!modal) return;
+    // One form at a time: the listener of an earlier one goes now, not at the next reconnect.
+    modal.removeEventListener('components-reconnect-state-changed', modal.follower);
+    modal.follower = sync;
+    modal.addEventListener('components-reconnect-state-changed', sync);
 }
 
 export function unlock(form) {

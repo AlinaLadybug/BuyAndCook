@@ -274,7 +274,7 @@
             await _module.InvokeVoidAsync("lockOnSave", _form);
             await _module.InvokeVoidAsync("limitPaste", _importForm, _self, RecipeFormModel.MaxFieldLength);
             await _module.InvokeVoidAsync("keepFocusOnImport", _importForm);
-            // mutation
+            await _module.InvokeVoidAsync("followServer", _form, _self);
             _ready = true;
             StateHasChanged();
         }
@@ -652,7 +652,7 @@
     {
         // A second press while the first is being stored, or one while a page is taking the form: the end of the
         // filling opens the fields that this press locked in the browser.
-        if (_saving)
+        if (_saving || _filling)
         {
             return;
         }

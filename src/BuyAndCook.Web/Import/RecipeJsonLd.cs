@@ -148,7 +148,6 @@ public static class RecipeJsonLd
         {
             author = Cap(author, MaxName, RecipeCut.Author, ref cut);
         }
-
         else if (Stated(Property(recipe, "author")))
         {
             cut |= RecipeCut.AuthorUnread;
