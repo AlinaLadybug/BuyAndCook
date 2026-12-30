@@ -4,6 +4,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { signUp } = require('./account');
 
 // The sample recipes fit on one page, so this spec runs a second server with made-up ones.
 const recipes = Array.from({ length: 60 }, (_, i) => ({
@@ -63,6 +64,13 @@ const more = (page) => page.getByRole('button', { name: 'Показати ще' 
 const shown = (page) => page.getByRole('status').filter({ hasText: 'Показано' });
 const scrollY = (page) => page.evaluate(() => window.scrollY);
 
+// The bottom of the card must not be below the top of a fixed bar.
+async function expectAbove(card, bar) {
+  const box = await card.boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual((await bar.boundingBox()).y);
+}
+
 for (const width of [360, 1440]) {
   test(`the next recipes are added below and take the focus at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -78,11 +86,39 @@ for (const width of [360, 1440]) {
       await expect(cardNames(page)).toHaveText(names.slice(0, after));
       await expect(shown(page)).toHaveText(`Показано ${after} з 60`);
       await expect(card(page, before)).toBeFocused();
-      await expect(card(page, before)).toBeInViewport({ ratio: 1 });
+      // Not 1: a card that ends exactly at the edge loses a fraction to half-pixel rounding.
+      await expect(card(page, before)).toBeInViewport({ ratio: 0.99 });
+      if (width === 360) {
+        await expectAbove(card(page, before), page.locator('.ui-tabbar'));
+      }
       expect(await scrollY(page)).toBeGreaterThanOrEqual(y);
     }
 
     await expect(more(page)).toHaveCount(0);
+  });
+}
+
+for (const width of [360, 1440]) {
+  test(`with a dish in the plan the fixed bars do not cover the new card at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${address}/login`);
+    await signUp(page);
+    await page.getByRole('button', { name: `Додати: ${names[0]}`, exact: true }).click();
+    const planbar = page.getByTestId('plan-bar');
+    await expect(planbar).toBeVisible();
+
+    // The button just above the plan bar: without a further scroll the new card would be under it.
+    await more(page).focus();
+    const top = (await planbar.boundingBox()).y;
+    await more(page).evaluate((button, top) => window.scrollBy(0, button.getBoundingClientRect().bottom - top + 8), top);
+    await page.keyboard.press('Enter');
+
+    await expect(cardNames(page)).toHaveCount(48);
+    await expect(card(page, 24)).toBeFocused();
+    await expectAbove(card(page, 24), planbar);
+    if (width === 360) {
+      await expectAbove(card(page, 24), page.locator('.ui-tabbar'));
+    }
   });
 }
 
