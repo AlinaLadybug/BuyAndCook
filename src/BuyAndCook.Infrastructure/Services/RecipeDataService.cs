@@ -49,7 +49,7 @@ namespace BuyAndCook.Infrastructure.Services
                 data.Recipes ??= new List<Recipe>();
                 data.Menus ??= new List<Menu>();
 
-                var known = new HashSet<string>(data.Recipes.Select(r => r.Id));
+                var known = new HashSet<string>(data.Recipes.Where(r => r != null).Select(r => r.Id));
                 foreach (var menu in data.Menus)
                 {
                     foreach (var dish in menu.Dishes)

@@ -113,21 +113,29 @@ namespace BuyAndCook.Infrastructure.Services
             foreach (var element in array.EnumerateArray())
             {
                 index++;
-                var recipeId = Text(element, "recipeId");
-                var meal = Text(element, "meal");
-                if (recipeId == null || meal == null || !Meals.Contains(meal)
-                    || !element.TryGetProperty("day", out var day) || day.ValueKind != JsonValueKind.Number
-                    || !day.TryGetInt32(out var number) || number < 1 || number > 7)
+                try
                 {
-                    _logger.LogWarning("Menu {MenuId}: dish {Index} left out, bad day, meal or recipeId.", id, index);
+                    var recipeId = Text(element, "recipeId");
+                    var meal = Text(element, "meal");
+                    if (recipeId == null || meal == null || !Meals.Contains(meal)
+                        || !element.TryGetProperty("day", out var day) || day.ValueKind != JsonValueKind.Number
+                        || !day.TryGetInt32(out var number) || number < 1 || number > 7)
+                    {
+                        _logger.LogWarning("Menu {MenuId}: dish {Index} left out, bad day, meal or recipeId.", id, index);
+                    }
+                    else if (dishes.Any(d => d.RecipeId == recipeId))
+                    {
+                        _logger.LogWarning("Menu {MenuId}: dish {Index} left out, its recipe is already in the menu.", id, index);
+                    }
+                    else
+                    {
+                        dishes.Add(new MenuDish { Day = number, Meal = meal, RecipeId = recipeId });
+                    }
                 }
-                else if (dishes.Any(d => d.RecipeId == recipeId))
+                catch (InvalidOperationException)
                 {
-                    _logger.LogWarning("Menu {MenuId}: dish {Index} left out, its recipe is already in the menu.", id, index);
-                }
-                else
-                {
-                    dishes.Add(new MenuDish { Day = number, Meal = meal, RecipeId = recipeId });
+                    // A string that is not valid Unicode.
+                    _logger.LogWarning("Menu {MenuId}: dish {Index} left out, unreadable text.", id, index);
                 }
             }
 

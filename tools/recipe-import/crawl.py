@@ -12,6 +12,7 @@ from scrapling.parser import Selector
 
 from fetch import ROOT, Blocked, Fetcher
 from parse import recipe_from_html
+from save import replace_text
 
 BASE = "https://cookpad.com/ua"
 LISTING = f"{BASE}/rl/{quote('українська кухня')}"
@@ -28,9 +29,6 @@ def listing_ids(html):
 
 def main():
     recipes, seen, unparsed = [], set(), Counter()
-    # Menus are curated by hand: carry them over to the new file.
-    old = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
-    kept = {"menus": old["menus"]} if "menus" in old else {}
     with Fetcher() as fetcher:
         page = 0
         while len(recipes) < COUNT:
@@ -54,7 +52,10 @@ def main():
                 if len(recipes) == COUNT:
                     break
 
-    OUT.write_text(json.dumps({"recipes": recipes, **kept}, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Menus are curated by hand: carry them over. Read now, so that edits made during the crawl survive.
+    old = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
+    kept = {"menus": old["menus"]} if "menus" in old else {}
+    replace_text(OUT, json.dumps({"recipes": recipes, **kept}, ensure_ascii=False, indent=2))
     print(f"\nUnparsed lines and values: {sum(unparsed.values())}")
     for line, n in unparsed.items():
         print(f"  {n}x {line!r}")
