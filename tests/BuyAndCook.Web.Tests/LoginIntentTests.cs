@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
+using BuyAndCook.Domain.Models;
 using BuyAndCook.Web.Data;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Hosting;
@@ -44,14 +45,19 @@ public sealed class LoginIntentTests : IDisposable
         File.Delete(_path);
     }
 
-    private sealed class FakeGoogle : HttpMessageHandler
+    private sealed class NoRecipes : IRecipeProvider
+    {
+        public Task<IReadOnlyList<Recipe>> GetRecipesAsync() => throw new IOException("no recipes");
+    }
+
+    private sealed class FakeGoogle(HttpStatusCode userInfo = HttpStatusCode.OK) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var json = request.Method == HttpMethod.Post
                 ? """{"access_token":"token","token_type":"Bearer","expires_in":3600}"""
                 : """{"id":"42","email":"cook@example.com","name":"Cook"}""";
-            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+            return Task.FromResult(new HttpResponseMessage(request.Method == HttpMethod.Post ? HttpStatusCode.OK : userInfo) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
         }
     }
 
@@ -84,7 +90,7 @@ public sealed class LoginIntentTests : IDisposable
     private static async Task<string> SubmitAsync(HttpClient client, string url, Dictionary<string, string> fields) =>
         (await PostAsync(client, url, fields)).Headers.Location!.OriginalString;
 
-    private static async Task<string> GoogleAsync(HttpClient client, bool cancel = false, string? add = Recipe)
+    private static async Task<string> GoogleAsync(HttpClient client, bool cancel = false, string? add = Recipe, string? save = null)
     {
         var fields = new Dictionary<string, string> { ["provider"] = "Google", ["returnUrl"] = Catalogue };
         if (add != null)
@@ -92,9 +98,15 @@ public sealed class LoginIntentTests : IDisposable
             fields["add"] = add;
         }
 
+        if (save != null)
+        {
+            fields["save"] = save;
+        }
+
         var challenge = await PostAsync(client, "/account/external", fields);
         var query = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query);
         Assert.DoesNotContain("add=", query["redirect_uri"].ToString());
+        Assert.DoesNotContain("save=", query["redirect_uri"].ToString());
         var state = Uri.EscapeDataString(query["state"].ToString());
         var returned = await client.GetAsync($"/signin-google?{(cancel ? "error=access_denied" : "code=code")}&state={state}");
         if (cancel)
@@ -103,6 +115,7 @@ public sealed class LoginIntentTests : IDisposable
         }
 
         Assert.DoesNotContain("add=", returned.Headers.Location!.OriginalString);
+        Assert.DoesNotContain("save=", returned.Headers.Location!.OriginalString);
         return (await client.GetAsync(returned.Headers.Location)).Headers.Location!.OriginalString;
     }
 
@@ -111,6 +124,20 @@ public sealed class LoginIntentTests : IDisposable
         using var scope = _app.Services.CreateScope();
         var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByNameAsync(Email);
         return await _app.Services.GetRequiredService<UserStore>().GetPlanAsync(user!.Id);
+    }
+
+    private async Task<IReadOnlyList<string>> SavedAsync()
+    {
+        using var scope = _app.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByNameAsync(Email);
+        return await _app.Services.GetRequiredService<UserStore>().GetSavedAsync(user!.Id);
+    }
+
+    private static Dictionary<string, string> SaveFields(string? add = null, string save = Recipe, string password = Password)
+    {
+        var fields = Fields(add, password: password);
+        fields["save"] = save;
+        return fields;
     }
 
     private async Task<int> PlanCountAsync()
@@ -240,6 +267,12 @@ public sealed class LoginIntentTests : IDisposable
         Assert.Equal($"/login?error=limit-login&{Intent}", await SubmitAsync(client, "/account/login", Fields()));
         Assert.Equal("/login?error=limit-login", await SubmitAsync(client, "/account/login",
             new() { ["email"] = Email, ["password"] = Password, ["returnUrl"] = "//evil.example" }));
+
+        // Not a form, with the token in the header: redirected all the same.
+        var token = Regex.Match(await client.GetStringAsync("/login"), "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
+        var post = new HttpRequestMessage(HttpMethod.Post, "/account/login");
+        post.Headers.Add("RequestVerificationToken", token);
+        Assert.Equal("/login?error=limit", (await client.SendAsync(post)).Headers.Location?.OriginalString);
     }
 
     [Theory]
@@ -286,6 +319,121 @@ public sealed class LoginIntentTests : IDisposable
         Assert.DoesNotContain(response.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies : [],
             cookie => cookie.StartsWith("buyandcook-user"));
         Assert.Equal(0, await PlanCountAsync());
+    }
+
+    [Fact]
+    public async Task The_login_page_names_the_recipe_to_save_and_carries_it_in_every_form()
+    {
+        var html = await PageAsync(Client(), $"/login?save={Recipe}");
+
+        var recipes = await _app.Services.GetRequiredService<IRecipeProvider>().GetRecipesAsync();
+        Assert.Contains($"Після входу збережемо «{recipes.Single(r => r.Id == Recipe).Name}».", html);
+        Assert.DoesNotContain("у план.", html);
+        Assert.Equal(3, Regex.Matches(html, $"name=\"save\" value=\"{Recipe}\"").Count);
+    }
+
+    [Fact]
+    public async Task Registration_and_password_sign_in_save_the_recipe_once()
+    {
+        Assert.Equal(Catalogue, await SubmitAsync(Client(), "/account/register", SaveFields()));
+        Assert.Equal([Recipe], await SavedAsync());
+        Assert.Equal(Catalogue, await SubmitAsync(Client(), "/account/login", SaveFields()));
+        Assert.Equal([Recipe], await SavedAsync());
+        Assert.Empty(await PlanAsync());
+    }
+
+    [Fact]
+    public async Task A_returning_Google_user_gets_the_recipe_saved()
+    {
+        await GoogleAsync(Client(), add: null);
+        Assert.Empty(await SavedAsync());
+
+        Assert.Equal(Catalogue, await GoogleAsync(Client(), add: null, save: Recipe));
+        Assert.Equal([Recipe], await SavedAsync());
+    }
+
+    [Fact]
+    public async Task Failures_keep_the_recipe_to_save()
+    {
+        const string intent = "returnUrl=%2F%3Frecipe%3Dplov-pork&save=plov-pork";
+        Assert.Equal($"/login?error=external&{intent}", await GoogleAsync(Client(), cancel: true, add: null, save: Recipe));
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+
+        var failed = await SubmitAsync(Client(), "/account/login", SaveFields(password: "wrong-password"));
+
+        Assert.Equal($"/login?error=login&{intent}", failed);
+        Assert.Empty(await SavedAsync());
+
+        using var app = _app.WithWebHostBuilder(builder => builder.UseSetting("RateLimits:AuthPerMinute", "1"));
+        var client = Client(app);
+        await SubmitAsync(client, "/account/login", SaveFields(password: "wrong-password"));
+        Assert.Equal($"/login?error=limit-login&{intent}", await SubmitAsync(client, "/account/login", SaveFields()));
+    }
+
+    [Fact]
+    public async Task An_unknown_recipe_to_save_is_ignored()
+    {
+        var client = Client();
+        Assert.DoesNotContain("Після входу", await PageAsync(client, "/login?save=no-such-recipe"));
+
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/register", SaveFields(save: "no-such-recipe")));
+        Assert.Empty(await SavedAsync());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("PlanItems")]
+    [InlineData("SavedRecipes")]
+    public async Task Add_and_save_are_done_independently(string? brokenTable)
+    {
+        var client = Client();
+        if (brokenTable != null)
+        {
+            using var scope = _app.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.ExecuteSqlRawAsync($"DROP TABLE {brokenTable}");
+        }
+
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/register", SaveFields(add: Recipe)));
+
+        if (brokenTable != "PlanItems")
+        {
+            Assert.Equal([Recipe], await PlanAsync());
+        }
+
+        if (brokenTable != "SavedRecipes")
+        {
+            Assert.Equal([Recipe], await SavedAsync());
+        }
+    }
+
+    [Fact]
+    public async Task A_provider_failing_after_the_return_keeps_the_actions()
+    {
+        using var app = _app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.Configure<GoogleOptions>(
+            GoogleDefaults.AuthenticationScheme,
+            options => options.BackchannelHttpHandler = new FakeGoogle(HttpStatusCode.ServiceUnavailable))));
+        var client = Client(app);
+        var fields = SaveFields(add: Recipe);
+        fields["provider"] = "Google";
+        var challenge = await PostAsync(client, "/account/external", fields);
+        var state = Uri.EscapeDataString(QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString());
+
+        var returned = await client.GetAsync($"/signin-google?code=code&state={state}");
+
+        Assert.Equal($"/login?error=external&{Intent}&save={Recipe}", returned.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task The_forms_keep_the_ids_when_the_recipes_cannot_be_loaded()
+    {
+        using var app = _app.WithWebHostBuilder(builder => builder.ConfigureTestServices(
+            services => services.AddSingleton<IRecipeProvider, NoRecipes>()));
+
+        var html = await PageAsync(Client(app), $"/login?{Intent}&save={Recipe}");
+
+        Assert.DoesNotContain("Після входу", html);
+        Assert.Equal(3, Regex.Matches(html, $"name=\"add\" value=\"{Recipe}\"").Count);
+        Assert.Equal(3, Regex.Matches(html, $"name=\"save\" value=\"{Recipe}\"").Count);
     }
 
     private static string GuestLink(string html) =>

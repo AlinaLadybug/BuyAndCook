@@ -22,50 +22,50 @@ public static class AccountEndpoints
     {
         var limited = app.MapGroup("/account").RequireRateLimiting(ApiSetup.AuthLimit);
         limited.MapPost("/login", async (HttpContext context, SignInManager<IdentityUser> signIn,
-            [FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl, [FromForm] string? add) =>
+            [FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl, [FromForm] string? add, [FromForm] string? save) =>
         {
             var result = await signIn.PasswordSignInAsync(email, password, isPersistent: true, lockoutOnFailure: true);
             if (!result.Succeeded)
             {
                 KeepEmail(context, "/account/login", email);
-                return Results.LocalRedirect(LoginAddress("login", returnUrl, add));
+                return Results.LocalRedirect(LoginAddress("login", returnUrl, new(add, save)));
             }
 
             ForgetEmail(context);
-            await AddToPlanAsync(context, add);
+            await CompleteAsync(context, new(add, save));
             return Results.LocalRedirect(Local(returnUrl));
         });
 
         limited.MapPost("/register", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
-            [FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl, [FromForm] string? add) =>
+            [FromForm] string email, [FromForm] string password, [FromForm] string? returnUrl, [FromForm] string? add, [FromForm] string? save) =>
         {
             var user = new IdentityUser { UserName = email, Email = email };
             var result = await users.CreateAsync(user, password);
             if (!result.Succeeded)
             {
                 KeepEmail(context, "/account/register", email);
-                return Results.LocalRedirect(LoginAddress(CreationError(result), returnUrl, add));
+                return Results.LocalRedirect(LoginAddress(CreationError(result), returnUrl, new(add, save)));
             }
 
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
-            await AddToPlanAsync(context, add);
+            await CompleteAsync(context, new(add, save));
             return Results.LocalRedirect(Local(returnUrl));
         });
 
         limited.MapPost("/external", async (SignInManager<IdentityUser> signIn,
-            [FromForm] string provider, [FromForm] string? returnUrl, [FromForm] string? add) =>
+            [FromForm] string provider, [FromForm] string? returnUrl, [FromForm] string? add, [FromForm] string? save) =>
         {
             if (!(await signIn.GetExternalAuthenticationSchemesAsync()).Any(scheme => scheme.Name == provider))
             {
-                return Results.LocalRedirect(LoginAddress("external", returnUrl, add));
+                return Results.LocalRedirect(LoginAddress("external", returnUrl, new(add, save)));
             }
 
             var callback = $"/account/external-callback?returnUrl={Uri.EscapeDataString(Local(returnUrl))}";
             var properties = signIn.ConfigureExternalAuthenticationProperties(provider, callback);
-            // Kept in the protected state, so the callback address cannot be used to change a plan.
+            // Kept in the protected state, so the callback address cannot be used to change a plan or the saved recipes.
             properties.Items["returnUrl"] = returnUrl;
-            properties.Items["add"] = add;
+            new GuestAction(add, save).Keep(properties);
             return Results.Challenge(properties, [provider]);
         });
 
@@ -75,19 +75,19 @@ public static class AccountEndpoints
             var info = await signIn.GetExternalLoginInfoAsync();
             await context.SignOutAsync(IdentityConstants.ExternalScheme);
             var properties = info?.AuthenticationProperties;
-            var add = properties?.GetString("add");
+            var action = GuestAction.From(properties);
             // For the login page: only what the guest really sent, not the "/" the callback falls back to.
             var asked = properties?.GetString("returnUrl");
             if (info?.Principal.FindFirstValue(ClaimTypes.Email) is not { } email)
             {
-                return Results.LocalRedirect(LoginAddress("external", asked, add));
+                return Results.LocalRedirect(LoginAddress("external", asked, action));
             }
 
             var known = await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true);
             if (known.Succeeded)
             {
                 ForgetEmail(context);
-                await AddToPlanAsync(context, add);
+                await CompleteAsync(context, action);
                 return Results.LocalRedirect(Local(returnUrl));
             }
 
@@ -99,13 +99,13 @@ public static class AccountEndpoints
             {
                 // There is no password here, so anything but a taken or refused address is a failed sign-in.
                 var error = CreationError(created);
-                return Results.LocalRedirect(LoginAddress(error == "register" ? "external" : $"{error}-external", asked, add));
+                return Results.LocalRedirect(LoginAddress(error == "register" ? "external" : $"{error}-external", asked, action));
             }
 
             await users.AddLoginAsync(user, info);
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
-            await AddToPlanAsync(context, add);
+            await CompleteAsync(context, action);
             return Results.LocalRedirect(Local(returnUrl));
         });
 
@@ -127,7 +127,7 @@ public static class AccountEndpoints
         : "register";
 
     /// <summary>The login page with what a second try needs to finish the guest's action.</summary>
-    internal static string LoginAddress(string error, string? returnUrl, string? add)
+    internal static string LoginAddress(string error, string? returnUrl, GuestAction action = default)
     {
         var path = $"/login?error={error}";
         if (!string.IsNullOrEmpty(returnUrl) && Local(returnUrl) == returnUrl)
@@ -135,7 +135,7 @@ public static class AccountEndpoints
             path = QueryHelpers.AddQueryString(path, "returnUrl", returnUrl);
         }
 
-        return string.IsNullOrEmpty(add) ? path : QueryHelpers.AddQueryString(path, "add", add);
+        return action.AddTo(path);
     }
 
     // A failed form gets its email back through a short-lived cookie: an address would reach logs and history.
@@ -187,8 +187,15 @@ public static class AccountEndpoints
     internal static string GuestAddress(string? returnUrl) =>
         Local(returnUrl) is var url && (url == "/" || url.StartsWith("/?")) ? url : "/";
 
+    private static async Task CompleteAsync(HttpContext context, GuestAction action)
+    {
+        var store = context.RequestServices.GetRequiredService<UserStore>();
+        await ApplyAsync(context, action.Add, store.AddToPlanAsync, "add the recipe to the plan");
+        await ApplyAsync(context, action.Save, store.SaveRecipeAsync, "save the recipe");
+    }
+
     // The sign-in has already happened, so a failure here is logged and does not stop it.
-    private static async Task AddToPlanAsync(HttpContext context, string? recipeId)
+    private static async Task ApplyAsync(HttpContext context, string? recipeId, Func<string, string, Task> write, string what)
     {
         if (string.IsNullOrEmpty(recipeId))
         {
@@ -203,13 +210,13 @@ public static class AccountEndpoints
             {
                 // SignInManager has already put the signed-in user on the request.
                 var userId = services.GetRequiredService<UserManager<IdentityUser>>().GetUserId(context.User)!;
-                await services.GetRequiredService<UserStore>().AddToPlanAsync(userId, recipeId);
+                await write(userId, recipeId);
             }
         }
         catch (Exception exception)
         {
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AccountEndpoints))
-                .LogError(exception, "Could not add the recipe to the plan after sign-in.");
+                .LogError(exception, "Could not {What} after sign-in.", what);
         }
     }
 
@@ -217,4 +224,27 @@ public static class AccountEndpoints
     // Printable ASCII only: browsers drop tabs and newlines, and a redirect header cannot carry the rest.
     private static string Local(string? url) =>
         url is ['/', ..] && !url.StartsWith("//") && !url.StartsWith("/\\") && !url.Any(c => c is < ' ' or > '~') ? url : "/";
+}
+
+/// <summary>What a guest pressed before signing in: the recipe to add to the plan, the recipe to save.</summary>
+internal readonly record struct GuestAction(string? Add, string? Save)
+{
+    public static GuestAction From(AuthenticationProperties? properties) =>
+        new(properties?.GetString("add"), properties?.GetString("save"));
+
+    public void Keep(AuthenticationProperties properties)
+    {
+        properties.Items["add"] = Add;
+        properties.Items["save"] = Save;
+    }
+
+    public string AddTo(string address)
+    {
+        if (!string.IsNullOrEmpty(Add))
+        {
+            address = QueryHelpers.AddQueryString(address, "add", Add);
+        }
+
+        return string.IsNullOrEmpty(Save) ? address : QueryHelpers.AddQueryString(address, "save", Save);
+    }
 }

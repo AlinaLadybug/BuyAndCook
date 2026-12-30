@@ -37,18 +37,18 @@ public static class ApiSetup
                 if (!IsApi(context.HttpContext))
                 {
                     var request = context.HttpContext.Request;
-                    var address = AccountEndpoints.LoginAddress("limit", null, null);
+                    var address = AccountEndpoints.LoginAddress("limit", null);
                     // The limiter runs before the antiforgery check: a foreign post must not fill in this guest's page.
                     try
                     {
-                        if (await context.HttpContext.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(context.HttpContext))
+                        if (request.HasFormContentType && await context.HttpContext.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(context.HttpContext))
                         {
                             var form = await request.ReadFormAsync(cancellationToken);
                             // Routing ignores case and a trailing slash.
                             var path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
                             AccountEndpoints.KeepEmail(context.HttpContext, path, form["email"]);
                             // The last part of /account/... tells the login page which form to put the message next to.
-                            address = AccountEndpoints.LoginAddress($"limit-{path.Split('/')[^1]}", form["returnUrl"], form["add"]);
+                            address = AccountEndpoints.LoginAddress($"limit-{path.Split('/')[^1]}", form["returnUrl"], new(form["add"], form["save"]));
                         }
                     }
                     catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException or AntiforgeryValidationException)

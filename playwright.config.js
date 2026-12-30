@@ -19,7 +19,8 @@ const defaultDbPath = path.join(os.tmpdir(), 'buyandcook-e2e', 'buyandcook-e2e.d
 const e2eDbPath = process.env.BUYANDCOOK_DB_PATH || defaultDbPath;
 const dbArg = `Database:Path=${e2eDbPath}`;
 const stubArg = `SilpoMcp:UseStub=${useStub ? 'true' : 'false'} MetroApi:Enabled=${process.env.METRO_E2E === 'true'}`;
-const webServerArgs = `-- ${dbArg} ${stubArg}`;
+// The whole run signs in from one address: the default limit is covered by the unit tests.
+const webServerArgs = `-- ${dbArg} ${stubArg} RateLimits:AuthPerMinute=1000`;
 
 // Workers load this file too; by then the server is already using the database.
 if (isolateDb && process.env.TEST_WORKER_INDEX === undefined && fs.existsSync(e2eDbPath)) {

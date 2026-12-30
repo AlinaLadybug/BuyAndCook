@@ -741,7 +741,7 @@
     // No aria-pressed at all while the state is unknown.
     private string? SavedPressed(Recipe recipe) => SavedUnknown ? null : IsSaved(recipe) ? "true" : "false";
 
-    private string SaveLabel(Recipe recipe) => IsSaved(recipe) ? $"Прибрати зі збережених: {recipe.Name}" : $"Зберегти: {recipe.Name}";
+    private string SaveLabel(Recipe recipe) => IsSaved(recipe) ? $"Збережено: {recipe.Name}" : $"Зберегти: {recipe.Name}";
 
     private Task ClearQuery()
     {
