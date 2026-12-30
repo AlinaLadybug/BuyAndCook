@@ -1,5 +1,7 @@
 ﻿@using Microsoft.AspNetCore.Components.Authorization
 @inject NavigationManager Navigation
+@inject AuthenticationStateProvider Authentication
+@implements IDisposable
 
 <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
     <Found Context="routeData">
@@ -11,3 +13,24 @@
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>
+
+@code {
+    protected override void OnInitialized()
+    {
+        if (RendererInfo.IsInteractive)
+        {
+            Authentication.AuthenticationStateChanged += OnAuthenticationChanged;
+        }
+    }
+
+    // The page's account stopped being valid: a full load starts again as a guest.
+    private async void OnAuthenticationChanged(Task<AuthenticationState> state)
+    {
+        if ((await state).User.Identity?.IsAuthenticated != true)
+        {
+            await InvokeAsync(() => Navigation.Refresh(forceReload: true));
+        }
+    }
+
+    public void Dispose() => Authentication.AuthenticationStateChanged -= OnAuthenticationChanged;
+}

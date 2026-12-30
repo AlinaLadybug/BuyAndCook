@@ -8,6 +8,7 @@ using BuyAndCook.Web.Components;
 using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Services;
 using BuyAndCook.Web.Silpo;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
@@ -41,7 +42,7 @@ builder.Services.AddDataProtection().SetApplicationName("BuyAndCook").PersistKey
 builder.AddApi();
 builder.Services.AddAuthentication().AddIdentityCookies();
 builder.AddSocialSignIn();
-builder.Services.AddIdentityCore<IdentityUser>(options =>
+var identity = builder.Services.AddIdentityCore<IdentityUser>(options =>
     {
         options.User.RequireUniqueEmail = true;
         // Length only: composition rules made sign-up fail for ordinary passwords.
@@ -54,6 +55,10 @@ builder.Services.AddIdentityCore<IdentityUser>(options =>
     .AddEntityFrameworkStores<AppDbContext>()
     .AddSignInManager()
     .AddApiEndpoints();
+identity.AddPasswordReset(builder, silpoSettings.PublicUrl);
+// How long an old cookie or open page lives on after a password reset; the default is 30 minutes.
+builder.Services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = StampAuthenticationStateProvider.Interval);
+builder.Services.AddScoped<AuthenticationStateProvider, StampAuthenticationStateProvider>();
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = "buyandcook-user";
@@ -113,6 +118,7 @@ app.UseAntiforgery();
 
 app.MapStaticAssets();
 app.MapAccount();
+app.MapPasswordReset();
 app.MapApi(silpoSettings.UseStub);
 app.MapSilpoSignIn(silpoSettings.UseStub);
 app.MapRazorComponents<App>()

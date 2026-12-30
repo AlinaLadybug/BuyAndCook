@@ -19,7 +19,8 @@ public static class ApiEndpoints
         api.MapGet("/recipes", async (IRecipeProvider recipes) => (await recipes.GetRecipesAsync())
             .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count }));
 
-        api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes, UserManager<IdentityUser> users) =>
+        api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes, UserManager<IdentityUser> users,
+            SignInManager<IdentityUser> signIn) =>
         {
             if ((await recipes.GetRecipesAsync()).FirstOrDefault(recipe => recipe.Id == id) is not { } recipe)
             {
@@ -29,8 +30,8 @@ public static class ApiEndpoints
             // Under /api the default scheme reads only the bearer token, so the website cookie is asked for by name.
             var hasHeader = context.Request.Headers.Authorization.Count > 0;
             // A rejected token must not pass as a guest, even beside a cookie: the app refreshes on 401.
-            // A bearer token outlives a deleted account by up to an hour.
-            if (hasHeader && await users.GetUserAsync(context.User) == null)
+            // A bearer token outlives a deleted account or a password reset by up to an hour.
+            if (hasHeader && await signIn.ValidateSecurityStampAsync(context.User) == null)
             {
                 return Results.Unauthorized();
             }
@@ -52,11 +53,11 @@ public static class ApiEndpoints
         });
 
         var signedIn = api.MapGroup("").RequireAuthorization();
-        // A bearer token outlives a deleted account by up to an hour.
+        // A bearer token outlives a deleted account or a password reset by up to an hour.
         signedIn.AddEndpointFilter(async (context, next) =>
         {
-            var users = context.HttpContext.RequestServices.GetRequiredService<UserManager<IdentityUser>>();
-            return await users.GetUserAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
+            var signIn = context.HttpContext.RequestServices.GetRequiredService<SignInManager<IdentityUser>>();
+            return await signIn.ValidateSecurityStampAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
         });
 
         signedIn.MapDelete("/account", async (HttpContext context, UserManager<IdentityUser> users, SilpoOAuth oauth, SilpoTokenStore tokens) =>

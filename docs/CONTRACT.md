@@ -18,6 +18,8 @@ Path: `artifacts/recipes.json` (gitignored; the repo is public, never commit rec
 ## API (JSON, `/api`)
 Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: Bearer <accessToken>`.
 
+A password reset (on the website) ends the account's tokens at once: routes that need sign-in, and `GET /api/recipes/{id}` with a token, answer 401, and `/api/auth/refresh` refuses the old refresh token. `/api/auth/forgotPassword` sends nothing: the reset letter is requested on the website.
+
 | Route | Auth | Request | Success |
 |---|---|---|---|
 | POST /api/auth/register | no | {email,password} | 200 |
