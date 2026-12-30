@@ -120,6 +120,24 @@ public static class ApiEndpoints
                 : Results.Created($"/api/recipes/{added.Id}", new { added.Id });
         });
 
+        signedIn.MapPut("/own-recipes/{id}", async (string id, OwnRecipeDraft body, HttpContext context, UserStore store,
+            RecipeLibrary library, ILogger<UserStore> logger) =>
+        {
+            var updated = await store.UpdateOwnRecipeAsync(UserId(context), id, body, body.Version ?? "");
+            switch (updated.Outcome)
+            {
+                case OwnRecipeUpdate.Saved:
+                    await store.ForgetStaleTicksAsync(UserId(context), library, logger);
+                    return Results.NoContent();
+                case OwnRecipeUpdate.NotFound:
+                    return Results.NotFound();
+                case OwnRecipeUpdate.ChangedMeanwhile:
+                    return Invalid(nameof(OwnRecipeUpdate.ChangedMeanwhile), "the recipe was changed meanwhile.", StatusCodes.Status409Conflict);
+                default:
+                    return Invalid(updated.Error!.Value.ToString(), Explain(updated.Error.Value));
+            }
+        });
+
         signedIn.MapDelete("/own-recipes/{id}", async (string id, HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
         {
             if (await store.DeleteOwnRecipeAsync(UserId(context), id))
