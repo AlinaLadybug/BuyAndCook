@@ -164,10 +164,123 @@ test('three presses on an unchanged cart write once', async ({ page }) => {
   await expect(result).not.toContainText('Додано в кошик позицій: 0.');
 });
 
+const SCRIPT = /SilpoPage\.[^/]*js/; // the served name carries a fingerprint
+
+async function blockScript(page) {
+  const blocked = [];
+  await page.route(SCRIPT, (route) => {
+    blocked.push(route.request().url());
+    return route.abort();
+  });
+  return blocked;
+}
+
+// Keeps what the server sends until released: the browser still shows what it showed before the press.
+async function holdServer(page) {
+  let socket;
+  let held = null;
+  await page.routeWebSocket(/_blazor/, (ws) => {
+    socket = ws;
+    const server = ws.connectToServer();
+    server.onMessage((data) => (held ? held.push(data) : ws.send(data)));
+  });
+  return {
+    hold: () => (held = []),
+    release: () => {
+      held.forEach((data) => socket.send(data));
+      held = null;
+    }
+  };
+}
+
+const confirm = (page) => page.getByRole('button', { name: 'Підтвердити час' });
+
+async function chooseHomeDelivery(page, address) {
+  await page.getByLabel('Адреса з номером будинку').fill(address);
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await page.getByRole('button', { name: 'Обрати', exact: true }).click();
+  await page.getByRole('button', { name: 'Доставка додому' }).click();
+  await confirm(page).waitFor();
+}
+
 test('the page works when its script does not load', async ({ page }) => {
-  await page.route(/SilpoPage\.razor[^/]*\.js/, (route) => route.abort());
+  const blocked = await blockScript(page);
   await openSilpo(page);
   await chooseDelivery(page);
   await add(page).click();
   await expect(page.getByTestId('silpo-result')).toContainText('Готово');
+  expect(blocked.length).toBeGreaterThan(0);
+});
+
+test('the page does not wait for a script that never arrives', async ({ page }) => {
+  let stalled = 0;
+  await page.route(SCRIPT, () => stalled++); // neither served nor refused
+  await openSilpo(page);
+  await page.getByLabel('Адреса з номером будинку').fill('Київ, Тестова');
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await expect(message(page)).toContainText('не знайдено');
+  await chooseDelivery(page);
+  expect(stalled).toBeGreaterThan(0);
+  await expect(page.locator('#blazor-error-ui')).toBeHidden();
+});
+
+test('a tick and an immediate press on the greyed add button write nothing', async ({ page }) => {
+  const blocked = await blockScript(page);
+  await addLatency(page);
+  await openSilpo(page);
+  await chooseDelivery(page);
+  await add(page).click();
+  await expect(page.getByTestId('silpo-result')).toContainText('Готово');
+  await page.reload();
+  await expect(add(page)).toHaveAttribute('aria-disabled', 'true'); // everything is in the cart
+
+  const extra = await rice(page).getByLabel(/Додати ще/).elementHandle();
+  await add(page).evaluate((button, box) => {
+    box.click();
+    button.click();
+  }, extra);
+  await expect(add(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await page.waitForTimeout(1000); // long enough for a write to have happened
+  await expect(page.getByTestId('silpo-result')).toHaveCount(0);
+
+  await add(page).click();
+  await expect(page.getByTestId('silpo-result')).toContainText('Додано в кошик позицій: 1.');
+  expect(blocked.length).toBeGreaterThan(0);
+});
+
+test('a time confirmed while the slots reload does not break the page', async ({ page }) => {
+  const blocked = await blockScript(page);
+  await openSilpo(page);
+  await chooseHomeDelivery(page, 'Київ, Тестова, 1 повільно');
+
+  const button = await confirm(page).elementHandle();
+  await page.getByRole('button', { name: 'Доставка додому' }).evaluate((option, late) => {
+    option.click();
+    late.click();
+  }, button);
+  await expect(confirm(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#blazor-error-ui')).toBeHidden();
+  await confirm(page).click();
+  await page.getByTestId('silpo-row').first().waitFor();
+  expect(blocked.length).toBeGreaterThan(0);
+});
+
+test('a late second time confirmation writes once', async ({ page }) => {
+  const blocked = await blockScript(page);
+  const server = await holdServer(page);
+  await openSilpo(page);
+  await chooseHomeDelivery(page, 'Київ, Тестова, 1');
+  const times = await page.getByLabel('Час').locator('option').allTextContents();
+
+  server.hold();
+  await confirm(page).click();
+  await page.waitForTimeout(1500); // the server has finished, the browser does not know yet
+  await page.getByLabel('Час').selectOption('1');
+  await confirm(page).click();
+  await page.waitForTimeout(1500);
+  server.release();
+
+  await page.getByTestId('silpo-row').first().waitFor();
+  await expect(page.getByTestId('silpo-delivery')).toContainText(times[0]);
+  expect(blocked.length).toBeGreaterThan(0);
 });

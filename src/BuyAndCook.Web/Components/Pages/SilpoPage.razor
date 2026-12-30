@@ -291,7 +291,11 @@
                                 {
                                     <p class="ui-error" role="alert">У магазині стільки немає: @string.Join(", ", OverStock). Зменш кількість.</p>
                                 }
-                                <button class="ui-btn ui-btn-lime" aria-disabled="@(IsBusy || !CanAdd ? "true" : null)" @onclick="() => AddToCartAsync(turn)">Додати в кошик</button>
+                                @{
+                                    // A press on the greyed button stays refused, even if a tick just before it has made it active.
+                                    var active = !IsBusy && CanAdd;
+                                }
+                                <button class="ui-btn ui-btn-lime" aria-disabled="@(active ? null : "true")" @onclick="() => AddToCartAsync(turn, active)">Додати в кошик</button>
                                 @Message(Spot.Add)
                             </div>
                         </section>
@@ -375,6 +379,7 @@
     private object _at = Spot.Page;
     private string _shownMessage = "";
     private int _turn; // finished actions
+    private bool _left; // the script may arrive after the person has gone
     private IJSObjectReference? _module; // SilpoPage.razor.js
     private string _recipeNames = "";
     private bool _ticksFailed;
@@ -479,9 +484,11 @@
     {
         if (firstRender)
         {
-            await StartScriptAsync();
+            // Not awaited first: a download that hangs must not hold the page back.
+            var script = StartScriptAsync();
             await LoadAsync();
             StateHasChanged();
+            await script;
         }
 
         // A new message near the bottom edge can fall under the tab bar or off the screen.
@@ -510,9 +517,12 @@
         try
         {
             _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/SilpoPage.razor.js");
-            await _module.InvokeVoidAsync("start");
+            if (!_left)
+            {
+                await _module.InvokeVoidAsync("start");
+            }
         }
-        catch (Exception ex) when (ex is JSException or JSDisconnectedException)
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
         {
             Logger.LogWarning("Silpo page script failed: {Type}", ex.GetType().Name);
         }
@@ -520,6 +530,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        _left = true;
         if (_module == null)
         {
             return;
@@ -718,7 +729,7 @@
     });
 
     // The button only says that it is disabled, so that it keeps the focus: the press is refused here.
-    private Task AddToCartAsync(int turn) => turn != _turn || !CanAdd ? Task.CompletedTask : RunAsync("Додаю в кошик…", Spot.Add, async () =>
+    private Task AddToCartAsync(int turn, bool active) => !active || turn != _turn || !CanAdd ? Task.CompletedTask : RunAsync("Додаю в кошик…", Spot.Add, async () =>
     {
         var additions = Additions;
         try

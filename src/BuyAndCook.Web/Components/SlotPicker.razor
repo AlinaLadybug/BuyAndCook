@@ -8,7 +8,7 @@
 else
 {
     // A late press must reach the handler of the render it was made on, not the newest one.
-    var pick = OnPick;
+    var (pick, slots, busy) = (OnPick, Slots, Busy);
     <div class="ui-silpo-form">
         <label class="ui-label">Час
             <select class="ui-input" @bind="_index">
@@ -18,7 +18,7 @@ else
                 }
             </select>
         </label>
-        <button class="ui-btn ui-btn-lime" aria-disabled="@(Busy ? "true" : null)" @onclick="() => pick.InvokeAsync(Slots[Math.Min(_index, Slots.Count - 1)])">Підтвердити час</button>
+        <button class="ui-btn ui-btn-lime" aria-disabled="@(busy ? "true" : null)" @onclick="() => busy || slots.Count == 0 ? Task.CompletedTask : pick.InvokeAsync(slots[Math.Min(_index, slots.Count - 1)])">Підтвердити час</button>
     </div>
 }
 
