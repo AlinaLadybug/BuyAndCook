@@ -687,21 +687,8 @@
         _selectedIds.Clear();
         _selectedIds.UnionWith(plan);
         _listDays = toBuy.Days.Where(entry => known.Contains(entry.RecipeId) && !_removedDays.Contains(entry.Date)).ToList();
-        await ForgetStaleTicksAsync(toBuy, recipes);
-    }
-
-    // Only after a successful read, and by what is stored: a change not yet saved must not cost a tick.
-    private async Task ForgetStaleTicksAsync(ToBuy stored, List<Recipe> recipes)
-    {
-        try
-        {
-            var lines = ShoppingListGenerator.GenerateShoppingList(stored.Of(recipes));
-            await UserData.RemoveStaleTicksAsync(_userId!, lines.Select(ShoppingListGenerator.KeyOf));
-        }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Stale list ticks removal failed");
-        }
+        // By what is stored: a change not yet saved must not cost a tick.
+        await UserData.ForgetStaleTicksAsync(_userId!, RecipeProvider, Logger, toBuy);
     }
 
     // The plan or a listed day may have changed in another tab or on the phone since the page was opened.
@@ -969,9 +956,11 @@
         _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
         _toggled?.Add(id);
         _writing.Add(id);
+        var removed = false;
         try
         {
             await (add ? UserData.AddToPlanAsync(_userId, id) : UserData.RemoveFromPlanAsync(_userId, id));
+            removed = !add;
         }
         catch (Exception ex)
         {
@@ -980,6 +969,20 @@
         }
 
         _writing.Remove(id);
+        if (removed)
+        {
+            await ForgetTicksOfRemovedAsync();
+        }
+    }
+
+    private async Task ForgetTicksOfRemovedAsync()
+    {
+        await UserData.ForgetStaleTicksAsync(_userId!, RecipeProvider, Logger);
+        // The products shown hold the ticks they read earlier.
+        if (_products != null)
+        {
+            await _products.ReadTicksAsync();
+        }
     }
 
     // A press in the list panel: the pressed button goes at once.
@@ -1069,6 +1072,7 @@
             GenerateShoppingList();
             // The pressed button is gone.
             await _listTitle.FocusAsync();
+            await ForgetTicksOfRemovedAsync();
         }
         catch (Exception ex)
         {

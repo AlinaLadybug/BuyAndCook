@@ -82,6 +82,75 @@ test('ticks a product off, keeps it, and opens it again when more is needed', as
   await expect(tick(page, 'Морква')).not.toBeChecked();
 });
 
+// The cleanup follows the removal and shows nothing when it is done.
+const cleanedUp = (page) => page.waitForTimeout(1000);
+
+async function tickAll(page) {
+  const boxes = list(page).getByRole('checkbox');
+  for (let i = 0; i < await boxes.count(); i++) {
+    await boxes.nth(i).click();
+    await expect(boxes.nth(i)).toBeChecked();
+  }
+  await expect(left(page)).toContainText('Лишилося 0 з');
+}
+
+test('forgets the ticks of a removed dish', async ({ page }) => {
+  await register(page);
+  await add(page, 'Борщ');
+  await openList(page);
+  await tickAll(page);
+
+  await listPanel(page).getByRole('button', { name: /^Прибрати: Борщ/ }).click();
+  await expect(list(page)).toHaveCount(0);
+  await cleanedUp(page);
+  await listPanel(page).getByRole('button', { name: 'Закрити' }).click();
+
+  await add(page, 'Плов');
+  await openList(page);
+  await expect(left(page)).toHaveText(/Лишилося (\d+) з \1$/);
+  await expect(list(page).locator('input:checked')).toHaveCount(0);
+});
+
+test('forgets the ticks of a day taken off the list, however it is taken off', async ({ page, request }) => {
+  const account = await register(page);
+  const login = await request.post('/api/auth/login', { data: account });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  const listDay = async () => {
+    expect((await request.put('/api/calendar/2026-12-30/lunch/borscht-ua', { headers, data: { servings: 2 } })).status()).toBe(204);
+    expect((await request.put('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+    await page.goto('/?list=1');
+    await ready(page);
+    await expect(tick(page, 'Морква')).toBeEnabled();
+    await expect(tick(page, 'Морква')).not.toBeChecked();
+    await tick(page, 'Морква').click();
+    await expect(tick(page, 'Морква')).toBeChecked();
+  };
+  const calendar = async () => {
+    await page.goto('/calendar?week=2026-12-30');
+    await ready(page);
+  };
+
+  await listDay();
+  await listPanel(page).getByRole('button', { name: /^Прибрати зі списку: / }).click();
+  await expect(list(page)).toHaveCount(0);
+  await cleanedUp(page);
+
+  await listDay();
+  await calendar();
+  const listed = page.getByRole('button', { name: 'День у списку: середа 30 грудня', exact: true });
+  await listed.click();
+  await expect(page.getByRole('button', { name: 'Додати день у список: середа 30 грудня', exact: true })).toBeVisible();
+  await cleanedUp(page);
+
+  await listDay();
+  await calendar();
+  await page.getByRole('button', { name: /^Прибрати: Борщ/ }).click();
+  await expect(page.getByRole('button', { name: /^Прибрати: Борщ/ })).toHaveCount(0);
+  await cleanedUp(page);
+
+  await listDay();
+});
+
 test('groups the list, remembers the view and works from the keyboard', async ({ page }) => {
   await register(page);
   await add(page, 'Борщ', 'Плов', 'Сирники', 'Млинці', 'Грецький салат');
@@ -100,6 +169,8 @@ test('groups the list, remembers the view and works from the keyboard', async ({
   await expect(products(page)).toHaveCount(count);
   await expect(salt.locator('details')).toHaveAttribute('open', '');
 
+  await expect(tick(page, 'Морква')).toHaveAccessibleDescription('450 г');
+  await list(page).locator('label', { hasText: 'Морква' }).click({ button: 'right', clickCount: 2 });
   await tick(page, 'Морква').focus();
   await page.keyboard.press('Space');
   await expect(tick(page, 'Морква')).toBeChecked();

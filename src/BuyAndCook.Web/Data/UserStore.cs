@@ -1,3 +1,4 @@
+using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
@@ -234,7 +235,10 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         var quantity = ShoppingListGenerator.BaseQuantityOf(line);
         await using var db = await contexts.CreateDbContextAsync();
         var stored = db.ListTicks.Where(tick => tick.UserId == userId && tick.Product == product && tick.Unit == unit);
-        if (await stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity, quantity)) > 0)
+        // Never lowered: a tab that still shows a smaller amount must not undo a later tick.
+        Task<int> RaiseAsync() => stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity,
+            tick => tick.Quantity > quantity ? tick.Quantity : quantity));
+        if (await RaiseAsync() > 0)
         {
             return;
         }
@@ -246,8 +250,8 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         }
         catch (DbUpdateException)
         {
-            // Another write added the row first: this one still sets the amount.
-            if (await stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity, quantity)) == 0)
+            // Another write added the row first: this one still counts.
+            if (await RaiseAsync() == 0)
             {
                 throw;
             }
@@ -269,6 +273,24 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         foreach (var key in (await GetTicksAsync(userId)).Keys.Where(key => !keep.Contains(key)))
         {
             await RemoveTickAsync(userId, key);
+        }
+    }
+
+    /// <summary>
+    /// For after a removal, or a read of the list: forgets the ticks of lines that what is stored no longer has.
+    /// A failure is only logged: the removal or the read it follows has succeeded.
+    /// </summary>
+    public async Task ForgetStaleTicksAsync(string userId, IRecipeProvider recipes, ILogger logger, ToBuy? stored = null)
+    {
+        try
+        {
+            var lines = new ShoppingListGenerator().GenerateShoppingList(
+                (stored ?? await GetToBuyAsync(userId)).Of(await recipes.GetRecipesAsync()));
+            await RemoveStaleTicksAsync(userId, lines.Select(ShoppingListGenerator.KeyOf));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Stale list ticks removal failed");
         }
     }
 }

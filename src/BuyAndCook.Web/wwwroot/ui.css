@@ -239,7 +239,7 @@ details.ui-sources { display: block; }
 .ui .ui-tick input:disabled { cursor: default; }
 .ui-tick + .ui-sources { padding-left: 36px; }
 .ui-ticked .ui-tick span, .ui .ui-rows li.ui-ticked > span:last-child { color: var(--muted); text-decoration: line-through; }
-.ui .ui-copy { align-self: stretch; min-height: 0; padding: 12px 16px; resize: vertical; }
+.ui .ui-copy { font-family: inherit; align-self: stretch; min-height: 0; padding: 12px 16px; resize: vertical; }
 
 /* Help, and the footer that leads to it. The footer is inside main, so the fixed bars never cover it. */
 .ui-help { max-width: 720px; }

@@ -90,9 +90,10 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
-        signedIn.MapDelete("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store) =>
+        signedIn.MapDelete("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
         {
             await store.RemoveFromPlanAsync(UserId(context), recipeId);
+            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
             return Results.NoContent();
         });
 
@@ -157,7 +158,8 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
-        signedIn.MapDelete("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, HttpContext context, UserStore store) =>
+        signedIn.MapDelete("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, HttpContext context, UserStore store,
+            IRecipeProvider recipes, ILogger<UserStore> logger) =>
         {
             if (ParseMeal(meal) is not { } parsed)
             {
@@ -170,6 +172,7 @@ public static class ApiEndpoints
             }
 
             await store.RemoveCalendarEntryAsync(UserId(context), day, parsed, recipeId);
+            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
             return Results.NoContent();
         });
 
@@ -193,7 +196,7 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
-        signedIn.MapDelete("/list-days/{date}", async (string date, HttpContext context, UserStore store) =>
+        signedIn.MapDelete("/list-days/{date}", async (string date, HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
         {
             if (!TryDate(date, out var day))
             {
@@ -201,6 +204,7 @@ public static class ApiEndpoints
             }
 
             await store.RemoveListDayAsync(UserId(context), day);
+            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
             return Results.NoContent();
         });
 
