@@ -135,7 +135,57 @@ public sealed class LoginPageTests : IDisposable
 
         var limited = await PostAsync(client, "/account/register");
 
+        Assert.Equal("/login?error=limit-register", limited.Headers.Location!.OriginalString);
         await AssertKeptAsync(client, limited, "/account/register", "/account/login");
+    }
+
+    [Theory]
+    [InlineData("/account/Login")]
+    [InlineData("/account/login/")]
+    public async Task The_rate_limit_names_the_form_however_the_path_is_written(string url)
+    {
+        using var app = _app.WithWebHostBuilder(builder => builder.UseSetting("RateLimits:AuthPerMinute", "1"));
+        var client = Client(app);
+        await PostAsync(client, "/account/register", "short");
+
+        var limited = await PostAsync(client, url);
+
+        Assert.Equal("/login?error=limit-login", limited.Headers.Location!.OriginalString);
+        await AssertKeptAsync(client, limited, "/account/login", "/account/register");
+    }
+
+    [Fact]
+    public async Task A_limited_post_without_a_token_keeps_nothing()
+    {
+        using var app = _app.WithWebHostBuilder(builder => builder.UseSetting("RateLimits:AuthPerMinute", "1"));
+        var client = Client(app);
+        await PostAsync(client, "/account/login", "wrong-password");
+
+        var limited = await client.PostAsync("/account/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["email"] = "planted@example.com",
+            ["returnUrl"] = "/silpo",
+            ["add"] = "plov-pork"
+        }));
+
+        Assert.Equal("/login?error=limit", limited.Headers.Location!.OriginalString);
+        Assert.Null(EmailCookie(limited));
+    }
+
+    [Fact]
+    public async Task A_limited_malformed_post_is_redirected()
+    {
+        using var app = _app.WithWebHostBuilder(builder => builder.UseSetting("RateLimits:AuthPerMinute", "1"));
+        var client = Client(app);
+        await PostAsync(client, "/account/login", "wrong-password");
+        var content = new StringContent("email=planted@example.com");
+        content.Headers.ContentType = new("multipart/form-data"); // no boundary
+
+        var limited = await client.PostAsync("/account/login", content);
+
+        Assert.Equal(HttpStatusCode.Redirect, limited.StatusCode);
+        Assert.Equal("/login?error=limit", limited.Headers.Location!.OriginalString);
+        Assert.Null(EmailCookie(limited));
     }
 
     [Theory]

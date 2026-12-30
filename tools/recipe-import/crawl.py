@@ -41,7 +41,7 @@ def main():
                 url = f"{BASE}/recipes/{rid}"
                 recipe, skipped = recipe_from_html(fetcher.get(url), rid, url)
                 unparsed.update(skipped)
-                if re.search("[ыэъё]", json.dumps(recipe, ensure_ascii=False)):
+                if re.search("[ыэъё]", json.dumps({**recipe, "author": None}, ensure_ascii=False)):
                     print(f"skipped {url}: Russian-language recipe")
                 elif recipe["ingredients"] and recipe["steps"]:
                     recipes.append(recipe)

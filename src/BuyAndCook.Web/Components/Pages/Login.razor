@@ -1,5 +1,7 @@
 @page "/login"
 @layout ShopLayout
+@* Static: an interactive redraw would wipe what was typed before the circuit connected. *@
+@attribute [ExcludeFromInteractiveRouting]
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Domain.Models
 @using BuyAndCook.Web.Services
@@ -15,11 +17,6 @@
         @* target="_top" makes the browser load the catalogue instead of the interactive router. *@
         <a class="ui-wordmark" href="/" target="_top">BuyAndCook</a>
     </header>
-
-    @if (RendererInfo.IsInteractive)
-    {
-        <div data-testid="login-ready" hidden></div>
-    }
 
     <main class="ui-wrap ui-auth">
         <h1 class="ui-display">Вхід у BuyAndCook</h1>
@@ -47,7 +44,7 @@
                     <input type="hidden" name="returnUrl" value="@ReturnUrl" />
                     <input type="hidden" name="add" value="@recipe?.Id" />
                     <label class="ui-label">Email
-                        <input class="ui-input" type="email" name="email" autocomplete="email" required value="@(KeptForm == action ? KeptEmail : null)" />
+                        <input class="ui-input" type="email" name="email" autocomplete="email" required value="@(keptForm == action ? keptEmail : null)" />
                     </label>
                     <label class="ui-label">Пароль
                         <input class="ui-input" type="password" name="password" autocomplete="@autocomplete" minlength="@(register ? 8 : null)" aria-describedby="@(register ? "password-hint" : null)" required />
@@ -91,11 +88,10 @@
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
     [SupplyParameterFromQuery] private string? Add { get; set; }
 
-    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
 
-    // Read from the cookie while prerendering, then carried over to the interactive render.
-    [PersistentState] public string? KeptForm { get; set; }
-    [PersistentState] public string? KeptEmail { get; set; }
+    private string? keptForm;
+    private string? keptEmail;
 
     private string? errorForm;
     private Recipe? recipe;
@@ -108,28 +104,25 @@
     private string? Message => Error switch
     {
         "login" => "Невірний email або пароль. Після кількох невдалих спроб вхід блокується на 5 хвилин.",
-        "limit" => "Забагато спроб. Спробуй за хвилину.",
-        "exists" => "Такий email уже зареєстрований. Увійди тим способом, яким реєструвався.",
+        _ when Error?.StartsWith("limit") == true => "Забагато спроб. Спробуй за хвилину.",
+        "exists" or "exists-external" => "Такий email уже зареєстрований. Увійди тим способом, яким реєструвався.",
         "register" => "Не вдалося зареєструватися. Пароль має містити щонайменше 8 символів.",
-        "email" => "Ця адреса email не підходить. Перевір її або спробуй іншу.",
+        "email" or "email-external" => "Ця адреса email не підходить. Перевір її або спробуй іншу.",
         "external" => "Вхід не вдався: провайдер не підтвердив доступ або не передав email.",
         _ => null
     };
 
     protected override async Task OnInitializedAsync()
     {
-        if (HttpContext != null)
-        {
-            (KeptForm, KeptEmail) = AccountEndpoints.TakeEmail(HttpContext);
-        }
+        (keptForm, keptEmail) = AccountEndpoints.TakeEmail(HttpContext);
 
         providers = [.. await SignIn.GetExternalAuthenticationSchemesAsync()];
         // The form the error belongs to; without one it goes above both.
-        errorForm = KeptForm ?? Error switch
+        errorForm = Error switch
         {
-            "login" => "/account/login",
-            "register" or "email" => "/account/register",
-            "external" or "exists" => "/account/external",
+            "login" or "limit-login" => "/account/login",
+            "register" or "email" or "exists" or "limit-register" => "/account/register",
+            "external" or "exists-external" or "email-external" or "limit-external" => "/account/external",
             _ => null
         };
         if (errorForm == "/account/external" && providers.Count == 0)

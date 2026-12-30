@@ -311,7 +311,7 @@
                         }
                         @if (IsWebUrl(active.SourceUrl))
                         {
-                            <a class="ui-link" href="@active.SourceUrl" target="_blank" rel="noopener">Рецепт на Cookpad</a>
+                            <a class="ui-link" href="@active.SourceUrl" target="_blank" rel="noopener" aria-label="Рецепт на @SourceName(active.SourceUrl), відкриється в новій вкладці">Рецепт на @SourceName(active.SourceUrl)</a>
                         }
                     </div>
                 }
@@ -907,6 +907,26 @@
 
     private static bool IsWebUrl(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    // IdnHost: a look-alike international host shows as punycode, not as Cookpad.
+    public static string SourceName(string url)
+    {
+        string host;
+        try
+        {
+            host = new Uri(url).IdnHost;
+        }
+        catch (UriFormatException)
+        {
+            // Some hosts parse as a web address but have no punycode form.
+            return "сайті-джерелі";
+        }
+        if (host == "cookpad.com" || host.EndsWith(".cookpad.com", StringComparison.Ordinal))
+        {
+            return "Cookpad";
+        }
+        return host.StartsWith("www.", StringComparison.Ordinal) ? host[4..] : host;
+    }
 
     // Decorative: the dish name is always next to it.
     private RenderFragment Photo(Recipe recipe) => !string.IsNullOrWhiteSpace(recipe.ImageUrl)

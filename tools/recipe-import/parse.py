@@ -252,6 +252,15 @@ def clean_title(title):
     return title[:1].upper() + title[1:]
 
 
+def author_name(author):
+    """schema.org author: a string, a Person or Organization, or a list; the first name wins."""
+    for entry in author if isinstance(author, list) else [author]:
+        name = entry.get("name") if isinstance(entry, dict) else entry
+        if isinstance(name, str) and (name := html.unescape(name).strip()):
+            return name
+    return None
+
+
 def recipe_from_html(page, rid, url, parse=parse_line):
     for raw in Selector(page).css('script[type="application/ld+json"]::text').getall():
         data = json.loads(raw, strict=False)
@@ -266,5 +275,8 @@ def recipe_from_html(page, rid, url, parse=parse_line):
         if not parsed and line.strip():
             skipped.append(line.strip())
     steps = [s["text"].strip() for s in data.get("recipeInstructions") or [] if s.get("text", "").strip()]
-    return {"id": f"cookpad-{rid}", "name": clean_title(data["name"]), "imageUrl": data.get("image") or None,
-            "sourceUrl": url, "ingredients": ingredients, "steps": steps}, skipped
+    recipe = {"id": f"cookpad-{rid}", "name": clean_title(data["name"]), "imageUrl": data.get("image") or None,
+              "sourceUrl": url, "ingredients": ingredients, "steps": steps}
+    if author := author_name(data.get("author")):
+        recipe["author"] = author
+    return recipe, skipped
