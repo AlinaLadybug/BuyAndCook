@@ -164,6 +164,14 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-stepper .ui-icon-btn { border: 1px solid var(--line); }
 .ui-stepper .ui-remove { margin-left: 8px; border-color: transparent; }
 .ui .ui-stepper [aria-disabled="true"] { opacity: .4; cursor: default; }
+/* A narrow meal column takes move and remove to a second row, together. */
+.ui-meal .ui-stepper { flex-wrap: wrap; }
+.ui-dish-actions { display: flex; align-items: center; }
+.ui-dish-actions .ui-remove { margin-left: 0; }
+.ui-stepper .ui-move { margin-left: 8px; border-color: transparent; }
+.ui-meals { align-self: stretch; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ui-meals legend { padding: 0; font-size: 14px; }
+.ui-panel-body > .ui-label { align-self: stretch; }
 .ui-panel-search { flex: none; align-self: stretch; }
 .ui-panel-body > .ui-choices { align-self: stretch; }
 .ui-choices label { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); font-weight: 600; line-height: 1.25; cursor: pointer; }
@@ -176,6 +184,9 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 
 /* Errors */
 .ui-error { padding: 12px 16px; border: 1px solid var(--error); border-radius: 8px; background: #fff; color: var(--error); font-size: 14px; }
+.ui-moved:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 12px; padding: 12px 16px; border-radius: 24px; background: var(--forest); color: var(--cream); }
+.ui .ui-moved .ui-link { color: var(--cream); }
+.ui .ui-moved :focus-visible { outline-color: var(--cream); }
 .ui-toast { position: fixed; z-index: 12; left: 50%; bottom: calc(104px + var(--tabbar)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); box-shadow: var(--shadow); }
 
 /* Floating plan bar */
@@ -271,7 +282,7 @@ details.ui-sources { display: block; }
     .ui-day { gap: 8px; padding-left: 8px; padding-right: 8px; }
     .ui-meal .ui-stepper { gap: 0; }
     .ui-meal .ui-stepper > span { min-width: 68px; font-size: 14px; }
-    .ui-meal .ui-remove { margin-left: 0; }
+    .ui-meal .ui-move { margin-left: 0; }
 }
 
 @media (max-width: 699px) {

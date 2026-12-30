@@ -158,6 +158,33 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
+        signedIn.MapPost("/calendar/{date}/{meal}/{recipeId}/move", async (string date, string meal, string recipeId, MoveRequest body,
+            HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
+        {
+            if (ParseMeal(meal) is not { } from || ParseMeal(body.Meal) is not { } to)
+            {
+                return Results.NotFound();
+            }
+
+            if (!TryDate(date, out var day) || !TryDate(body.Date, out var newDay))
+            {
+                return InvalidDate();
+            }
+
+            var result = await store.MoveCalendarEntryAsync(UserId(context), day, from, recipeId, newDay, to);
+            if (result == CalendarMove.Moved)
+            {
+                await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
+            }
+
+            return result switch
+            {
+                CalendarMove.Moved => Results.NoContent(),
+                CalendarMove.Missing => Results.NotFound(),
+                _ => Invalid("Occupied", "the meal already has this dish.", StatusCodes.Status409Conflict)
+            };
+        });
+
         signedIn.MapDelete("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, HttpContext context, UserStore store,
             IRecipeProvider recipes, ILogger<UserStore> logger) =>
         {
@@ -218,11 +245,13 @@ public static class ApiEndpoints
 
     private sealed record ServingsRequest(int Servings);
 
+    private sealed record MoveRequest(string? Date, string? Meal);
+
     private static bool TryDate(string? value, out DateOnly date) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
     // Not Enum.TryParse: it also takes numbers.
-    private static Meal? ParseMeal(string value) => value switch
+    private static Meal? ParseMeal(string? value) => value switch
     {
         "breakfast" => Meal.Breakfast,
         "lunch" => Meal.Lunch,

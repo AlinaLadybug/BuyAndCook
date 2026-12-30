@@ -217,6 +217,95 @@ public sealed class UserDataTests : IDisposable
     }
 
     [Fact]
+    public async Task A_move_keeps_the_servings_and_leaves_other_accounts_alone()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 6);
+        await _store.SetCalendarEntryAsync("b", Day, Meal.Lunch, "plov", 1);
+
+        Assert.Equal(CalendarMove.Moved, await _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day.AddDays(9), Meal.Breakfast));
+        Assert.Equal(CalendarMove.Missing, await _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day, Meal.Dinner));
+        Assert.Equal(CalendarMove.Moved, await _store.MoveCalendarEntryAsync("a", Day.AddDays(9), Meal.Breakfast, "plov", Day.AddDays(9), Meal.Breakfast));
+
+        Assert.Equal(new[] { "01-09 Breakfast plov 6" }, await CalendarAsync("a", Day, Day.AddDays(9)));
+        Assert.Equal(new[] { "12-31 Lunch plov 1" }, await CalendarAsync("b", Day, Day.AddDays(9)));
+    }
+
+    [Fact]
+    public async Task A_move_onto_the_same_recipe_changes_nothing()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(1), Meal.Dinner, "plov", 5);
+        await _store.AddListDayAsync("a", Day);
+
+        Assert.Equal(CalendarMove.Occupied, await _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day.AddDays(1), Meal.Dinner));
+
+        Assert.Equal(new[] { "12-31 Lunch plov 2", "01-01 Dinner plov 5" }, await CalendarAsync("a", Day, Day.AddDays(1)));
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_listed_day_leaves_the_list_with_its_last_dish_and_the_new_day_is_not_added()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 1);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "borscht", 1);
+        await _store.AddListDayAsync("a", Day);
+
+        await _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day.AddDays(1), Meal.Lunch);
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+        await _store.MoveCalendarEntryAsync("a", Day, Meal.Dinner, "borscht", Day.AddDays(1), Meal.Dinner);
+        Assert.Empty(await _store.GetListDaysAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_move_whose_list_cleanup_fails_changes_nothing()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        await _store.AddListDayAsync("a", Day);
+        using (var db = _database.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER keep BEFORE DELETE ON \"ListDays\" BEGIN SELECT RAISE(ABORT, 'no'); END");
+        }
+
+        await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day.AddDays(1), Meal.Lunch));
+
+        Assert.Equal(new[] { "12-31 Lunch plov 2" }, await CalendarAsync("a", Day, Day.AddDays(1)));
+    }
+
+    [Fact]
+    public async Task Two_moves_at_once_never_lose_or_double_a_dish()
+    {
+        var ids = Enumerable.Range(0, 50).Select(i => $"r{i}").ToList();
+        foreach (var id in ids)
+        {
+            await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 3);
+        }
+
+        // One dish to two places.
+        foreach (var id in ids)
+        {
+            var results = await Task.WhenAll(
+                Task.Run(() => _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, id, Day, Meal.Breakfast)),
+                Task.Run(() => _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, id, Day, Meal.Dinner)));
+            Assert.Equal(new[] { CalendarMove.Moved, CalendarMove.Missing }, results.Order());
+        }
+
+        var entries = await _store.GetCalendarAsync("a", Day, Day);
+        Assert.Equal(ids.Order(), entries.Select(entry => entry.RecipeId).Order());
+
+        // Two entries of one dish to one place.
+        foreach (var entry in entries)
+        {
+            await _store.SetCalendarEntryAsync("a", Day.AddDays(1), entry.Meal, entry.RecipeId, 3);
+            var results = await Task.WhenAll(
+                Task.Run(() => _store.MoveCalendarEntryAsync("a", Day, entry.Meal, entry.RecipeId, Day.AddDays(2), Meal.Lunch)),
+                Task.Run(() => _store.MoveCalendarEntryAsync("a", Day.AddDays(1), entry.Meal, entry.RecipeId, Day.AddDays(2), Meal.Lunch)));
+            Assert.Equal(new[] { CalendarMove.Moved, CalendarMove.Occupied }, results.Order());
+        }
+
+        Assert.Equal(100, (await _store.GetCalendarAsync("a", Day, Day.AddDays(2))).Count);
+    }
+
+    [Fact]
     public async Task Every_occurrence_of_a_dish_is_bought_and_named_once()
     {
         await _store.AddToPlanAsync("a", "plov");
