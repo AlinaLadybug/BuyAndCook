@@ -358,14 +358,15 @@
                                     <li @key="recipe.Id">
                                         <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
                                         <span>@recipe.Name</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="() => ToggleRecipeAsync(recipe.Id)">
+                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="() => RemoveDishAsync(recipe.Id)">
                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                                         </button>
                                     </li>
                                 }
                             </ul>
                         }
-                        @if (_listDays.Count > 0)
+                        @* The days arrive before the recipes they name. *@
+                        @if (_listDays.Count > 0 && _recipes != null)
                         {
                             <ul class="ui-dishes" data-testid="list-days">
                                 @foreach (var day in _listDays.GroupBy(entry => entry.Date))
@@ -772,6 +773,18 @@
 
     private async Task OnRecipeClosedAsync()
     {
+        try
+        {
+            await AfterRecipeClosedAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The page was left meanwhile.
+        }
+    }
+
+    private async Task AfterRecipeClosedAsync()
+    {
         // The event can be late, after a newer recipe was opened. The browser runs calls in order,
         // so it knows of every "open" sent so far; the counter covers one sent while we wait.
         var opening = _opening;
@@ -948,6 +961,14 @@
         }
 
         _writing.Remove(id);
+    }
+
+    // A press in the list panel: the pressed button goes at once.
+    private async Task RemoveDishAsync(string id)
+    {
+        var removal = ToggleRecipeAsync(id);
+        await _listTitle.FocusAsync();
+        await removal;
     }
 
     // The shown state changes only after the store has accepted the change.

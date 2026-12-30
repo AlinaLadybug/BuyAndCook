@@ -54,6 +54,11 @@ test('shows the dishes a product is for, and opens them', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(recipe).toBeHidden();
   await expect(listPanel(page).getByRole('heading', { name: 'Список покупок' })).toBeFocused();
+
+  // So does it when a dish is removed from the list itself.
+  await listPanel(page).getByRole('button', { name: /^Прибрати: Борщ/ }).press('Enter');
+  await expect(listPanel(page).getByRole('button', { name: /^Прибрати: Борщ/ })).toHaveCount(0);
+  await expect(listPanel(page).getByRole('heading', { name: 'Список покупок' })).toBeFocused();
 });
 
 test('collapses the dishes of a product used by more than three', async ({ page }) => {
