@@ -37,6 +37,8 @@ public sealed class StubSilpoMcp : ISilpoMcp
 
     private readonly ConcurrentDictionary<string, JsonObject> _carts = new();
     private readonly ConcurrentDictionary<string, bool> _slow = new(); // accounts whose answers take a while
+    // Accounts that asked about Kyiv see the Kyiv store only, so the pickup tests keep their single store.
+    private readonly ConcurrentDictionary<string, bool> _kyivOnly = new();
 
     public async Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
     {
@@ -48,6 +50,12 @@ public sealed class StubSilpoMcp : ISilpoMcp
         }
 
         var input = JsonSerializer.SerializeToNode(arguments, JsonSerializerOptions.Web)!.AsObject();
+        // This address alone is slow to answer: a later request overtakes it.
+        if (input["address"] is JsonValue asked && asked.ToString().Contains("дуже довго"))
+        {
+            await Task.Delay(1500, cancellationToken);
+        }
+
         lock (_carts)
         {
             return JsonSerializer.SerializeToElement(Respond(userId, tool, input));
@@ -72,6 +80,27 @@ public sealed class StubSilpoMcp : ISilpoMcp
                     _slow[userId] = true;
                 }
 
+                var typed = input["address"]!.GetValue<string>();
+                if (typed.Contains("Київ"))
+                {
+                    _kyivOnly[userId] = true;
+                }
+
+                // An invented village: a street without a house, or the house whose number was typed.
+                if (IngredientNeeds.Normalize(typed).Contains("нава"))
+                {
+                    var number = new string(typed.Where(char.IsDigit).ToArray());
+                    return new JsonObject
+                    {
+                        ["success"] = true,
+                        ["addresses"] = new JsonArray(new JsonObject
+                        {
+                            ["city"] = "Наварія", ["street"] = "вулиця Зразкова", ["houseNumber"] = number, ["latitude"] = 49.74, ["longitude"] = 23.95,
+                            ["houseNumberMatched"] = number != ""
+                        })
+                    };
+                }
+
                 return new JsonObject
                 {
                     ["success"] = true,
@@ -90,15 +119,21 @@ public sealed class StubSilpoMcp : ISilpoMcp
                         new JsonObject { ["deliveryType"] = "SelfPickup", ["branchId"] = null })
                 };
             case "silpo_list_branches":
-                return new JsonObject
+                var branches = new JsonArray(new JsonObject
                 {
-                    ["success"] = true,
-                    ["branches"] = new JsonArray(new JsonObject
+                    ["branchId"] = Branch, ["companyId"] = Company, ["city"] = "Київ", ["address"] = "вулиця Магазинна, 2",
+                    ["latitude"] = "50.46", ["longitude"] = "30.53", ["open"] = true
+                });
+                if (!_kyivOnly.ContainsKey(userId))
+                {
+                    branches.Add((JsonNode)new JsonObject
                     {
-                        ["branchId"] = Branch, ["companyId"] = Company, ["city"] = "Київ", ["address"] = "вулиця Магазинна, 2",
-                        ["latitude"] = "50.46", ["longitude"] = "30.53", ["open"] = true
-                    })
-                };
+                        ["branchId"] = "stub-branch-navariia", ["companyId"] = Company, ["city"] = "Наварія", ["address"] = "вулиця Вигадана, 3",
+                        ["latitude"] = "49.74", ["longitude"] = "23.95", ["open"] = true
+                    });
+                }
+
+                return new JsonObject { ["success"] = true, ["branches"] = branches };
             case "silpo_get_time_slots":
                 var start = DateTime.UtcNow.Date.AddDays(1).AddHours(9);
                 return new JsonObject

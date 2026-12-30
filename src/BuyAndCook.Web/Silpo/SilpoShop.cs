@@ -57,6 +57,9 @@ public sealed class SilpoShop(ISilpoMcp mcp)
 
     private static readonly string[] SupportedDelivery = { "DeliveryHome", "LongDelivery", "WideAssortDelivery", "SelfPickup" };
 
+    // Words for a kind of place: a guest may type them, a store may spell them another way or not at all.
+    private static readonly string[] PlaceTypes = { "с", "м", "смт", "село", "місто", "вул", "вулиця", "просп", "проспект", "пров", "провулок", "пл", "площа", "бульвар", "бул" };
+
     public async Task<SilpoCart?> GetCartAsync(string userId)
     {
         var mine = await mcp.CallAsync(userId, "silpo_get_my_shopping_cart", new { });
@@ -90,6 +93,19 @@ public sealed class SilpoShop(ISilpoMcp mcp)
             .ToList();
     }
 
+    /// <summary>For typing: keeps a city or a street too. House is "" unless Silpo matched the typed number.</summary>
+    public async Task<IReadOnlyList<SilpoAddress>> SuggestAddressesAsync(string userId, string text, CancellationToken cancellationToken)
+    {
+        var response = await mcp.CallAsync(userId, "silpo_find_address", new { address = text.Trim() }, cancellationToken);
+        return Items(response, "addresses")
+            .Where(item => Number(item, "latitude") != null && Number(item, "longitude") != null
+                && (Text(item, "city") != "" || Text(item, "street") != ""))
+            .Select(item => ToAddress(item, Find(item, "houseNumberMatched") is { ValueKind: JsonValueKind.False } ? "" : Text(item, "houseNumber"), ""))
+            .DistinctBy(address => address.Text)
+            .Take(5)
+            .ToList();
+    }
+
     public async Task<IReadOnlyList<SilpoDeliveryOption>> GetDeliveryOptionsAsync(string userId, SilpoAddress address)
     {
         var response = await mcp.CallAsync(userId, "silpo_get_available_delivery_types", new { address.Latitude, address.Longitude });
@@ -101,9 +117,16 @@ public sealed class SilpoShop(ISilpoMcp mcp)
             .ToList();
     }
 
-    public async Task<IReadOnlyList<SilpoBranchInfo>> GetPickupBranchesAsync(string userId, SilpoAddress near)
+    public async Task<IReadOnlyList<SilpoBranchInfo>> GetPickupBranchesAsync(string userId, SilpoAddress near) =>
+        (await GetBranchesAsync(userId, CancellationToken.None))
+            .OrderBy(branch => Distance(near, branch))
+            .Take(5)
+            .ToList();
+
+    /// <summary>All open stores with pickup.</summary>
+    public async Task<IReadOnlyList<SilpoBranchInfo>> GetBranchesAsync(string userId, CancellationToken cancellationToken)
     {
-        var response = await mcp.CallAsync(userId, "silpo_list_branches", new { hasPickup = true, limit = 500 });
+        var response = await mcp.CallAsync(userId, "silpo_list_branches", new { hasPickup = true, limit = 500 }, cancellationToken);
         return Items(response, "branches")
             .Where(item => Find(item, "open") is not { ValueKind: JsonValueKind.False }
                 && Number(item, "latitude") != null && Number(item, "longitude") != null)
@@ -114,7 +137,25 @@ public sealed class SilpoShop(ISilpoMcp mcp)
                 Text(item, "address"),
                 (double)Number(item, "latitude")!,
                 (double)Number(item, "longitude")!))
-            .OrderBy(branch => Distance(near, branch))
+            .ToList();
+    }
+
+    /// <summary>Stores where every typed word starts a word of the city or the address; matches by city go first.</summary>
+    public static IReadOnlyList<SilpoBranchInfo> MatchBranches(IEnumerable<SilpoBranchInfo> branches, string text)
+    {
+        var typed = IngredientNeeds.SplitWords(text).Except(PlaceTypes).ToList();
+        if (typed.Count == 0)
+        {
+            return Array.Empty<SilpoBranchInfo>();
+        }
+
+        static bool Starts(IReadOnlyList<string> words, string start) => words.Any(word => word.StartsWith(start, StringComparison.Ordinal));
+
+        return branches
+            .Select(branch => (branch, City: IngredientNeeds.SplitWords(branch.City), All: IngredientNeeds.SplitWords($"{branch.City}, {branch.Address}")))
+            .Where(item => typed.All(word => Starts(item.All, word)))
+            .OrderByDescending(item => typed.Any(word => Starts(item.City, word)))
+            .Select(item => item.branch)
             .Take(5)
             .ToList();
     }

@@ -112,6 +112,90 @@ public class SilpoShopTests
         Assert.Equal(3, (await _shop.GetSlotsAsync(User, "stub-branch", "DeliveryHome")).Count);
 
     [Fact]
+    public async Task Suggestions_keep_a_street_and_show_only_a_typed_house()
+    {
+        var shop = new SilpoShop(new Answering(new
+        {
+            addresses = new object[]
+            {
+                new { city = "Місто", street = "вулиця Перша", houseNumber = "7", houseNumberMatched = false, latitude = 50, longitude = 30 },
+                new { city = "Місто", street = "вулиця Перша", latitude = 50, longitude = 30 },
+                new { city = "Місто", street = "вулиця Друга", houseNumber = "5", houseNumberMatched = true, latitude = 50, longitude = 30 },
+                new { city = "", street = "", houseNumber = "1", latitude = 50, longitude = 30 },
+                new { city = "Без координат", street = "вулиця Третя" },
+                new { city = "А", latitude = 50, longitude = 30 },
+                new { city = "Б", latitude = 50, longitude = 30 },
+                new { city = "В", latitude = 50, longitude = 30 },
+                new { city = "Г", latitude = 50, longitude = 30 }
+            }
+        }));
+
+        var found = await shop.SuggestAddressesAsync(User, "Міс", CancellationToken.None);
+
+        Assert.Equal(new[] { "Місто, вулиця Перша", "Місто, вулиця Друга, 5", "А", "Б", "В" }, found.Select(address => address.Text));
+        Assert.Equal(new[] { "", "5", "", "", "" }, found.Select(address => address.House));
+    }
+
+    [Fact]
+    public async Task All_open_stores_are_listed()
+    {
+        var shop = new SilpoShop(new Answering(new
+        {
+            branches = new object[]
+            {
+                new { branchId = "1", city = "Місто", address = "Перша, 1", latitude = "50", longitude = "30" },
+                new { branchId = "2", city = "Місто", address = "Друга, 2", latitude = "50", longitude = "30", open = false },
+                new { branchId = "3", city = "Село", address = "Третя, 3", latitude = "49", longitude = "24", open = true }
+            }
+        }));
+
+        Assert.Equal(new[] { "1", "3" }, (await shop.GetBranchesAsync(User, CancellationToken.None)).Select(branch => branch.Id));
+        Assert.Equal(2, (await _shop.GetBranchesAsync(User, CancellationToken.None)).Count);
+    }
+
+    [Theory]
+    [InlineData("Нава", "1")]
+    [InlineData("с. Наварія, вул. Вигад", "1")]
+    [InlineData("КАМ’ЯН", "2")]
+    [InlineData("камʼян центр", "2")]
+    [InlineData("Центр", "2,3")]
+    [InlineData("нав", "1,3")]
+    [InlineData("аварія", "")]
+    [InlineData("вул. просп.", "")]
+    [InlineData("Нава 9", "")]
+    public void Stores_match_by_word_starts_with_the_city_first(string text, string ids)
+    {
+        var branches = new[]
+        {
+            Store("3", "Київ", "вулиця Навчальна, Центр"),
+            Store("1", "Наварія", "вулиця Вигадана, 3"),
+            Store("2", "Кам'янка", "площа Центральна, 1")
+        };
+
+        Assert.Equal(ids, string.Join(",", SilpoShop.MatchBranches(branches, text).Select(branch => branch.Id).OrderBy(id => ids.IndexOf(id, StringComparison.Ordinal))));
+    }
+
+    [Fact]
+    public void At_most_five_stores_are_offered_and_city_matches_lead()
+    {
+        var branches = Enumerable.Range(0, 6).Select(index => Store("s" + index, "Київ", "вулиця Навчальна"))
+            .Append(Store("city", "Наварія", "Головна"));
+
+        var found = SilpoShop.MatchBranches(branches, "нав");
+
+        Assert.Equal(5, found.Count);
+        Assert.Equal("city", found[0].Id);
+    }
+
+    private static SilpoBranchInfo Store(string id, string city, string address) => new(id, "company", city, address, 50, 30);
+
+    private sealed class Answering(object answer) : ISilpoMcp
+    {
+        public Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default) =>
+            Task.FromResult(JsonSerializer.SerializeToElement(answer));
+    }
+
+    [Fact]
     public async Task Carts_of_different_users_are_separate()
     {
         await CreateCartAsync();
