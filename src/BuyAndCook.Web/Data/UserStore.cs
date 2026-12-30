@@ -1,3 +1,4 @@
+using System.Data.Common;
 using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +15,13 @@ public sealed record ToBuy(IReadOnlyCollection<string> Plan, IReadOnlyList<Calen
         var ids = RecipeIds.ToLookup(id => id);
         return recipes.SelectMany(recipe => Enumerable.Repeat(recipe, ids[recipe.Id].Count())).ToList();
     }
+}
+
+public enum CalendarMove
+{
+    Moved,
+    Missing,
+    Occupied
 }
 
 /// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days on the shopping list and its own product search words.</summary>
@@ -131,6 +139,39 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
             .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
             .ExecuteDeleteAsync();
         await DropEmptyListDayAsync(db, userId, date);
+    }
+
+    /// <summary>Moves a dish with its servings. The new day is not put on the shopping list.</summary>
+    public async Task<CalendarMove> MoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, DateOnly toDate, Meal toMeal)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        try
+        {
+            // The cleanup belongs to the move: a dish is never moved by a call that reports a failure.
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            // One statement: the entry is never lost or doubled, and of two moves at once only one finds it.
+            var moved = await db.CalendarEntries
+                .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
+                .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Date, toDate).SetProperty(entry => entry.Meal, toMeal));
+            if (moved == 0)
+            {
+                return CalendarMove.Missing;
+            }
+
+            await DropEmptyListDayAsync(db, userId, date);
+            await transaction.CommitAsync();
+            return CalendarMove.Moved;
+        }
+        catch (DbException)
+        {
+            // The transaction is rolled back by now: PostgreSQL takes no query in a failed one.
+            if (!await db.CalendarEntries.AnyAsync(entry => entry.UserId == userId && entry.Date == toDate && entry.Meal == toMeal && entry.RecipeId == recipeId))
+            {
+                throw;
+            }
+
+            return CalendarMove.Occupied;
+        }
     }
 
     // A day without dishes leaves the shopping list.

@@ -35,16 +35,17 @@ Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: 
 | GET /api/calendar?from=2026-12-28&to=2027-01-03 | yes | | 200 {entries:[{date,meal,recipeId,servings}]}; 400 |
 | PUT /api/calendar/{date}/{meal}/{recipeId} | yes | {servings} | 204; 400; 404 unknown recipe or meal |
 | DELETE /api/calendar/{date}/{meal}/{recipeId} | yes | | 204; 400 bad date; 404 unknown meal |
+| POST /api/calendar/{date}/{meal}/{recipeId}/move | yes | {date,meal} | 204; 400 bad date; 404 unknown meal or missing entry; 409 the target meal already has this recipe |
 | GET /api/list-days | yes | | 200 {dates:[]} |
 | PUT /api/list-days/{date} | yes | | 204; 400 bad date; 409 the day has no dishes |
 | DELETE /api/list-days/{date} | yes | | 204; 400 bad date |
 | GET /api/shopping-list | yes | | 200 {items:[{name,quantity,unit}]} |
 
-Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` or `dinner`; `from`..`to` is inclusive, at most 31 days; entries are ordered by date, meal, recipe. `servings` is 1..20 and is only stored: amounts are not scaled. PUT adds the recipe to the meal or replaces its servings. Recipes no longer in the dataset are left out. The calendar is separate from the plan.
+Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` or `dinner`; `from`..`to` is inclusive, at most 31 days; entries are ordered by date, meal, recipe. `servings` is 1..20 and is only stored: amounts are not scaled. PUT adds the recipe to the meal or replaces its servings. Recipes no longer in the dataset are left out. The calendar is separate from the plan. Move changes the date and meal of an entry and keeps its servings; an entry is never lost or doubled; an old day left without dishes leaves the list days, the new day is not added to them. Moving to the same place is 204.
 
 List days: the calendar days whose dishes are on the shopping list, `yyyy-MM-dd`, ordered. The shopping list is every planned recipe once plus every calendar entry of every listed day, each occurrence counted; servings do not scale amounts. Dishes are not copied: a later change of the day changes the list. PUT and DELETE are idempotent; a day whose last dish is removed leaves the list; past days stay until removed.
 
-Errors: 400 `{errors:{Code:[..]}}` on registration, the calendar and list days (the same body with 409 `EmptyDay`), 401, 429 on rate limit. `/api` never returns HTML.
+Errors: 400 `{errors:{Code:[..]}}` on registration, the calendar and list days (the same body with 409 `EmptyDay` and `Occupied`), 401, 429 on rate limit. `/api` never returns HTML.
 Client: on 401 refresh once and retry, then show login. Ticked items stay on the device.
 
 ## Web pages
