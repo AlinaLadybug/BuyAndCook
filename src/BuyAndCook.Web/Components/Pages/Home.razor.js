@@ -33,10 +33,19 @@ export function replaceAddress(address) {
 }
 
 // The button that added cards moves away or disappears, so the first new card takes the focus.
+// The call may come late: whoever has moved on to a field or a recipe keeps the focus and the place.
 export function focusCard(grid, index) {
+    // On the body: the button is gone with the last page, and Safari does not focus a button on click.
+    const active = document.activeElement;
+    if (document.querySelector('dialog[open]') || (active !== document.body && !active.closest('.ui-more'))) return;
+
     const card = grid?.children[index]?.querySelector('.ui-card-open');
     card?.focus({ preventScroll: true });
-    card?.scrollIntoView({ block: 'nearest' });
+    if (!card || document.activeElement !== card) return;
+
+    card.scrollIntoView({ block: 'nearest' });
+    // A card taller than the free space leaves its name under a fixed bar.
+    card.querySelector('.ui-card-name').scrollIntoView({ block: 'nearest' });
 }
 
 // When the hero appears or disappears, the search field must not jump out of view.

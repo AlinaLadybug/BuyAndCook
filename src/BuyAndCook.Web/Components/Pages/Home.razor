@@ -204,12 +204,14 @@
                         }
                     </ul>
                 }
+                @* Fixed for this render: the second click of a double click still carries the old count. *@
+                var shown = _shown;
                 <div class="@(found.Count > 0 ? "ui-more" : null)">
                     @* Always on the page, like the status above; empty when nothing is found. *@
                     <p class="ui-muted" role="status">@(found.Count > 0 ? $"Показано {Math.Min(_shown, found.Count)} з {found.Count}" : "")</p>
                     @if (found.Count > _shown)
                     {
-                        <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="ShowMore">Показати ще</button>
+                        <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="() => ShowMore(shown)">Показати ще</button>
                     }
                 </div>
             }
@@ -881,8 +883,13 @@
 
     private void ResetShown() => _shown = PageSize;
 
-    private void ShowMore()
+    private void ShowMore(int shown)
     {
+        if (shown != _shown)
+        {
+            return;
+        }
+
         _focusCard = _shown;
         _shown += PageSize;
     }

@@ -43,14 +43,18 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(() => {
-  if (server?.pid) {
-    if (process.platform === 'win32') {
-      execFileSync('taskkill', ['/pid', String(server.pid), '/t', '/f']);
-    } else {
-      process.kill(-server.pid);
+  try {
+    if (server?.pid) {
+      if (process.platform === 'win32') {
+        execFileSync('taskkill', ['/pid', String(server.pid), '/t', '/f']);
+      } else {
+        process.kill(-server.pid);
+      }
     }
+  } finally {
+    // The kill throws when the server has already exited.
+    fs.rmSync(folder, { recursive: true, force: true });
   }
-  fs.rmSync(folder, { recursive: true, force: true });
 });
 
 async function openHome(page) {
@@ -121,6 +125,75 @@ for (const width of [360, 1440]) {
     }
   });
 }
+
+// Delays every Blazor message, both ways, so that the answer to a click arrives late.
+async function openSlowHome(page) {
+  await page.routeWebSocket(/\/_blazor/, (socket) => {
+    const app = socket.connectToServer();
+    socket.onMessage((message) => setTimeout(() => app.send(message), 150));
+    app.onMessage((message) => setTimeout(() => socket.send(message), 150));
+  });
+  await openHome(page);
+}
+
+// Longer than the round trips between a click and the focus call that follows its render.
+const lateFocus = (page) => page.waitForTimeout(1500);
+
+test('a late answer does not take the focus from the search field', async ({ page }) => {
+  await openSlowHome(page);
+  await more(page).click();
+  const search = page.getByLabel('Страва або продукт');
+  await search.click();
+  const y = await scrollY(page);
+
+  await expect(cardNames(page)).toHaveCount(48);
+  await lateFocus(page);
+  await expect(search).toBeFocused();
+  expect(await scrollY(page)).toBe(y);
+});
+
+test('a late answer does not scroll the catalogue behind an open recipe', async ({ page }) => {
+  await openSlowHome(page);
+  await more(page).click();
+  await card(page, 0).click();
+  const y = await scrollY(page);
+
+  await expect(page.getByRole('dialog', { name: names[0] })).toBeVisible();
+  await expect(cardNames(page)).toHaveCount(48);
+  await lateFocus(page);
+  expect(await scrollY(page)).toBe(y);
+});
+
+test('a double click adds one page, the next press adds another', async ({ page }) => {
+  await openSlowHome(page);
+  for (const [before, after] of [[24, 48], [48, 60]]) {
+    await more(page).dblclick();
+    await expect(cardNames(page)).toHaveCount(after);
+    await lateFocus(page);
+    await expect(cardNames(page)).toHaveCount(after);
+    await expect(card(page, before)).toBeFocused();
+  }
+});
+
+// Safari does not focus a button on click: the focus is then on the body.
+test('a click that did not focus the button still moves the focus to the new card', async ({ page }) => {
+  await openHome(page);
+  await more(page).evaluate((button) => {
+    document.activeElement.blur();
+    button.click();
+  });
+  await expect(card(page, 24)).toBeFocused();
+});
+
+test('on a phone held sideways the tab bar does not cover the name of the new card', async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  await openHome(page);
+  await more(page).focus();
+  await page.keyboard.press('Enter');
+
+  await expect(card(page, 24)).toBeFocused();
+  await expectAbove(card(page, 24).locator('.ui-card-name'), page.locator('.ui-tabbar'));
+});
 
 test('a recipe keeps the shown cards and the place; a new query or category starts over', async ({ page }) => {
   await openHome(page);
