@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using BuyAndCook.Web.Services;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
@@ -30,14 +31,15 @@ public static class ApiSetup
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.OnRejected = (context, _) =>
+            options.OnRejected = async (context, cancellationToken) =>
             {
                 if (!IsApi(context.HttpContext))
                 {
-                    context.HttpContext.Response.Redirect("/login?error=limit");
+                    var request = context.HttpContext.Request;
+                    var form = request.HasFormContentType ? await request.ReadFormAsync(cancellationToken) : FormCollection.Empty;
+                    AccountEndpoints.KeepEmail(context.HttpContext, request.Path, form["email"]);
+                    context.HttpContext.Response.Redirect(AccountEndpoints.LoginAddress("limit", form["returnUrl"], form["add"]));
                 }
-
-                return ValueTask.CompletedTask;
             };
             options.AddPolicy(AuthLimit, context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "",
