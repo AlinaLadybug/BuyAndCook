@@ -34,7 +34,7 @@ public static class ShoppingGroups
     private static readonly (string Group, Regex Words)[] Forms =
     {
         (Spices, Words("приправ|спеці|суміш .*перц|паприк|цедр|лимонн\\w* кислот")),
-        (Spices, Words("(?=.*\\b(сушен|мелен|молот|гранул|порошок))(?=.*\\b(часник|цибул|імбир|кріп|кропу|петрушк|базилік|м'ят|зелен))")),
+        (Spices, Words("(?=.*\\b(сушен|мелен|молот|гранул|порошок))(?=.*\\b(часник|цибул|імбир|кріп|кропу|петрушк|базилік|м'ят|зелен|перець))")),
         (Spices, Words("сіль(?!\\w)")),
         (Staples, Words("крохмал|борошн|ча[йю](?!\\w)")),
         // The vegetable, though "червоний перець" alone is the spice.
