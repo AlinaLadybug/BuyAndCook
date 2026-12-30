@@ -1,0 +1,73 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@inject NavigationManager Navigation
+
+@* The header and tab bar of the menu pages. Full page loads from here: the pages are static, and Back keeps the place. *@
+<HeadContent>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+</HeadContent>
+
+<div class="ui" data-enhance-nav="false">
+    <header class="ui-header">
+        <nav class="ui-header-nav" aria-label="Розділи">
+            <a class="ui-navlink" href="/">Рецепти</a>
+            <a class="ui-navlink" href="/calendar">Календар</a>
+            <a class="ui-navlink" href="@ListUrl">Список</a>
+            <a class="ui-navlink" href="/saved">Збережені</a>
+        </nav>
+        <span class="ui-wordmark">BuyAndCook</span>
+        @if (_guest)
+        {
+            <a class="ui-btn ui-btn-outline ui-btn-small ui-logout" href="@LoginUrl">Увійти</a>
+        }
+        else
+        {
+            <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
+                <AntiforgeryToken />
+                <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
+            </form>
+        }
+    </header>
+
+    <main>
+        <div class="ui-wrap">
+            @ChildContent
+            <HelpFooter />
+        </div>
+    </main>
+
+    <nav class="ui-tabbar" aria-label="Розділи">
+        <a href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM9 3v4M15 3v4" /></svg>
+            Рецепти
+        </a>
+        <a href="/calendar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5ZM5 10h14M9 3v4M15 3v4" /></svg>
+            Календар
+        </a>
+        <a href="@ListUrl">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
+            Список
+        </a>
+        <a href="/saved">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+            Збережені
+        </a>
+    </nav>
+</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    // Where sign-in returns to; the current address when not given.
+    [Parameter] public string? ReturnUrl { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
+
+    private bool _guest;
+
+    private string LoginUrl => $"/login?returnUrl={Uri.EscapeDataString(ReturnUrl ?? new Uri(Navigation.Uri).PathAndQuery)}";
+    private string ListUrl => _guest ? "/login?returnUrl=%2F%3Flist%3D1" : "/?list=1";
+
+    protected override async Task OnInitializedAsync() =>
+        _guest = (await Authentication).User.Identity?.IsAuthenticated != true;
+}

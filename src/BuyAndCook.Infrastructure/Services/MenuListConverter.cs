@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using BuyAndCook.Domain.Models;
 using Microsoft.Extensions.Logging;
 
@@ -9,6 +10,9 @@ namespace BuyAndCook.Infrastructure.Services
     internal sealed class MenuListConverter : JsonConverter<List<Menu>>
     {
         private static readonly string[] Meals = { "breakfast", "lunch", "dinner" };
+
+        // Ids are written by us and go into addresses as they are. \z: $ would allow a final newline.
+        private static readonly Regex Id = new(@"^[a-z0-9]+(-[a-z0-9]+)*\z");
 
         private readonly ILogger _logger;
 
@@ -38,6 +42,10 @@ namespace BuyAndCook.Infrastructure.Services
                     if (id == null || title == null || !element.TryGetProperty("dishes", out var dishes) || dishes.ValueKind != JsonValueKind.Array)
                     {
                         _logger.LogWarning("Menu {MenuId} (number {Index}) left out: no id, title or dishes.", id, index);
+                    }
+                    else if (id.Length > 60 || !Id.IsMatch(id))
+                    {
+                        _logger.LogWarning("Menu {MenuId} (number {Index}) left out: bad id.", id, index);
                     }
                     else if (menus.Any(m => m.Id == id))
                     {

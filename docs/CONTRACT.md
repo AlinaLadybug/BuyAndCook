@@ -25,10 +25,10 @@ Curated weekly menus without dates, next to `recipes` in the same file; missing 
 { "recipes": [ … ], "menus": [ { "id": "home-week", "title": "Домашній тиждень", "author": "BuyAndCook", "topics": ["Для родини"],
   "dishes": [ { "day": 1, "meal": "dinner", "recipeId": "src-123" } ] } ] }
 ```
-- `id`: unique string. `title`: string. `author`: optional string. `topics`: optional array of strings.
+- `id`: unique, at most 60 characters, `^[a-z0-9]+(-[a-z0-9]+)*$` (it goes into the address of the menu). `title`: string. `author`: optional string. `topics`: optional array of strings.
 - `day`: integer 1..7, Monday first. `meal`: `breakfast`, `lunch` or `dinner`. A week may be partly empty.
 - A recipe appears once in a menu.
-- The backend never fails on bad menu data: a menu without id, title or a `dishes` array, a repeated menu id, a dish with a bad day or meal and a repeated recipe are left out and logged by menu id.
+- The backend never fails on bad menu data: a menu without id, title or a `dishes` array, with a bad or repeated id, a dish with a bad day or meal and a repeated recipe are left out and logged by menu id.
 - A dish with an unknown `recipeId` stays, marked unavailable (the page says "Рецепт недоступний"), and is logged.
 - Menus keep the file order; dishes are ordered by day, then meal.
 - `validate.py` reports all of the above; `crawl.py` keeps the existing `menus` when it writes the file again.

@@ -109,6 +109,7 @@
                     </div>
                 </div>
             </div>
+            <MenusLink />
 
             @if (_loadFailed)
             {
@@ -132,28 +133,50 @@
                 {
                     <p class="ui-error" role="alert">@SavedLoadError</p>
                 }
-                <div class="ui-tabs" role="group" aria-label="Категорії">
-                    @foreach (var category in _categories)
+                <div class="ui-filters">
+                    <div class="ui-tabs" role="group" aria-label="Категорії">
+                        @foreach (var category in _categories)
+                        {
+                            <button type="button" class="ui-tab" aria-pressed="@(category == _category ? "true" : "false")"
+                                    disabled="@(!_isInteractive)" @onclick="() => SelectCategory(category)">@category.Name</button>
+                        }
+                    </div>
+                    @if (_hasTimes)
                     {
-                        <button type="button" class="ui-tab" aria-pressed="@(category == _category ? "true" : "false")"
-                                disabled="@(!_isInteractive)" @onclick="() => SelectCategory(category)">@category.Name</button>
+                        <label class="ui-time">
+                            Час
+                            <select class="ui-input" @ref="_timeSelect" disabled="@(!_isInteractive)" @bind:get="TimeLimit?.ToString() ?? string.Empty" @bind:set="SelectTimeAsync">
+                                <option value="">будь-який</option>
+                                @foreach (var limit in TimeLimits)
+                                {
+                                    <option value="@limit">до @Duration(limit)</option>
+                                }
+                            </select>
+                        </label>
                     }
                 </div>
 
                 var found = Filtered();
-                var noMatch = found.Count == 0 && _query.Trim().Length > 0;
+                var noMatch = found.Count == 0 && (_query.Trim().Length > 0 || TimeLimit != null);
+                var unstatedHidden = TimeLimit != null && _recipes.Any(r => r.TotalMinutes is not > 0 && _category.Matches(r) && Matches(r, _query, null));
+                @* Always on the page, so a screen reader announces the line when it appears. *@
+                <p class="ui-muted ui-time-note" role="status">@(unstatedHidden ? "Рецепти без вказаного часу не показано." : "")</p>
                 <div class="@(noMatch ? "ui-empty" : null)">
                     @* Always on the page, so a screen reader announces what appears in it. *@
                     <div role="status">
                         @if (noMatch)
                         {
-                            <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
-                            <p class="ui-muted">@(_category == AllCategory ? "Перевір написання або спробуй інший продукт." : "Спробуй категорію «Усі» або інший продукт.")</p>
+                            <p>@NoMatchText()</p>
+                            <p class="ui-muted">@NoMatchHint()</p>
                         }
                     </div>
-                    @if (noMatch)
+                    @if (noMatch && _query.Trim().Length > 0)
                     {
                         <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="ClearQuery">Очистити пошук</button>
+                    }
+                    @if (noMatch && TimeLimit != null)
+                    {
+                        <button type="button" class="ui-btn ui-btn-outline" @ref="_anyTime" disabled="@(!_isInteractive)" @onclick="AnyTimeAsync">Показати з будь-яким часом</button>
                     }
                 </div>
                 @if (_recipes.Count == 0 && !noMatch)
@@ -185,7 +208,15 @@
                                         disabled="@(!_isInteractive || SavedUnknown)" @onclick="() => ToggleSavedAsync(recipe.Id)">
                                     <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
                                 </button>
-                                <p class="ui-muted">@Plural(recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</p>
+                                <p class="ui-muted">
+                                    <span class="ui-card-meta">
+                                        <span>@Plural(recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</span>
+                                        @if (recipe.TotalMinutes is > 0)
+                                        {
+                                            <span>&nbsp;· @Duration(recipe.TotalMinutes.Value)</span>
+                                        }
+                                    </span>
+                                </p>
                                 <button type="button" class="ui-btn ui-toggle @(selected ? "ui-btn-forest" : "ui-btn-outline")"
                                         aria-pressed="@(selected ? "true" : "false")"
                                         aria-label="@(selected ? $"У плані: {recipe.Name}" : $"Додати: {recipe.Name}")"
@@ -292,7 +323,7 @@
                             </button>
                         </div>
                         @* Home.razor.js does both presses itself: Safari shares and copies only inside the click. *@
-                        <div class="ui-share ui-noprint" @key="active.Id">
+                        <div class="ui-share ui-noprint" @key="_opening">
                             @{ var link = RecipeLink(active.Id); }
                             <div class="ui-actions">
                                 <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-share data-title="@active.Name" data-url="@link">Поділитися</button>
@@ -325,8 +356,8 @@
                             if (written > 0)
                             {
                                 var most = Math.Max(20, written);
-                                @* A new status region for each recipe: opening one announces nothing. *@
-                                <div class="ui-actions ui-portions" @key="@($"portions-{active.Id}")">
+                                @* A new status region for each opening: opening a recipe announces nothing. *@
+                                <div class="ui-actions ui-portions" @key="@($"portions-{_opening}")">
                                     <div class="ui-stepper" role="group" aria-label="Порції">
                                         <button type="button" class="ui-icon-btn" @ref="_fewer" aria-label="Менше порцій" aria-disabled="@(chosen <= 1 ? "true" : null)"
                                                 @onclick="() => _servings = Math.Max(1, (_servings ?? written) - 1)">
@@ -538,6 +569,7 @@
 
 @code {
     private const int PageSize = 24;
+    private static readonly int[] TimeLimits = { 30, 60, 120 }; // minutes
     private const string ListLoginUrl = "/login?returnUrl=%2F%3Flist%3D1";
     private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
     private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
@@ -564,6 +596,11 @@
     private Recipe? _activeRecipe;
     private string? _recipeId; // the "recipe" parameter of the address
     private string _query = string.Empty;
+    private int? _time; // the chosen limit in minutes
+    private string? _timeParameter; // the "time" parameter as it came in the address
+    private bool _hasTimes; // some recipe states its time
+    private ElementReference _timeSelect;
+    private ElementReference _anyTime;
     private int _shown = PageSize;
     private bool _heroWasShown = true;
     private int _opening; // counts the recipes opened in the panel
@@ -604,7 +641,9 @@
     private int? _focusCard; // the first card added by "Показати ще"
     private ProductList? _products;
 
-    private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory;
+    private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory && TimeLimit == null;
+    // Without a single stated time there is no control, so a limit from the address does not apply.
+    private int? TimeLimit => _recipes != null && !_hasTimes ? null : _time;
     private bool SavedUnknown => _userId != null && _savedIds == null;
     // A guest needs a real page load, so that the server sends them to sign in.
     private string? SavedTarget => _userId == null ? "_top" : null;
@@ -642,7 +681,12 @@
         _query = parameters.TryGetValue("q", out var q) ? q.ToString() : string.Empty;
         _recipeId = parameters.TryGetValue("recipe", out var recipe) ? recipe.ToString() : null;
         _openList = parameters.ContainsKey("list");
+        _timeParameter = parameters.TryGetValue("time", out var time) ? time.ToString() : null;
+        _time = ParseTime(_timeParameter);
     }
+
+    private static int? ParseTime(string? value) =>
+        TimeLimits.Where(limit => limit.ToString() == value).Cast<int?>().FirstOrDefault();
 
     // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
@@ -675,6 +719,7 @@
         {
             ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
             ["recipe"] = _recipeId,
+            ["time"] = TimeLimit,
             ["list"] = null
         });
         try
@@ -738,6 +783,7 @@
 
         _categories = CategoryTable.Where(category => recipes.Any(category.Matches)).ToList();
         _dish = DishOfTheDay(recipes);
+        _hasTimes = recipes.Any(recipe => recipe.TotalMinutes is > 0);
         _recipes = recipes;
         GenerateShoppingList();
         await ShowRecipeFromAddressAsync();
@@ -822,6 +868,13 @@
         {
             _openList = false;
             await _module.InvokeVoidAsync("open", _listDialog);
+            await WriteAddressAsync();
+        }
+
+        // An unknown limit leaves the address.
+        if (_timeParameter != null && _timeParameter != TimeLimit?.ToString())
+        {
+            _timeParameter = null;
             await WriteAddressAsync();
         }
 
@@ -935,10 +988,50 @@
 
     private List<Recipe> Filtered()
     {
+        return _recipes!.Where(r => _category.Matches(r) && Matches(r, _query, TimeLimit)).ToList();
+    }
+
+    // The search and the time limit together. A recipe without a stated time passes no limit.
+    public static bool Matches(Recipe recipe, string query, int? limit)
+    {
+        query = query.Trim();
+        return (query.Length == 0 || Has(recipe.Name, query) || recipe.Ingredients.Any(i => Has(i.Name, query)))
+            && (limit == null || (recipe.TotalMinutes is > 0 && recipe.TotalMinutes <= limit));
+    }
+
+    private string NoMatchText()
+    {
         var query = _query.Trim();
-        return _recipes!
-            .Where(r => _category.Matches(r) && (query.Length == 0 || Has(r.Name, query) || r.Ingredients.Any(i => Has(i.Name, query))))
-            .ToList();
+        var time = TimeLimit is { } limit ? $" з часом до {Duration(limit)}" : "";
+        return query.Length > 0 ? $"Нічого не знайшли за запитом «{query}»{time}" : $"Нічого не знайшли{time}";
+    }
+
+    private string NoMatchHint() => (_query.Trim().Length > 0, _category == AllCategory) switch
+    {
+        (true, false) => "Спробуй категорію «Усі» або інший продукт.",
+        (true, _) when TimeLimit != null => "Спробуй довший час або інший продукт.",
+        (true, true) => "Перевір написання або спробуй інший продукт.",
+        (false, true) => "Спробуй довший час.",
+        (false, false) => "Спробуй категорію «Усі» або довший час."
+    };
+
+    private Task SelectTimeAsync(string? value)
+    {
+        _time = ParseTime(value);
+        ResetShown();
+        return WriteAddressAsync();
+    }
+
+    private async Task AnyTimeAsync()
+    {
+        // Before any await: a newer choice may arrive meanwhile.
+        _time = null;
+        ResetShown();
+        // The pressed button goes away.
+        await _module!.InvokeVoidAsync("focusInstead", _anyTime, _timeSelect);
+        // The render of this press may have reached the browser after a newer choice.
+        await _module.InvokeVoidAsync("restoreChoice", _timeSelect, TimeLimit?.ToString() ?? string.Empty);
+        await WriteAddressAsync();
     }
 
     private IEnumerable<Recipe> Chosen() => _recipes?.Where(r => _selectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
@@ -1015,7 +1108,8 @@
         var back = QueryHelpers.AddQueryString("/", new Dictionary<string, string?>
         {
             ["recipe"] = recipeId,
-            ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query
+            ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
+            ["time"] = TimeLimit?.ToString()
         });
         return QueryHelpers.AddQueryString("/login", new Dictionary<string, string?>
         {
