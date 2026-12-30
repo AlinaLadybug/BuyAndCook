@@ -7,9 +7,43 @@ export function open(dialog) {
         dialog.addEventListener('click', event => {
             if (event.target === dialog && pressed === dialog) dialog.close();
         });
+        // Not through the server: Safari allows sharing and copying only inside the click itself.
+        dialog.addEventListener('click', event => {
+            const button = event.target.closest('[data-share], [data-print]');
+            if (button?.hasAttribute('data-share')) share(button);
+            else if (button) window.print();
+        });
     }
     if (!dialog.open) dialog.showModal();
     dialog.querySelector('.ui-panel-scroll').scrollTop = 0;
+}
+
+async function share(button) {
+    const box = button.closest('.ui-share');
+    const status = box.querySelector('[data-share-status]');
+    const field = box.querySelector('[data-share-field]');
+    const { title, url } = button.dataset;
+    status.textContent = '';
+    field.hidden = true;
+    if (navigator.share) {
+        try {
+            await navigator.share({ title, url });
+            return;
+        } catch (error) {
+            // The person closed the share sheet, or pressed again while it is still open.
+            if (error.name === 'AbortError' || error.name === 'InvalidStateError') return;
+        }
+    }
+    try {
+        await navigator.clipboard.writeText(url);
+        status.textContent = 'Посилання скопійовано';
+    } catch {
+        field.hidden = false;
+        const input = field.querySelector('input');
+        input.focus();
+        input.select();
+        status.textContent = 'Браузер не дав скопіювати. Адресу вже виділено: скопіюй її сам.';
+    }
 }
 
 // The dialog is gone when the address left the page.
