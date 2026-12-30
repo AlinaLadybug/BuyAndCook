@@ -7,6 +7,12 @@ export function open(dialog) {
         dialog.addEventListener('click', event => {
             if (event.target === dialog && pressed === dialog) dialog.close();
         });
+        // A second press before the panel closes would add the same step to Back again.
+        dialog.addEventListener('click', event => {
+            const link = event.target.closest('.ui-author-link');
+            if (link?.href === location.href) event.preventDefault();
+            else if (link && event.detail > 0) dropRepeat(event);
+        });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
             const button = event.target.closest('[data-share], [data-copy], [data-print]');
@@ -17,6 +23,20 @@ export function open(dialog) {
     }
     if (!dialog.open) dialog.showModal();
     dialog.querySelector('.ui-panel-scroll').scrollTop = 0;
+}
+
+// The panel closes under a double press: one repeat near the same point must not reach what was behind.
+// A second tap has detail 1, so time and distance tell. A key press (detail 0) is never such a repeat.
+function dropRepeat(first) {
+    const drop = event => {
+        if (event.detail === 0 || Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) > 30) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stop();
+    };
+    const stop = () => window.removeEventListener('click', drop, true);
+    window.addEventListener('click', drop, true);
+    setTimeout(stop, 500);
 }
 
 async function share(button) {
@@ -111,7 +131,8 @@ export function focusCard(grid, index) {
 // The call may come late: whoever has moved on from the pressed button keeps the focus.
 export function focusInstead(button, target) {
     const active = document.activeElement;
-    if (active === button || active === document.body) target?.focus();
+    // A heading above the results takes the focus without pulling the page up to it.
+    if (active === button || active === document.body) target?.focus({ preventScroll: target.tagName === 'H1' });
 }
 
 // An empty select here is the older answer: put the newer choice back.
@@ -122,6 +143,12 @@ export function restoreChoice(select, value) {
 // When the hero appears or disappears, the search field must not jump out of view.
 export function keepInView(element) {
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView({ block: 'start' });
+}
+
+// From the top, so that the button under the heading and the results are on a small screen too.
+export function showFromTop(heading) {
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: 'start' });
 }
 
 // A view setting of the device. Storage may be blocked: the list then starts grouped.
