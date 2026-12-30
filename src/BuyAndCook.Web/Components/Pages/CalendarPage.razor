@@ -1,0 +1,517 @@
+@page "/calendar"
+@layout ShopLayout
+@attribute [Authorize]
+@implements IAsyncDisposable
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Silpo
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using System.Globalization
+@inject IRecipeProvider RecipeProvider
+@inject UserStore UserData
+@inject AuthenticationStateProvider Authentication
+@inject IJSRuntime JS
+@inject ILogger<CalendarPage> Logger
+
+<PageTitle>Календар · BuyAndCook</PageTitle>
+<HeadContent>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+</HeadContent>
+
+<div class="ui">
+    <header class="ui-header">
+        <nav class="ui-header-nav" aria-label="Розділи">
+            <a class="ui-navlink" href="/">Рецепти</a>
+            <a class="ui-navlink" href="/calendar" aria-current="page">Календар</a>
+            <a class="ui-navlink" href="/?list=1">Список</a>
+            <a class="ui-navlink" href="/saved">Збережені</a>
+        </nav>
+        <span class="ui-wordmark">BuyAndCook</span>
+        <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
+            <AntiforgeryToken />
+            <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
+        </form>
+    </header>
+
+    @if (_isInteractive)
+    {
+        <div data-testid="interactive-ready" style="display: none;"></div>
+    }
+
+    <main>
+        <div class="ui-wrap">
+            <div class="ui-finder">
+                <h1 class="ui-display">Календар</h1>
+            </div>
+
+            <p class="ui-range">@Range()</p>
+            <nav class="ui-actions" aria-label="Тижні">
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(-7))">Попередній тиждень</a>
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="/calendar">Поточний тиждень</a>
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(7))">Наступний тиждень</a>
+                @if (_entries != null && !_loadFailed && _today >= _monday && _today <= _monday.AddDays(6))
+                {
+                    <button type="button" class="ui-btn ui-btn-outline ui-btn-small ui-to-today" disabled="@(!_isInteractive)"
+                            @onclick="async () => await TodaySection.FocusAsync()">До сьогодні</button>
+                }
+            </nav>
+
+            @if (_loadFailed)
+            {
+                <div class="ui-empty">
+                    <p role="alert">Не вдалося завантажити календар.</p>
+                    <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="LoadAsync">Спробувати ще</button>
+                </div>
+            }
+            else if (_entries == null)
+            {
+                <p class="ui-muted" role="status">Завантажуємо…</p>
+            }
+            else
+            {
+                <p class="ui-muted ui-note">Кількість продуктів поки не залежить від порцій.</p>
+                @if (_entries.Count == 0)
+                {
+                    <p>Тиждень поки порожній. Додай першу страву.</p>
+                }
+                <div class="ui-week">
+                    @for (var i = 0; i < 7; i++)
+                    {
+                        var index = i; // the ref below is set after the loop has ended
+                        var day = _monday.AddDays(i);
+                        <section class="ui-day" @key="day" aria-current="@(day == _today ? "date" : null)" aria-labelledby="@($"day-{i}")">
+                            <div @ref="_daySections[index]" tabindex="-1" class="ui-day-head">
+                                <h2 id="@($"day-{i}")">@Capitalized(day.ToString("dddd", Ukrainian)), @day.ToString("d MMMM", Ukrainian)</h2>
+                                @if (day == _today)
+                                {
+                                    <span class="ui-today">Сьогодні</span>
+                                }
+                            </div>
+                            @foreach (var meal in Meals)
+                            {
+                                var slot = _entries.Where(entry => entry.Date == day && entry.Meal == meal).ToList();
+                                <div class="ui-meal">
+                                    <h3>@MealName(meal)</h3>
+                                    <ul>
+                                        @foreach (var entry in slot)
+                                        {
+                                            var recipe = _recipes[entry.RecipeId];
+                                            var about = $"{recipe.Name}, {SlotName(day, meal)}";
+                                            <li @key="entry.RecipeId">
+                                                <a class="ui-link" href="@($"/?recipe={Uri.EscapeDataString(recipe.Id)}")">@recipe.Name</a>
+                                                <div class="ui-stepper">
+                                                    <button type="button" class="ui-icon-btn" disabled="@(!_isInteractive)" aria-disabled="@(entry.Servings <= 1 ? "true" : null)"
+                                                            aria-label="@($"Менше порцій: {about}")" @onclick="() => ChangeServingsAsync(entry, -1)">
+                                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
+                                                    </button>
+                                                    <span aria-live="polite">@Servings(entry.Servings)</span>
+                                                    <button type="button" class="ui-icon-btn" disabled="@(!_isInteractive)" aria-disabled="@(entry.Servings >= 20 ? "true" : null)"
+                                                            aria-label="@($"Більше порцій: {about}")" @onclick="() => ChangeServingsAsync(entry, 1)">
+                                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
+                                                    </button>
+                                                    <button type="button" class="ui-icon-btn ui-remove" disabled="@(!_isInteractive)"
+                                                            aria-label="@($"Прибрати: {about}")" @onclick="() => RemoveAsync(entry)">
+                                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></svg>
+                                                    </button>
+                                                </div>
+                                            </li>
+                                        }
+                                    </ul>
+                                    <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @ref="_addButtons[(day, meal)]" disabled="@(!_isInteractive)"
+                                            aria-label="@($"Додати: {SlotName(day, meal)}")" @onclick="() => OpenAsync(day, meal)">Додати</button>
+                                </div>
+                            }
+                        </section>
+                    }
+                </div>
+            }
+        </div>
+    </main>
+
+    @if (_error.Length > 0)
+    {
+        <div class="ui-toast ui-error" role="alert">@_error</div>
+    }
+
+    <nav class="ui-tabbar" aria-label="Розділи">
+        <a href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM9 3v4M15 3v4" /></svg>
+            Рецепти
+        </a>
+        <a href="/calendar" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5ZM5 10h14M9 3v4M15 3v4" /></svg>
+            Календар
+        </a>
+        <a href="/?list=1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
+            Список
+        </a>
+        <a href="/saved">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+            Збережені
+        </a>
+    </nav>
+
+    <dialog class="ui-panel" @ref="_dialog" aria-labelledby="ui-add-title">
+        <div class="ui-panel-box">
+            <form method="dialog" class="ui-close">
+                <button class="ui-icon-btn" aria-label="Закрити">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                </button>
+            </form>
+            <div class="ui-panel-scroll" tabindex="-1">
+                @if (_slot is { } open)
+                {
+                    var found = Found();
+                    <div class="ui-panel-body">
+                        <h2 id="ui-add-title" class="ui-panel-title ui-clear-close">@Capitalized(SlotName(open.Date, open.Meal))</h2>
+                        <div class="ui-search ui-panel-search">
+                            <label for="ui-add-search">Страва або продукт</label>
+                            <div class="ui-field">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
+                                <input id="ui-add-search" type="search" autocomplete="off" enterkeyhint="search" @bind="_query" @bind:event="oninput" />
+                            </div>
+                        </div>
+                        <div role="status">
+                            @if (found.Count == 0)
+                            {
+                                <p class="ui-muted">Нічого не знайшли. Спробуй іншу страву або продукт.</p>
+                            }
+                        </div>
+                        <ul class="ui-choices" aria-label="Рецепти">
+                            @foreach (var recipe in found)
+                            {
+                                <li @key="recipe.Id">
+                                    <label>
+                                        <input type="radio" name="recipe" value="@recipe.Id" checked="@(_choice == recipe.Id)" @onchange="() => Choose(recipe.Id)" />
+                                        <span class="ui-thumb" aria-hidden="true">
+                                            @if (string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                                            {
+                                                <span class="ui-letter">@recipe.Name.FirstOrDefault()</span>
+                                            }
+                                            else
+                                            {
+                                                <img src="@recipe.ImageUrl" alt="" loading="lazy" />
+                                            }
+                                        </span>
+                                        <span>
+                                            @recipe.Name
+                                            @if (InSlot(recipe.Id) is { } planned)
+                                            {
+                                                <span class="ui-muted">Уже в цьому прийомі їжі: @Servings(planned.Servings)</span>
+                                            }
+                                        </span>
+                                    </label>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                }
+            </div>
+            <div class="ui-panel-foot">
+                @if (_addError.Length > 0)
+                {
+                    <div class="ui-error" role="alert">@_addError</div>
+                }
+                @if (_choice != null)
+                {
+                    <p>@_recipes[_choice].Name</p>
+                }
+                <div class="ui-stepper" role="group" aria-label="Порції">
+                    <button type="button" class="ui-icon-btn" aria-label="Менше порцій" aria-disabled="@(_servings <= 1 ? "true" : null)"
+                            @onclick="() => _servings = Math.Max(1, _servings - 1)">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
+                    </button>
+                    <span aria-live="polite">@Servings(_servings)</span>
+                    <button type="button" class="ui-icon-btn" aria-label="Більше порцій" aria-disabled="@(_servings >= 20 ? "true" : null)"
+                            @onclick="() => _servings = Math.Min(20, _servings + 1)">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
+                    </button>
+                </div>
+                <button type="button" class="ui-btn ui-btn-lime" disabled="@(_choice == null)" @onclick="AddAsync">Додати в календар</button>
+            </div>
+        </div>
+    </dialog>
+</div>
+
+@code {
+    private const int DefaultServings = 2;
+    private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
+    private static readonly Meal[] Meals = { Meal.Breakfast, Meal.Lunch, Meal.Dinner };
+
+    [SupplyParameterFromQuery] private string? Week { get; set; }
+
+    private DateOnly _today;
+    private DateOnly _monday;
+    private DateOnly? _shownMonday;
+    private Dictionary<string, Recipe> _recipes = new();
+    private List<CalendarEntry>? _entries; // of the shown week, only recipes still in the dataset
+    private string _userId = "";
+    private string _error = "";
+    private bool _loadFailed;
+    private bool _isInteractive;
+    private readonly HashSet<(DateOnly, Meal, string)> _busy = new();
+
+    // The add dialog
+    private (DateOnly Date, Meal Meal)? _slot;
+    private string _query = "";
+    private string? _choice;
+    private int _servings = DefaultServings;
+    private string _addError = "";
+    private bool _adding;
+    private int _opening; // counts the dialogs opened
+
+    private IJSObjectReference? _module;
+    private ElementReference _dialog;
+    private readonly ElementReference[] _daySections = new ElementReference[7];
+    private readonly Dictionary<(DateOnly, Meal), ElementReference> _addButtons = new();
+
+    private ElementReference TodaySection => _daySections[_today.DayNumber - _monday.DayNumber];
+
+    protected override async Task OnInitializedAsync() =>
+        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "Europe/Kyiv"));
+        // The limits leave room for the whole week and its neighbours.
+        var date = DateOnly.TryParseExact(Week, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var asked)
+            && asked >= new DateOnly(1, 1, 8) && asked <= new DateOnly(9999, 12, 19) ? asked : _today;
+        _monday = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+        if (_monday == _shownMonday)
+        {
+            return;
+        }
+
+        _shownMonday = _monday;
+        _entries = null;
+        _error = "";
+        // The back button can change the week under an open dialog.
+        if (_module != null)
+        {
+            await _module.InvokeVoidAsync("close", _dialog);
+        }
+
+        await LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
+            _isInteractive = true;
+            StateHasChanged();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loadFailed = false;
+        var monday = _monday;
+        try
+        {
+            _recipes = (await RecipeProvider.GetRecipesAsync()).ToDictionary(recipe => recipe.Id);
+            var entries = await ReadAsync(monday);
+            // Another week may have been asked for meanwhile.
+            if (monday == _monday)
+            {
+                _entries = entries;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Calendar loading failed");
+            _loadFailed = monday == _monday;
+        }
+    }
+
+    // A recipe can leave the dataset; it is then skipped.
+    private async Task<List<CalendarEntry>> ReadAsync(DateOnly monday) =>
+        (await UserData.GetCalendarAsync(_userId, monday, monday.AddDays(6))).Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
+
+    private async Task ReloadAfterFailureAsync()
+    {
+        var monday = _monday;
+        try
+        {
+            var entries = await ReadAsync(monday);
+            if (monday == _monday)
+            {
+                _entries = entries;
+            }
+        }
+        catch (Exception ex)
+        {
+            // The page keeps what it showed before the change.
+            Logger.LogError(ex, "Calendar loading failed");
+        }
+    }
+
+    // False when the store refused, or the same dish is still being written.
+    private async Task<bool> ChangeAsync(CalendarEntry entry, Func<Task> write, string error)
+    {
+        var key = (entry.Date, entry.Meal, entry.RecipeId);
+        if (!_busy.Add(key))
+        {
+            return false;
+        }
+
+        _error = "";
+        try
+        {
+            await write();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Calendar change failed");
+            _error = error;
+            await ReloadAfterFailureAsync();
+            return false;
+        }
+        finally
+        {
+            _busy.Remove(key);
+        }
+    }
+
+    private async Task ChangeServingsAsync(CalendarEntry entry, int change)
+    {
+        var servings = entry.Servings + change;
+        if (servings is >= 1 and <= 20 && await ChangeAsync(entry,
+            () => UserData.SetCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId, servings), "Не вдалося змінити порції."))
+        {
+            entry.Servings = servings;
+        }
+    }
+
+    private async Task RemoveAsync(CalendarEntry entry)
+    {
+        if (await ChangeAsync(entry, () => UserData.RemoveCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId), "Не вдалося прибрати страву."))
+        {
+            _entries?.Remove(entry);
+            // The pressed button is gone: the focus goes to the same meal.
+            if (_addButtons.TryGetValue((entry.Date, entry.Meal), out var add) && entry.Date >= _monday && entry.Date <= _monday.AddDays(6))
+            {
+                await add.FocusAsync();
+            }
+        }
+    }
+
+    private async Task OpenAsync(DateOnly date, Meal meal)
+    {
+        _opening++;
+        _slot = (date, meal);
+        _query = "";
+        _choice = null;
+        _servings = DefaultServings;
+        _addError = "";
+        _error = "";
+        // The content must be on the page before the dialog opens and takes the focus.
+        StateHasChanged();
+        await _module!.InvokeVoidAsync("open", _dialog);
+    }
+
+    private List<Recipe> Found()
+    {
+        var query = _query.Trim();
+        return _recipes.Values.Where(recipe => recipe.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || recipe.Ingredients.Any(ingredient => ingredient.Name.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
+
+    private CalendarEntry? InSlot(string recipeId) =>
+        _entries?.Find(entry => entry.Date == _slot?.Date && entry.Meal == _slot?.Meal && entry.RecipeId == recipeId);
+
+    private void Choose(string recipeId)
+    {
+        _choice = recipeId;
+        _servings = InSlot(recipeId)?.Servings ?? DefaultServings;
+    }
+
+    private async Task AddAsync()
+    {
+        if (_adding || _slot is not { } slot || _choice is not { } recipeId)
+        {
+            return;
+        }
+
+        _adding = true;
+        _addError = "";
+        var opening = _opening;
+        var servings = _servings;
+        try
+        {
+            await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings);
+            if (_entries != null && slot.Date >= _monday && slot.Date <= _monday.AddDays(6))
+            {
+                _entries.RemoveAll(entry => entry.Date == slot.Date && entry.Meal == slot.Meal && entry.RecipeId == recipeId);
+                _entries.Add(new CalendarEntry { UserId = _userId, Date = slot.Date, Meal = slot.Meal, RecipeId = recipeId, Servings = servings });
+                _entries.Sort((a, b) => string.CompareOrdinal(a.RecipeId, b.RecipeId));
+            }
+
+            if (opening == _opening)
+            {
+                await _module!.InvokeVoidAsync("close", _dialog);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Calendar add failed");
+            await ReloadAfterFailureAsync();
+            // The alert goes where the user can see it.
+            if (opening == _opening && await _module!.InvokeAsync<bool>("isOpen", _dialog))
+            {
+                _addError = "Не вдалося додати страву. Спробуй ще раз.";
+            }
+            else
+            {
+                _error = "Не вдалося додати страву.";
+            }
+        }
+        finally
+        {
+            _adding = false;
+        }
+    }
+
+    private static string WeekUrl(DateOnly monday) => $"/calendar?week={monday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+
+    private string Range() => $"{_monday.ToString("d MMMM", Ukrainian)} – {_monday.AddDays(6).ToString("d MMMM", Ukrainian)}";
+
+    private static string MealName(Meal meal) => meal switch
+    {
+        Meal.Breakfast => "Сніданок",
+        Meal.Lunch => "Обід",
+        _ => "Вечеря"
+    };
+
+    private static string SlotName(DateOnly date, Meal meal) => $"{MealName(meal).ToLower(Ukrainian)}, {date.ToString("dddd d MMMM", Ukrainian)}";
+
+    private static string Capitalized(string text) => char.ToUpper(text[0], Ukrainian) + text[1..];
+
+    private static string Servings(int count) => $"{count} " + (count % 10, count % 100) switch
+    {
+        (1, not 11) => "порція",
+        (>= 2 and <= 4, < 12 or > 14) => "порції",
+        _ => "порцій"
+    };
+}

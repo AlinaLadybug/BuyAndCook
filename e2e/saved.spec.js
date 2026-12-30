@@ -64,14 +64,14 @@ async function saveFromTheCatalogue(page) {
 
   await expectUiRules(page);
   await page.setViewportSize({ width: 360, height: 800 });
-  await expect(page.locator('.ui-tabbar > *')).toHaveText(['Рецепти', 'Список', 'Збережені']);
+  await expect(page.locator('.ui-tabbar > *')).toHaveText(['Рецепти', 'Календар', 'Список', 'Збережені']);
   expect(new Set(await tabTops(page)).size).toBe(1);
 
   await savedLink(page).click();
   await expect(page).toHaveURL((url) => url.pathname === '/saved');
   await ready(page);
   await expect(rows).toHaveCount(2);
-  await expect(page.locator('.ui-tabbar > *')).toHaveText(['Рецепти', 'Список', 'Збережені']);
+  await expect(page.locator('.ui-tabbar > *')).toHaveText(['Рецепти', 'Календар', 'Список', 'Збережені']);
   await expectUiRules(page);
 
   // "Список" opens the list of the catalogue, and the address forgets it.
