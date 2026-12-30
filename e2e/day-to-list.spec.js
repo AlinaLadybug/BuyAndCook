@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, activate } = require('./account');
 
 const wednesday = 'середа 30 грудня';
 const week = '/calendar?week=2026-12-30';
@@ -118,7 +118,7 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   // Off the list from the calendar.
   await page.goto(week);
   await ready(page);
-  await listedDay(page, wednesday).click();
+  await activate(listedDay(page, wednesday));
   await expect(addDay(page, wednesday)).toHaveAttribute('aria-pressed', 'false');
   await expect(addDay(page, wednesday)).toBeFocused();
   await openList(page);

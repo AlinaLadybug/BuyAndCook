@@ -36,7 +36,7 @@ async function expectUiRules(page) {
   }
 }
 
-test('moves a planned dish to another day or meal', async ({ page, request }) => {
+test('moves a planned dish to another day or meal', async ({ page, request, browserName }) => {
   test.setTimeout(120000);
   const account = await register(page);
   const login = await request.post('/api/auth/login', { data: account });
@@ -68,14 +68,17 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await expectUiRules(page);
   // Day and month are equal, so the order of the field's parts does not matter.
   // A two-digit year is year 27, which is not offered.
+  // Only Chromium takes a two-digit year from the keyboard; Playwright's WebKit takes no typing in a date field at all.
   await date.focus();
-  await page.keyboard.type('010127');
+  if (browserName === 'chromium') await page.keyboard.type('010127');
+  else await date.fill('0027-01-01');
   await expect(date).toHaveValue('0027-01-01');
   await expect(save).toBeDisabled();
   await page.keyboard.press('Escape');
   await moveButton(page, wednesdayLunch).press('Enter');
   await date.focus();
-  await page.keyboard.type('01012027');
+  if (browserName === 'webkit') await date.fill('2027-01-01');
+  else await page.keyboard.type('01012027');
   await expect(date).toHaveValue('2027-01-01');
   await dialog.getByRole('radio', { name: 'Обід' }).focus();
   await page.keyboard.press('ArrowDown');
@@ -93,7 +96,8 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await expect(date).toHaveValue('2027-01-01');
   await expect(moved(page)).toHaveText('');
   await date.focus();
-  await page.keyboard.type('02022027');
+  if (browserName === 'webkit') await date.fill('2027-02-02');
+  else await page.keyboard.type('02022027');
   await saveByKeyboard();
   await expect(moved(page)).toContainText(`${plov.name} перенесено: вечеря, вівторок 2 лютого${in2027}`);
   await expect(dishes(page)).toHaveCount(0);

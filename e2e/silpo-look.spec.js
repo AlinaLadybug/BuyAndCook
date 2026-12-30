@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, tabKey } = require('./account');
 
 test.skip(process.env.SILPO_API_STUB !== 'true', 'The cart flow writes to a real cart; it only runs on the stub');
 
@@ -33,10 +33,13 @@ const ownSelect = async (select) => {
 
 // Tabs forward to the tab bar; nothing focused on the way may lie under a fixed bar.
 async function expectFocusClear(page, state) {
+  const tab = tabKey(page);
   await page.evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
   const covered = [];
   for (let step = 0; step < 300; step++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tab);
+    // The app looks at a focused element two frames after Tab (App.razor).
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const focus = await page.evaluate(() => {
       const el = document.activeElement;
       if (el.closest('.ui-tabbar')) return { end: true };

@@ -158,7 +158,13 @@ public sealed class MenuCalendarPageTests : IDisposable
     private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string url, string week = "2026-12-30",
         string servings = "3", bool list = false, bool token = true, Dictionary<string, string>? extra = null)
     {
-        var fields = new Dictionary<string, string>(extra ?? []) { ["week"] = week, ["servings"] = servings };
+        // The preview showed what the fields say, unless told otherwise.
+        var fields = new Dictionary<string, string> { ["week"] = week, ["servings"] = servings, ["shownWeek"] = week, ["shownServings"] = servings };
+        foreach (var (name, value) in extra ?? [])
+        {
+            fields[name] = value;
+        }
+
         if (list)
         {
             fields["list"] = "1";
@@ -187,8 +193,8 @@ public sealed class MenuCalendarPageTests : IDisposable
         var guest = await client.GetAsync($"{Step}?{Week}");
         Assert.Equal(HttpStatusCode.Redirect, guest.StatusCode);
         Assert.Equal($"/login?ReturnUrl={Uri.EscapeDataString($"{Step}?{Week}")}", guest.Headers.Location!.PathAndQuery);
-        var post = await PostAsync(client, Add, token: false);
-        Assert.Equal($"/login?returnUrl={Uri.EscapeDataString(Step)}", post.Headers.Location!.OriginalString);
+        var post = await PostAsync(client, Add, list: true, token: false);
+        Assert.Equal($"/login?returnUrl={Uri.EscapeDataString($"{Step}?{Week}&list=1")}", post.Headers.Location!.OriginalString);
         Assert.Empty(Entries());
     }
 
@@ -198,7 +204,7 @@ public sealed class MenuCalendarPageTests : IDisposable
         var client = await SignedInAsync();
         var preview = await PageAsync(client, $"{Step}?{Week}");
         Assert.Contains("28 грудня 2026 – 3 січня 2027", preview);
-        Assert.Contains("Додамо 2 страви.", preview);
+        Assert.Contains("Додамо 2 страви:", preview);
         Assert.Contains("Пропустимо, бо рецепт недоступний:", preview);
 
         var forged = new Dictionary<string, string> { ["recipeId"] = "varenyky", ["userId"] = "someone", ["dishes"] = "1" };
@@ -214,6 +220,73 @@ public sealed class MenuCalendarPageTests : IDisposable
         var after = await PageAsync(client, $"{Step}?{Week}");
         Assert.Contains("усі доступні страви меню вже є в цьому тижні", after);
         Assert.Matches("<button class=\"ui-btn ui-btn-lime\" disabled", after);
+    }
+
+    [Theory]
+    [InlineData("shownWeek", "2026-12-23")]
+    [InlineData("shownServings", "2")]
+    [InlineData("shownWeek", null)]
+    [InlineData("shownServings", null)]
+    public async Task Values_that_were_not_shown_are_previewed_first(string field, string? shown)
+    {
+        var client = await SignedInAsync();
+        var fields = new Dictionary<string, string>
+        {
+            ["week"] = "2026-12-30",
+            ["servings"] = "3",
+            ["shownWeek"] = "2026-12-30",
+            ["shownServings"] = "3",
+            ["list"] = "1",
+            ["__RequestVerificationToken"] = Token(await client.GetStringAsync(Step))
+        };
+        if (shown == null)
+        {
+            fields.Remove(field);
+        }
+        else
+        {
+            fields[field] = shown;
+        }
+
+        var done = await client.PostAsync(Add, new FormUrlEncodedContent(fields));
+
+        Assert.Equal($"{Step}?{Week}&list=1&changed=1", done.Headers.Location!.OriginalString);
+        var page = await PageAsync(client, done.Headers.Location.OriginalString);
+        Assert.Matches("role=\"alert\"[^>]*>Тиждень або порції змінилися", page);
+        Assert.Matches("<input type=\"checkbox\" name=\"list\" value=\"1\" checked", page);
+        Assert.Empty(Entries());
+    }
+
+    [Fact]
+    public async Task The_show_button_and_so_enter_only_previews()
+    {
+        var client = await SignedInAsync();
+
+        var done = await PostAsync(client, Add, extra: new() { ["show"] = "1" });
+
+        Assert.Equal($"{Step}?{Week}", done.Headers.Location!.OriginalString);
+        var page = await PageAsync(client, done.Headers.Location.OriginalString);
+        // The first button of the form is the one Enter presses.
+        Assert.Contains("name=\"show\"", Regex.Match(page, "<button class=\"ui-btn ui-btn-[^l][^>]*>Показати").Value);
+        Assert.True(page.IndexOf("name=\"show\"", StringComparison.Ordinal) < page.IndexOf(">Додати в календар</button>", StringComparison.Ordinal));
+        Assert.Contains("вечеря, пʼятниця 1 січня: Плов", page);
+        Assert.Contains("Ці дні: понеділок 28 грудня, пʼятниця 1 січня.", page);
+        Assert.Empty(Entries());
+    }
+
+    [Theory]
+    [InlineData("2000-01-01")]
+    [InlineData("2000-01-02")]
+    public async Task The_first_days_of_2000_can_be_added_although_their_week_starts_earlier(string day)
+    {
+        var client = await SignedInAsync();
+        var preview = await PageAsync(client, $"{Step}?week={day}&servings=3");
+        Assert.Contains($"name=\"shownWeek\" value=\"{day}\"", preview);
+
+        var done = await PostAsync(client, Add, day);
+
+        Assert.Equal("/calendar?week=1999-12-27&added=2&there=0", done.Headers.Location!.OriginalString);
+        Assert.Equal(2, Entries().Count);
     }
 
     [Fact]
@@ -246,7 +319,7 @@ public sealed class MenuCalendarPageTests : IDisposable
 
         var page = await PageAsync(client, done.Headers.Location!.OriginalString);
         Assert.Matches("role=\"alert\"[^>]*>(Вибери дату тижня|Порцій має бути)", page);
-        Assert.DoesNotContain($"action=\"{Add}\"", page);
+        Assert.DoesNotContain(">Додати в календар</button>", page);
         Assert.Empty(Entries());
     }
 

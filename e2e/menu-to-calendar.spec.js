@@ -10,6 +10,8 @@ const show = (page) => page.getByRole('button', { name: 'Показати, що 
 const status = (page) => page.locator('.ui-moved');
 const dishes = (page) => page.locator('.ui-meal li');
 const STEP = '/menus/home-week/calendar';
+// The year is named only when it is not the current one in Kyiv.
+const in2027 = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Kyiv', year: 'numeric' }).format(new Date()) === '2027' ? '' : ' 2027';
 
 // DESIGN.md: no sideways scrolling, targets from 44px, at most one lime button.
 async function expectUiRules(page) {
@@ -47,7 +49,7 @@ for (const width of [360, 1440]) {
     await page.getByLabel('Порції для всіх страв').fill('4');
     await show(page).click();
     await expect(page).toHaveURL(/week=2027-03-10&servings=4$/);
-    await expect(page.getByRole('heading', { name: '8 березня – 14 березня 2027' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: `8 березня – 14 березня${in2027}` })).toBeVisible();
     const said = await page.getByText(/^Додамо \d+/).textContent();
     const count = Number(said.match(/\d+/)[0]);
     expect(count).toBeGreaterThan(0);
@@ -98,7 +100,7 @@ for (const width of [360, 1440]) {
     await expect(dishes(page)).toHaveCount(count);
 
     await page.goto(`${STEP}?week=2027-03-10&servings=5`);
-    await expect(page.getByText('Додамо 1 страву.')).toBeVisible();
+    await expect(page.getByText('Додамо 1 страву:')).toBeVisible();
     await expect(page.getByText('Уже є в цьому прийомі їжі, порції не зміняться:')).toBeVisible();
     await expect(page.locator('.ui-preview li').filter({ hasText: '3 порції' })).toHaveCount(1);
     await expect(page.getByText('залишаться обидві')).toBeVisible();
@@ -107,19 +109,68 @@ for (const width of [360, 1440]) {
     await page.getByText('Додати ці дні до списку покупок').click();
     await expect(listBox(page)).toBeChecked();
     await expectUiRules(page);
-    // Two presses add once.
-    await submit(page).dblclick();
+    // The same form is sent twice: from this tab and from one that was opened before the first press.
+    const second = await page.context().newPage();
+    await second.goto(page.url());
+    await second.getByText('Додати ці дні до списку покупок').click();
+    await submit(page).click();
+    await ready(page);
+    await expect(status(page)).toContainText('Додано 1 страву. 5 страв уже було. Дні меню є в списку покупок.');
+    await expect(status(page).getByRole('link', { name: 'Відкрити список' })).toHaveAttribute('href', '/?list=1');
+    await submit(second).click();
+    await ready(second);
+    await expect(status(second)).toContainText('Нових страв немає');
+    await expect(dishes(second)).toHaveCount(count + 1);
+    await second.close();
+    await page.reload();
     await ready(page);
     await expect(dishes(page)).toHaveCount(count + 1);
-    await expect(status(page)).toContainText('Дні меню є в списку покупок.');
     await expect(page.getByRole('button', { name: /^День у списку:/ }).first()).toBeVisible();
     await expect(monday.locator('.ui-stepper > span').filter({ hasText: '3 порції' })).toHaveCount(1);
 
-    await status(page).getByRole('link', { name: 'Відкрити список' }).click();
+    await page.getByRole('navigation', { name: 'Розділи' }).getByRole('link', { name: 'Список' }).filter({ visible: true }).click();
     await expect(page.getByRole('dialog', { name: 'Список покупок' }).getByTestId('list-days')).toBeVisible();
 
     await page.goto(`${STEP}?week=2027-03-08`);
     await expect(submit(page)).toBeDisabled();
+  });
+}
+
+for (const width of [360, 1440]) {
+  test(`changed values are shown before anything is added at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await register(page);
+    await page.goto(`${STEP}?week=2027-03-08&servings=2`);
+    await expect(page.getByRole('listitem').filter({ hasText: `вечеря, понеділок 8 березня: ${borscht.name}` })).toBeVisible();
+    await expect(page.getByText('Ці дні: понеділок 8 березня, вівторок 9 березня,')).toBeVisible();
+
+    // Enter in a field previews.
+    await page.getByLabel('Порції для всіх страв').fill('3');
+    await page.getByLabel('Порції для всіх страв').press('Enter');
+    await expect(page).toHaveURL(/week=2027-03-08&servings=3$/);
+    await expect(page.getByText('3 порції на кожну страву.')).toBeVisible();
+
+    await page.getByLabel('Будь-яка дата тижня').fill('2027-03-17');
+    await page.getByLabel('Порції для всіх страв').fill('5');
+    await page.getByText('Додати ці дні до списку покупок').click();
+    await submit(page).click();
+    await expect(page).toHaveURL(/week=2027-03-17&servings=5&list=1&changed=1$/);
+    const message = page.getByRole('alert').filter({ hasText: 'ще нічого не додано' });
+    await expect(message).toBeInViewport();
+    await expect(page.getByRole('heading', { name: `15 березня – 21 березня${in2027}` })).toBeVisible();
+    await expect(listBox(page)).toBeChecked();
+    await expectUiRules(page);
+    const other = await page.context().newPage();
+    await other.goto('/calendar?week=2027-03-15');
+    await ready(other);
+    await expect(other.getByText('Тиждень поки порожній.')).toBeVisible();
+    await other.close();
+
+    await submit(page).click();
+    await ready(page);
+    await expect(page).toHaveURL(/\/calendar\?week=2027-03-15$/);
+    await expect(dishes(page)).toHaveCount(6);
+    await expect(page.locator('.ui-stepper > span').filter({ hasText: '5 порцій' })).toHaveCount(6);
   });
 }
 

@@ -6,7 +6,6 @@
 @using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Services
 @inject UserStore UserData
-@inject IClipboardService ClipboardService
 @inject ILogger<ProductList> Logger
 
 <div class="ui-products">
@@ -54,19 +53,20 @@
             }
         }
     </ul>
+    @{
+        var text = OpenLines();
+    }
+    @* Copied by Home.razor.js inside the click: Safari refuses a copy that waits for the server.
+       A press before the next render copies what is still on screen. *@
     <div class="ui-actions">
-        <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="CopyAsync">Скопіювати</button>
+        <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-copy="@text">Скопіювати</button>
         <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="PrintAsync">Надрукувати</button>
     </div>
-    @{
-        // Only while it still says what the list says.
-        var current = _copied != null && _copied == OpenLines();
-    }
-    <p class="ui-muted" role="status">@(!current ? "" : _copied!.Length == 0 ? "Усе вже куплено, копіювати нічого." : _refused ? "Браузер не дав скопіювати. Текст уже виділено: скопіюй його сам." : "Список скопійовано.")</p>
-    @if (current && _refused)
-    {
-        <textarea class="ui-input ui-copy" readonly rows="8" aria-label="Список для копіювання" @ref="_copyField" value="@_copied"></textarea>
-    }
+    @* The script fills these. The key replaces them once the text changes: the message was about the old one. *@
+    <div data-copy-result @key="text">
+        <p class="ui-muted" role="status"></p>
+        <textarea class="ui-input ui-copy" readonly rows="8" aria-label="Список для копіювання" hidden></textarea>
+    </div>
 </div>
 
 @code {
@@ -84,10 +84,6 @@
     private bool _double; // the last press was the second of a double click
     private bool _grouped = true;
     private bool _viewRead;
-    private string? _copied;
-    private bool _refused;
-    private bool _select; // the field with the text has just appeared
-    private ElementReference _copyField;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -104,12 +100,6 @@
             {
                 // The page was left meanwhile.
             }
-        }
-
-        if (_select)
-        {
-            _select = false;
-            await Module!.InvokeVoidAsync("select", _copyField);
         }
 
         if (firstRender)
@@ -216,27 +206,6 @@
             .Select(line => Home.Amount(line.Item) is { Length: > 0 } amount ? $"{line.Item.Name}: {amount}" : line.Item.Name)
             .Prepend(group.Name)
             .Where(text => text.Length > 0))));
-
-    private async Task CopyAsync()
-    {
-        var text = OpenLines();
-        _copied = null;
-        _refused = false;
-        if (text.Length > 0)
-        {
-            try
-            {
-                await ClipboardService.SetTextAsync(text);
-            }
-            catch (JSException)
-            {
-                _refused = true;
-                _select = true;
-            }
-        }
-
-        _copied = text;
-    }
 
     private async Task PrintAsync() => await Module!.InvokeVoidAsync("printPage");
 

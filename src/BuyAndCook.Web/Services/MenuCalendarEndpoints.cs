@@ -33,10 +33,14 @@ public static class MenuCalendarEndpoints
         {
             // The client names the menu; its dishes are read here.
             var page = $"/menus/{Uri.EscapeDataString(id)}/calendar";
-            // Signed out since the preview: after sign-in the person is back at the step, not at this address.
+            var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync() : FormCollection.Empty;
+            var (week, asked) = (form["week"].ToString(), form["servings"].ToString());
+            var list = form["list"].Count > 0;
+            var back = $"{page}?week={Uri.EscapeDataString(week)}&servings={Uri.EscapeDataString(asked)}{(list ? "&list=1" : "")}";
+            // Signed out since the preview: after sign-in the person is back at what they chose, not at this address.
             if (context.User.Identity?.IsAuthenticated != true)
             {
-                return Results.LocalRedirect($"/login?returnUrl={Uri.EscapeDataString(page)}");
+                return Results.LocalRedirect($"/login?returnUrl={Uri.EscapeDataString(back)}");
             }
 
             if (!await antiforgery.IsRequestValidAsync(context))
@@ -49,9 +53,19 @@ public static class MenuCalendarEndpoints
                 return Results.NotFound();
             }
 
-            var form = await context.Request.ReadFormAsync();
-            var (week, asked) = (form["week"].ToString(), form["servings"].ToString());
-            var back = $"{page}?week={Uri.EscapeDataString(week)}&servings={Uri.EscapeDataString(asked)}";
+            // Only the preview was asked for.
+            if (form.ContainsKey("show"))
+            {
+                return Results.LocalRedirect(back);
+            }
+
+            // Nothing is written that was not shown: the fields may have changed since the preview.
+            if (!form.TryGetValue("shownWeek", out var shownWeek) || shownWeek.ToString() != week
+                || !form.TryGetValue("shownServings", out var shownServings) || shownServings.ToString() != asked)
+            {
+                return Results.LocalRedirect(back + "&changed=1");
+            }
+
             // The page says what is wrong with the values.
             if (!TryWeek(week, out var date) || !TryServings(asked, out var servings))
             {
@@ -59,7 +73,6 @@ public static class MenuCalendarEndpoints
             }
 
             var monday = UserStore.Monday(date);
-            var list = form["list"].Count > 0;
             try
             {
                 var dishes = Dishes(menu, await recipes.GetRecipesAsync(), monday)

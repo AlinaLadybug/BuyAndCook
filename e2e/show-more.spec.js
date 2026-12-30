@@ -4,7 +4,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { signUp } = require('./account');
+const { signUp, activate } = require('./account');
 
 // The sample recipes fit on one page, so this spec runs a second server with made-up ones.
 const recipes = Array.from({ length: 60 }, (_, i) => ({
@@ -217,7 +217,7 @@ test('a recipe keeps the shown cards and the place; a new query or category star
 
   await card(page, 40).scrollIntoViewIfNeeded();
   const y = await scrollY(page);
-  await card(page, 40).click();
+  await activate(card(page, 40));
   await expect(page.getByRole('dialog', { name: names[40] })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
