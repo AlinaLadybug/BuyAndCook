@@ -81,6 +81,42 @@ public sealed class MenuPageTests : IDisposable
         Assert.Equal(["Смачні вихідні"], Titles(html));
     }
 
+    [Theory]
+    [InlineData("'")]
+    [InlineData("’")]
+    [InlineData("ʼ")]
+    [InlineData("`")]
+    public async Task Every_apostrophe_finds_every_other(string typed)
+    {
+        using var app = With(() => new[] { "'", "’", "ʼ", "`" }
+            .Select((mark, i) => new Menu { Id = $"m{i}", Title = $"П{mark}ятниця" }).ToList());
+
+        var html = await PageAsync(app, $"/menus?q={Uri.EscapeDataString($"п{typed}ят")}");
+
+        Assert.Equal(4, Titles(html).Count);
+    }
+
+    [Fact]
+    public async Task A_long_query_is_cut_for_the_search_and_the_sign_in()
+    {
+        var html = await PageAsync(_app, $"/menus?q={Uri.EscapeDataString(new string('б', 1000))}");
+
+        var cut = new string('б', 200);
+        Assert.Matches("<input[^>]*maxlength=\"200\"", html);
+        Assert.Contains($"value=\"{cut}\"", html);
+        Assert.Contains($"«{cut}»", html);
+        var back = Uri.EscapeDataString($"/menus?q={Uri.EscapeDataString(cut)}");
+        Assert.Contains($"href=\"/login?returnUrl={back}\"", html);
+    }
+
+    [Fact]
+    public async Task The_placeholder_letter_keeps_an_emoji_whole()
+    {
+        using var app = With(() => [new Menu { Id = "m", Title = "👨‍👩‍👧 Родина" }]);
+
+        Assert.Matches("<span class=\"ui-letter\"[^>]*>👨‍👩‍👧</span>", await PageAsync(app, "/menus"));
+    }
+
     [Fact]
     public async Task No_match_offers_to_clear_the_search()
     {
@@ -141,11 +177,11 @@ public sealed class MenuPageTests : IDisposable
     {
         using var app = With(() =>
         [
-            new Menu { Id = "м 1", Title = "Т", Dishes = [new MenuDish { Day = 1, Meal = "lunch", RecipeId = "gone" }] }
+            new Menu { Id = "m-1", Title = "Т", Dishes = [new MenuDish { Day = 1, Meal = "lunch", RecipeId = "gone" }] }
         ]);
 
-        Assert.Contains($"href=\"/menus/{Uri.EscapeDataString("м 1")}\"", await PageAsync(app, "/menus"));
-        var html = await PageAsync(app, $"/menus/{Uri.EscapeDataString("м 1")}");
+        Assert.Contains("href=\"/menus/m-1\"", await PageAsync(app, "/menus"));
+        var html = await PageAsync(app, "/menus/m-1");
 
         Assert.Contains("Рецепт недоступний", html);
         Assert.DoesNotContain("/?recipe=", html);
@@ -179,7 +215,14 @@ public sealed class MenuPageTests : IDisposable
     [InlineData("/menus", true)]
     [InlineData("/menus?q=%D0%B1&x=../", true)]
     [InlineData("/menus/home-week", true)]
-    [InlineData("/menus/", false)]
+    [InlineData("/menus/", true)]
+    [InlineData("/MENUS", true)]
+    [InlineData("/Menus/home-week/?x=1", true)]
+    [InlineData("/menus/home-week/", true)]
+    [InlineData("/menus//", false)]
+    [InlineData("/menus/home-week//", false)]
+    [InlineData("/menus/./", false)]
+    [InlineData("/menus/../", false)]
     [InlineData("/menus/..", false)]
     [InlineData("/menus/%2e%2E", false)]
     [InlineData("/menus/../calendar", false)]

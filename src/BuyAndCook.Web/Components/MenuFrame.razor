@@ -58,11 +58,14 @@
 @code {
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
+    // Where sign-in returns to; the current address when not given.
+    [Parameter] public string? ReturnUrl { get; set; }
+
     [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
 
     private bool _guest;
 
-    private string LoginUrl => $"/login?returnUrl={Uri.EscapeDataString(new Uri(Navigation.Uri).PathAndQuery)}";
+    private string LoginUrl => $"/login?returnUrl={Uri.EscapeDataString(ReturnUrl ?? new Uri(Navigation.Uri).PathAndQuery)}";
     private string ListUrl => _guest ? "/login?returnUrl=%2F%3Flist%3D1" : "/?list=1";
 
     protected override async Task OnInitializedAsync() =>

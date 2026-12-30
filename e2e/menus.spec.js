@@ -118,6 +118,15 @@ test('the keyboard searches and opens a menu and a recipe', async ({ page }) => 
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
+test('a long unbroken title, author or topic never scrolls sideways at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/menus/home-week');
+  for (const text of [heading(page, 'Домашній тиждень'), page.locator('.ui-menu-about p').first(), page.locator('.ui-menu-about p').last()]) {
+    await text.evaluate((el) => (el.textContent = 'Щ'.repeat(100)));
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
 test('an unknown menu is a 404 page', async ({ page }) => {
   const response = await page.goto('/menus/no-such-menu');
   expect(response.status()).toBe(404);

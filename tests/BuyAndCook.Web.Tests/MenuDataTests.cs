@@ -117,6 +117,25 @@ public sealed class MenuDataTests
     }
 
     [Theory]
+    [InlineData("family/week")]
+    [InlineData("..")]
+    [InlineData("Home")]
+    [InlineData("home week")]
+    [InlineData("тиждень")]
+    [InlineData("-week")]
+    [InlineData("week-")]
+    [InlineData("home--week")]
+    [InlineData("week\\n")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // 61
+    public async Task Leaves_out_a_menu_with_a_bad_id(string bad)
+    {
+        var (_, menus, log) = await Load($""","menus":[{Menu(bad)},{Menu("home-week-2")},{Menu(new string('a', 60))}]""");
+
+        Assert.Equal(["home-week-2", new string('a', 60)], menus.Select(m => m.Id));
+        Assert.Contains("number 1", Assert.Single(log.Lines));
+    }
+
+    [Theory]
     [InlineData("\"week\"")]
     [InlineData("5")]
     [InlineData("""{"id":"m"}""")]

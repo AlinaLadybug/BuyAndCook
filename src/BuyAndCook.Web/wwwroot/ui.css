@@ -299,7 +299,8 @@ details.ui-sources { display: block; }
 .ui-menu-photos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .ui-menu-photos .ui-letter { font-size: 40px; }
 .ui-menu-about { margin-top: 16px; }
-.ui .ui-menu-about p { margin: 0; }
+.ui .ui-menu-about p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ui .ui-menu-title { min-width: 0; overflow-wrap: anywhere; }
 .ui-day-empty { grid-column: 1 / -1; }
 .ui .ui-meal p { margin: 0; }
 @media (min-width: 1100px) { .ui-day-empty { grid-column: 2 / -1; } }

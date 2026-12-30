@@ -46,6 +46,13 @@ class MenuTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(menu_errors(menus, {"a"}), [expected])
 
+    def test_bad_ids(self):
+        for bad in ("family/week", "..", "Home", "home week", "тиждень", "-week", "week-", "home--week",
+                    "week\n", "a" * 61):
+            with self.subTest(bad=bad):
+                self.assertEqual(menu_errors([menu(id=bad)], set()), [f"menu {bad}: bad id"])
+        self.assertEqual(menu_errors([menu(id="home-week-2"), menu(id="a" * 60)], set()), [])
+
     def test_crawl_keeps_menus(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(crawl, "Fetcher"), \
                 mock.patch.object(crawl, "listing_ids", return_value=[]), redirect_stdout(io.StringIO()):

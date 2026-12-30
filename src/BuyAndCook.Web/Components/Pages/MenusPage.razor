@@ -5,6 +5,8 @@
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Domain.Models
 @using BuyAndCook.Web.Components
+@using BuyAndCook.Web.Services
+@using System.Globalization
 @inject IMenuProvider MenuProvider
 @inject IRecipeProvider RecipeProvider
 @inject NavigationManager Navigation
@@ -12,7 +14,7 @@
 
 <PageTitle>Готові меню · BuyAndCook</PageTitle>
 
-<MenuFrame>
+<MenuFrame ReturnUrl="@(Query.Length == 0 ? "/menus" : $"/menus?q={Uri.EscapeDataString(Query)}")">
     <div class="ui-finder">
         <h1 class="ui-display">Готові меню</h1>
     </div>
@@ -33,12 +35,12 @@
     }
     else
     {
-        var query = Q?.Trim() ?? "";
+        var query = Query;
         var found = _menus.Where(menu => Matches(menu, query)).ToList();
 
         <form class="ui-menu-search" method="get" action="/menus" role="search">
             <label class="ui-label">Назва, тема, автор або страва
-                <input class="ui-input" type="search" name="q" value="@query" autocomplete="off" enterkeyhint="search" />
+                <input class="ui-input" type="search" name="q" value="@query" maxlength="@MaxQuery" autocomplete="off" enterkeyhint="search" />
             </label>
             <button class="ui-btn ui-btn-lime">Шукати</button>
         </form>
@@ -66,7 +68,7 @@
                         <span class="ui-menu-photos" aria-hidden="true">
                             @if (photos.Count == 0)
                             {
-                                <span class="ui-photo"><span class="ui-letter">@menu.Title[..1]</span></span>
+                                <span class="ui-photo"><span class="ui-letter">@StringInfo.GetNextTextElement(menu.Title)</span></span>
                             }
                             @foreach (var recipe in photos)
                             {
@@ -101,6 +103,24 @@
     private IReadOnlyList<Menu>? _menus; // null: loading failed
     private Dictionary<string, Recipe> _recipes = new();
 
+    private const int MaxQuery = 200;
+
+    // Cut here too: a longer one in the address would make the sign-in address too long for the server.
+    private string Query
+    {
+        get
+        {
+            var query = Q?.Trim() ?? "";
+            if (query.Length <= MaxQuery)
+            {
+                return query;
+            }
+
+            // Never half of a surrogate pair.
+            return query[..(char.IsHighSurrogate(query[MaxQuery - 1]) ? MaxQuery - 1 : MaxQuery)].TrimEnd();
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         try
@@ -129,7 +149,7 @@
     private bool Matches(Menu menu, string query) => query.Length == 0
         || Recipes(menu).Select(recipe => recipe.Name)
             .Concat(menu.Topics).Append(menu.Title).Append(menu.Author)
-            .Any(text => text.Contains(query, StringComparison.OrdinalIgnoreCase));
+            .Any(text => SearchText.Plain(text).Contains(SearchText.Plain(query), StringComparison.OrdinalIgnoreCase));
 
     private static string DishCount(int count) => $"{count} " + (count % 10, count % 100) switch
     {

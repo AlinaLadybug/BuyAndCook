@@ -1,6 +1,8 @@
 """Checks of the optional `menus` array of recipes.json, see docs/CONTRACT.md."""
+import re
 
 MEALS = ("breakfast", "lunch", "dinner")
+MENU_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
 def text(value):
@@ -19,6 +21,8 @@ def menu_errors(menus, recipe_ids):
         where = f"menu {menu_id if text(menu_id) else number}"
         if not text(menu_id):
             errors.append(f"{where}: no id")
+        elif len(menu_id) > 60 or not MENU_ID.fullmatch(menu_id):
+            errors.append(f"{where}: bad id")
         elif menu_id in seen:
             errors.append(f"{where}: duplicate id")
         else:

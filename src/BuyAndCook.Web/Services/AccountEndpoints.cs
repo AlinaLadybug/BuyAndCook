@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Web.Api;
 using BuyAndCook.Web.Data;
@@ -187,11 +188,10 @@ public static class AccountEndpoints
     internal static string GuestAddress(string? returnUrl) =>
         Local(returnUrl) is var url && (url == "/" || url.StartsWith("/?") || IsMenus(url)) ? url : "/";
 
-    // The catalogue of menus or one menu. A dot segment would lead the browser out of /menus.
+    // The catalogue of menus or one menu, in the forms the router takes. A menu id has no dot, percent sign or
+    // slash, so nothing here can lead the browser out of /menus.
     private static bool IsMenus(string url) =>
-        url.Split('?', '#')[0].Split('/') is ["", "menus"] or ["", "menus", not ""]
-        && Uri.UnescapeDataString(url.Split('?', '#')[0]) is var path && !path.EndsWith("/.") && !path.EndsWith("/..")
-        && !path.Contains('\\');
+        Regex.IsMatch(url, @"^/menus(/[a-z0-9-]+)?/?([?#].*)?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static async Task CompleteAsync(HttpContext context, GuestAction action)
     {
