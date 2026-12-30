@@ -374,12 +374,12 @@ public static class RecipeJsonLd
         }
         else if (element.ValueKind == JsonValueKind.Object)
         {
-            if (IsRecipe(Property(element, "@type")))
+            if (IsRecipe(Find(element, "@type")))
             {
                 yield return element;
             }
 
-            if (Property(element, "@graph") is { } graph)
+            if (Find(element, "@graph") is { } graph)
             {
                 foreach (var recipe in Recipes(graph))
                 {
@@ -404,6 +404,19 @@ public static class RecipeJsonLd
 
     private static JsonElement? Property(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : null;
+
+    /// <summary>Property for the search outside a candidate: a lone surrogate in a key must not throw.</summary>
+    private static JsonElement? Find(JsonElement element, string name)
+    {
+        try
+        {
+            return Property(element, name);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The elements of an array, or the value itself.</summary>
     private static IEnumerable<JsonElement> Items(JsonElement? element) => element switch
@@ -431,56 +444,79 @@ public static class RecipeJsonLd
         switch (item.ValueKind)
         {
             case JsonValueKind.String:
-                foreach (var line in Lines(item.GetString()!))
-                {
-                    AddIngredient(line, into, ref cut);
-                }
-
+                AddLines(item.GetString()!, into, ref cut);
                 break;
             case JsonValueKind.Array:
+                // In a real list a line break inside an item is only indentation; <br> and <li> still split.
+                var list = item.EnumerateArray().Count(child => child.ValueKind == JsonValueKind.String) > 1;
                 foreach (var child in item.EnumerateArray())
                 {
-                    AddIngredients(child, into, ref cut);
-                }
-
-                break;
-            case JsonValueKind.Object when (Property(item, "itemListElement") ?? Property(item, "item")) is { } nested:
-                AddIngredients(nested, into, ref cut);
-                break;
-            case JsonValueKind.Object:
-                var text = OneLine(Text(item, "text"));
-                if (text.Length == 0)
-                {
-                    var value = Property(item, "value") switch
+                    if (list && child.ValueKind == JsonValueKind.String)
                     {
-                        { ValueKind: JsonValueKind.Number } number => number.GetRawText(),
-                        _ => Text(item, "value")
-                    };
-                    var unit = Text(item, "unitText");
-                    text = OneLine($"{Text(item, "name")} {value} {unit}");
-
-                    // An amount this does not read: the line is kept, but it is not the whole of it.
-                    if (Property(item, "minValue") != null || Property(item, "maxValue") != null
-                        || (unit.Length == 0 && Property(item, "unitCode") != null)
-                        || (value.Length == 0 && Property(item, "value") != null))
+                        AddLines(child.GetString()!.ReplaceLineEndings(" "), into, ref cut);
+                    }
+                    else
                     {
-                        cut |= RecipeCut.Unread;
+                        AddIngredients(child, into, ref cut);
                     }
                 }
 
-                if (text.Length > 0)
+                break;
+            case JsonValueKind.Object:
+                var text = Text(item, "text");
+                var hasText = OneLine(text).Length > 0;
+                AddLines(text, into, ref cut);
+
+                if (Nested(item) is { } nested)
                 {
-                    AddIngredient(text, into, ref cut);
+                    AddIngredients(nested, into, ref cut);
                 }
-                else
+                else if (!hasText)
                 {
-                    cut |= RecipeCut.Unread;
+                    AddPropertyValue(item, into, ref cut);
                 }
 
                 break;
             default:
                 cut |= RecipeCut.Unread;
                 break;
+        }
+    }
+
+    /// <summary>itemListElement or item, unless it is null or an empty array.</summary>
+    private static JsonElement? Nested(JsonElement item) => new[] { Property(item, "itemListElement"), Property(item, "item") }
+        .FirstOrDefault(value => value is { ValueKind: not JsonValueKind.Null } found
+            && !(found.ValueKind == JsonValueKind.Array && found.GetArrayLength() == 0));
+
+    private static void AddPropertyValue(JsonElement item, List<string> into, ref RecipeCut cut)
+    {
+        var value = Property(item, "value") switch
+        {
+            { ValueKind: JsonValueKind.Number } number => number.GetRawText(),
+            _ => Text(item, "value")
+        };
+        var unit = Text(item, "unitText");
+        var text = OneLine($"{Text(item, "name")} {value} {unit}");
+
+        // An amount this does not read: the line is kept, but it is not the whole of it.
+        if (text.Length == 0 || Property(item, "minValue") != null || Property(item, "maxValue") != null
+            || (unit.Length == 0 && Property(item, "unitCode") != null)
+            || (value.Length == 0 && Property(item, "value") != null))
+        {
+            cut |= RecipeCut.Unread;
+        }
+
+        if (text.Length > 0)
+        {
+            AddIngredient(text, into, ref cut);
+        }
+    }
+
+    private static void AddLines(string html, List<string> into, ref RecipeCut cut)
+    {
+        foreach (var line in Lines(html))
+        {
+            AddIngredient(line, into, ref cut);
         }
     }
 

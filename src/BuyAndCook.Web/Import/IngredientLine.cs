@@ -14,6 +14,7 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
     private const string ToTaste = "за смаком";
     private const int MaxParsedLength = 300;
     private const double MaxQuantity = 100_000;
+    private const double MaxCount = 50;
 
     private static readonly (string Unit, string Forms)[] Units =
     {
@@ -35,7 +36,7 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
     };
 
     private static readonly string AnyUnit = string.Join("|", Units.Select((u, i) => $"(?<u{i}>{u.Forms})"));
-    private const string Number = @"(?:[0-9]{1,3}\s+[0-9]/[0-9]{1,2}|[0-9]{1,3}/[0-9]{1,3}|[0-9]{1,3}\s?[½¼¾]|[0-9]{1,6}(?:[.,][0-9]{1,3})?|[½¼¾])";
+    private const string Number = @"(?:[0-9]{1,3}\s+[0-9]/[0-9]{1,2}|[0-9]{1,3}/[0-9]{1,3}|[0-9]{1,3}\s?[½¼¾⅓⅔⅛]|[0-9]{1,6}(?:[.,][0-9]{1,3})?|[½¼¾⅓⅔⅛])";
     private const string Amount = $@"(?<a>{Number})(?:\s*[-–—]\s*(?<b>{Number}))?";
     private const string Phrase = "(?:за смаком|до смаку|по смаку|на смак|за бажанням|за потреби)";
     private const string Pinch = "(?:щіпка|щіпку|дрібка|дрібку)";
@@ -56,22 +57,26 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
     // Words that are a measure the contract has no unit for, or too vague to choose one.
     private static readonly Regex NotAName = Make(
         @"^(?:(?:ложк|ложок|ложечк|пачк|пачок|пачечк|упаковк|скибк|скибоч|скибок|шматк|шматоч|жмен|крапл|крапель|стакан)\p{L}*" +
-        $@"|пучка|кіло|пів|ст\.|ч\.|х|x|{string.Join("|", Units.Select(u => u.Forms))})(?![\p{{L}}\d])");
+        $@"|пучка|кіло|пів|ст|ч|дес|стак|х|x|{string.Join("|", Units.Select(u => u.Forms))})(?![\p{{L}}\d])");
 
     // Without a unit the amount would become "шт", so anything that looks like a measure of its own is
     // refused: Latin text, abbreviations, containers and every unit word.
     private static readonly Regex OtherMeasure = Make(
-        @"^[^\p{L}]*[a-z]|^\p{L}{1,4}\.|(?<!\p{L})(?:(?:ст|ч|дес|стак)\.|(?:(?:ложк|ложок|ложеч|склянк|склянок|стакан|чаш|горнят|горщик" +
+        @"^[^\p{L}]*[a-z]|^\p{L}{1,4}\.|(?<!\p{L})(?:(?:(?:ложк|ложок|ложеч|склянк|склянок|стакан|чаш|горнят|горщик" +
         "|пляшк|пляшок|пляшеч|відр|відер|качан|пачк|пачок|пачеч|упаковк|упаковок|пакет|слоїк|слоїч|бляшан|жерстян|коробк|коробок" +
         "|миск|мисок|тарілк|тарілок|келих|чарк|чарок|кухол|кухл|банк|банок|баноч|пучк|пучок|пучеч|жмен|жмін|шматк|шматоч|скибк" +
         "|скибоч|скибок|крапл|крапел|кубик|брикет|гілк|гілоч|гілок|стебл|стебел|кіло|грам|літр|порці|пів(?:ложк|склянк|чашк|літр|пачк|банк))\\p{L}*" +
-        $@"|{string.Join("|", Units.Select(u => u.Forms))}|см|мм|дл|уп|пач|бан|пів|або)(?!\p{{L}}))");
+        $@"|{string.Join("|", Units.Select(u => u.Forms))}|ст|ч|дес|стак|см|мм|дл|уп|пач|бан|пів|або)(?!\p{{L}}))");
 
-    // A half or a second amount: "2 з половиною", "2 яйця і 3 жовтки". A percentage is not an amount.
+    // A half or a second amount: "2 з половиною", "2 яйця і 3 жовтки", "по 1 шт" (of each product).
+    // A percentage is not an amount.
     private static readonly Regex SecondAmount = Make(
-        @"[0-9½¼¾](?![0-9]*(?:[.,][0-9]+)?\s?%)|\+|^(?:і|й|та)(?!\p{L})|(?<!\p{L})з (?:половиною|чвертю)(?!\p{L})");
+        @"\p{N}(?![0-9]*(?:[.,][0-9]+)?\s?%)|\+|^(?:і|й|та)(?!\p{L})|(?<!\p{L})по\s*$|(?<!\p{L})з (?:половиною|чвертю)(?!\p{L})");
+
+    // The only bracketed amounts that do not change the total: the size of one piece.
+    private static readonly Regex PieceNote = Make(
+        @"\(\s*(?:по|приблизно|близько|≈|~)\s*[0-9]{1,4}(?:\s*[-–—]\s*[0-9]{1,4})?\s*(?:г|гр|кг|мл|л)\.?\s*\)");
     private static readonly Regex Thousands = Make(@"^[1-9][0-9]{0,2}[.,][0-9]{3}$");
-    private static readonly Regex Brackets = Make(@"\([^()]*\)");
 
     public static IngredientLine Parse(string line)
     {
@@ -139,13 +144,14 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
 
         if (match.Success)
         {
+            var unit = ReadUnit(match);
             return ReadQuantity(match) is { } quantity && ReadName(match) is { } name
-                && (ReadUnit(match) != null || !OtherMeasure.IsMatch(Brackets.Replace(name, note => note.Value.Any(char.IsDigit) ? " " : note.Value)))
-                ? new IngredientLine(original, name, quantity, ReadUnit(match) ?? "шт", true)
+                && (unit != null || (quantity <= MaxCount && !OtherMeasure.IsMatch(PieceNote.Replace(name, " "))))
+                ? new IngredientLine(original, name, quantity, unit ?? "шт", true)
                 : null;
         }
 
-        if (text.Any(char.IsDigit))
+        if (text.Any(char.IsNumber))
         {
             return null;
         }
@@ -169,9 +175,9 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
         var valid = name.Length > 0
             && (char.IsLetter(name[0]) || "«“\"'(".Contains(name[0]))
             && name.Any(char.IsLetter)
-            && !char.IsDigit(name[^1])
+            && !char.IsNumber(name[^1])
             && !NotAName.IsMatch(name.ToLowerInvariant())
-            && !SecondAmount.IsMatch(Brackets.Replace(name, " "));
+            && !SecondAmount.IsMatch(PieceNote.Replace(name, " "));
         return valid ? char.ToUpperInvariant(name[0]) + name[1..] : null;
     }
 
@@ -197,7 +203,10 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
 
     private static double Value(string text)
     {
-        var fraction = text[^1] switch { '½' => 0.5, '¼' => 0.25, '¾' => 0.75, _ => 0 };
+        var fraction = text[^1] switch
+        {
+            '½' => 0.5, '¼' => 0.25, '¾' => 0.75, '⅓' => 1.0 / 3, '⅔' => 2.0 / 3, '⅛' => 0.125, _ => 0
+        };
         if (fraction > 0)
         {
             var whole = text[..^1].Trim();
@@ -211,8 +220,11 @@ public sealed record IngredientLine(string Original, string Name, double Quantit
         }
 
         var parts = text[..slash].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var top = Plain(parts[^1]);
         var bottom = Plain(text[(slash + 1)..]);
-        return bottom == 0 ? 0 : (parts.Length == 2 ? Plain(parts[0]) : 0) + Plain(parts[^1]) / bottom;
+
+        // "21/2" is 2<sup>1</sup>/<sub>2</sub> without its tags; a zero denominator fails here too.
+        return top >= bottom ? 0 : (parts.Length == 2 ? Plain(parts[0]) : 0) + top / bottom;
     }
 
     // "1.000" and "1,500" may be a thousand or one: they count as 0, so the line is not recognised.

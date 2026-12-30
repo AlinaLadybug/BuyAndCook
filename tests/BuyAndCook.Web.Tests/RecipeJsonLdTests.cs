@@ -250,7 +250,7 @@ public class RecipeJsonLdTests
     public void ReadsEveryShapeOfIngredient()
     {
         var draft = WithIngredients("""
-            ["2 моркви\n3 яйця", "<ul><li>сіль</li><li>кріп</li></ul>", {"text":"1 л води"}, [["перець"]],
+            ["2 моркви<br>3 яйця", "<ul><li>сіль</li><li>кріп</li></ul>", {"text":"1 л води"}, [["перець"]],
              {"@type":"PropertyValue","name":"Борошно","value":200,"unitText":"г"},
              {"@type":"ItemList","itemListElement":[{"@type":"ListItem","item":{"name":"Олія"}}]}, "", null]
             """);
@@ -258,6 +258,46 @@ public class RecipeJsonLdTests
         Assert.Equal(new[] { "2 моркви", "3 яйця", "сіль", "кріп", "1 л води", "перець", "Борошно 200 г", "Олія" },
             draft.Ingredients);
         Assert.Equal(RecipeCut.None, draft.Cut);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    public void KeepsTextBesideAnEmptyList(string list)
+    {
+        var draft = WithIngredients($"[{{\"text\":\"2 моркви<br>сіль\",\"itemListElement\":{list}}}]");
+
+        Assert.Equal(new[] { "2 моркви", "сіль" }, draft.Ingredients);
+        Assert.Equal(RecipeCut.None, draft.Cut);
+    }
+
+    [Fact]
+    public void JoinsIndentationInsideAListItem()
+    {
+        var draft = WithIngredients("""["Борошно\n   200 г", "Вода<br>Сіль", "<li>кріп</li><li>перець</li>"]""");
+
+        Assert.Equal(new[] { "Борошно 200 г", "Вода", "Сіль", "кріп", "перець" }, draft.Ingredients);
+    }
+
+    [Theory]
+    [InlineData("\"2 моркви\\n3 яйця\"")]
+    [InlineData("[\"2 моркви\\n3 яйця\"]")]
+    public void SplitsASingleStringAtLineBreaks(string ingredients)
+    {
+        Assert.Equal(new[] { "2 моркви", "3 яйця" }, WithIngredients(ingredients).Ingredients);
+    }
+
+    [Theory]
+    [InlineData("""{"\ud800":1}""")]
+    [InlineData("""{"\ud800abcd":1,"x":2}""")]
+    [InlineData("""{"@type":"Recipe","name":"Х","\ud800abcdefghijklmnop":1,"recipeIngredient":["1"]}""")]
+    [InlineData("""{"@graph":[{"\ud800abcd":1}]}""")]
+    public void LoneSurrogateInAKeyDoesNotThrow(string bad)
+    {
+        const string good = """{"@type":"Recipe","name":"Юшка","recipeIngredient":["2 моркви"]}""";
+
+        Assert.NotNull(RecipeJsonLd.Parse(Page($"[{bad},{good}]")));
+        RecipeJsonLd.Parse(Page(bad));
     }
 
     [Theory]
