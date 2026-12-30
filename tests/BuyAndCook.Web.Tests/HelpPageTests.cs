@@ -53,6 +53,7 @@ public sealed class HelpPageTests : IDisposable
         var section = Regex.Match(html, "<section id=\"vhid\".*?</section>", RegexOptions.Singleline).Value;
         Assert.Matches("<h2[^>]*>Не вдається увійти</h2>", section);
         Assert.Contains("Відновити забутий пароль поки що не можна.", section);
+        Assert.Contains("вхід блокується на 5 хвилин", section);
         return section;
     }
 
@@ -90,7 +91,7 @@ public sealed class HelpPageTests : IDisposable
             builder.ConfigureTestServices(services => services.AddSingleton<IAuthenticationSchemeProvider, BrokenSchemeList>());
         });
 
-        Assert.Contains("Вхід за email і паролем доступний завжди.", section);
+        Assert.Contains("Не вдалося перевірити доступні способи входу.", section);
         Assert.DoesNotContain("Google", section);
         Assert.DoesNotContain("Facebook", section);
         Assert.DoesNotContain("один спосіб", section);
