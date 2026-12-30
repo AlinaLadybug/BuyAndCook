@@ -185,7 +185,13 @@ public static class AccountEndpoints
 
     // Where "browse without signing in" leads: back to the catalogue, never to a page that needs an account.
     internal static string GuestAddress(string? returnUrl) =>
-        Local(returnUrl) is var url && (url == "/" || url.StartsWith("/?")) ? url : "/";
+        Local(returnUrl) is var url && (url == "/" || url.StartsWith("/?") || IsMenus(url)) ? url : "/";
+
+    // The catalogue of menus or one menu. A dot segment would lead the browser out of /menus.
+    private static bool IsMenus(string url) =>
+        url.Split('?', '#')[0].Split('/') is ["", "menus"] or ["", "menus", not ""]
+        && Uri.UnescapeDataString(url.Split('?', '#')[0]) is var path && !path.EndsWith("/.") && !path.EndsWith("/..")
+        && !path.Contains('\\');
 
     private static async Task CompleteAsync(HttpContext context, GuestAction action)
     {

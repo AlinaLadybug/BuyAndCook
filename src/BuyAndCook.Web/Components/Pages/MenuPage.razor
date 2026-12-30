@@ -1,0 +1,122 @@
+@page "/menus/{Id}"
+@layout ShopLayout
+@* Static: nothing to interact with, and Back from a recipe returns to the same place. *@
+@attribute [ExcludeFromInteractiveRouting]
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Components
+@inject IMenuProvider MenuProvider
+@inject IRecipeProvider RecipeProvider
+@inject NavigationManager Navigation
+@inject ILogger<MenuPage> Logger
+
+<PageTitle>@(_menu?.Title ?? "Меню") · BuyAndCook</PageTitle>
+
+<MenuFrame>
+    @if (_failed)
+    {
+        <div class="ui-finder">
+            <h1 class="ui-display">Меню</h1>
+        </div>
+        <div class="ui-empty">
+            <p role="alert">Не вдалося завантажити меню.</p>
+            <a class="ui-btn ui-btn-outline" href="@(new Uri(Navigation.Uri).PathAndQuery)">Спробувати ще</a>
+        </div>
+    }
+    else if (_menu != null)
+    {
+        <div class="ui-finder">
+            <h1 class="ui-display">@_menu.Title</h1>
+        </div>
+        <div class="ui-menu-about">
+            @if (_menu.Author.Length > 0)
+            {
+                <p>Автор: @_menu.Author</p>
+            }
+            @if (_menu.Topics.Count > 0)
+            {
+                <p class="ui-muted">@string.Join(", ", _menu.Topics)</p>
+            }
+            <a class="ui-link" href="/menus">Усі меню</a>
+        </div>
+
+        <div class="ui-week">
+            @for (var day = 1; day <= 7; day++)
+            {
+                var dishes = _menu.Dishes.Where(dish => dish.Day == day).ToList();
+                <section class="ui-day" aria-labelledby="@($"day-{day}")">
+                    <div class="ui-day-head">
+                        <h2 id="@($"day-{day}")">@Days[day - 1]</h2>
+                    </div>
+                    @if (dishes.Count == 0)
+                    {
+                        <p class="ui-muted ui-day-empty">На цей день страв немає.</p>
+                    }
+                    else
+                    {
+                        @foreach (var (meal, name) in Meals)
+                        {
+                            var slot = dishes.Where(dish => dish.Meal == meal).ToList();
+                            <div class="ui-meal">
+                                <h3>@name</h3>
+                                @if (slot.Count == 0)
+                                {
+                                    <p class="ui-muted">Порожньо</p>
+                                }
+                                else
+                                {
+                                    <ul>
+                                        @foreach (var dish in slot)
+                                        {
+                                            <li>
+                                                @if (dish.Available && _recipes.TryGetValue(dish.RecipeId, out var recipe))
+                                                {
+                                                    <a class="ui-link" href="@($"/?recipe={Uri.EscapeDataString(recipe.Id)}")">@recipe.Name</a>
+                                                }
+                                                else
+                                                {
+                                                    <span class="ui-muted">Рецепт недоступний</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </div>
+                        }
+                    }
+                </section>
+            }
+        </div>
+    }
+</MenuFrame>
+
+@code {
+    private static readonly string[] Days = { "Понеділок", "Вівторок", "Середа", "Четвер", "П’ятниця", "Субота", "Неділя" };
+    private static readonly (string, string)[] Meals = { ("breakfast", "Сніданок"), ("lunch", "Обід"), ("dinner", "Вечеря") };
+
+    [Parameter] public string Id { get; set; } = "";
+
+    private Menu? _menu;
+    private bool _failed;
+    private Dictionary<string, Recipe> _recipes = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _recipes = (await RecipeProvider.GetRecipesAsync()).DistinctBy(recipe => recipe.Id).ToDictionary(recipe => recipe.Id);
+            _menu = (await MenuProvider.GetMenusAsync()).FirstOrDefault(menu => menu.Id == Id);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Menu loading failed");
+            _failed = true;
+            return;
+        }
+
+        if (_menu == null)
+        {
+            Navigation.NotFound();
+        }
+    }
+}
