@@ -68,6 +68,36 @@ test('without the share sheet copies the address', async ({ page }) => {
   await expect(copied(panel)).toHaveCount(0);
 });
 
+test('a recipe reopened before the close is rendered starts clean', async ({ page }) => {
+  await browser(page, { share: null });
+  // A slow server: the recipe is opened again before the render of the close arrives.
+  await page.routeWebSocket(/\/_blazor/, (socket) => {
+    const app = socket.connectToServer();
+    socket.onMessage((message) => setTimeout(() => app.send(message), 500));
+    app.onMessage((message) => setTimeout(() => socket.send(message), 500));
+  });
+  await page.goto('/');
+  await ready(page);
+  const salad = recipes.find((recipe) => recipe.id === 'greek-salad');
+  const card = page.getByTestId('recipe-card').getByRole('button', { name: salad.name, exact: true });
+  const panel = page.getByRole('dialog', { name: salad.name });
+  await card.click();
+  await share(panel).click();
+  await expect(copied(panel)).toBeVisible();
+  // The status of the servings is announced when its text changes in place, so it must be a new one.
+  const portions = panel.locator('.ui-portions');
+  await portions.evaluate((element) => { element.dataset.opening = 'first'; });
+
+  await panel.getByRole('button', { name: 'Закрити' }).click();
+  await card.click();
+  // The old content still stands in the closed panel: the render of the close has not arrived.
+  await expect(page.locator('.ui-recipe-panel [data-share-status]')).toHaveText('Посилання скопійовано', { timeout: 100 });
+
+  await expect(share(panel)).toBeVisible();
+  await expect(copied(panel)).toHaveCount(0);
+  await expect(portions).not.toHaveAttribute('data-opening', 'first');
+});
+
 test('closing the share sheet says nothing', async ({ page }) => {
   await browser(page, { share: 'AbortError' });
   const panel = await openRecipe(page);

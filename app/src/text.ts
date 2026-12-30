@@ -1,9 +1,24 @@
-import { ApiError } from './api';
+import { ApiError } from './api.ts';
+
+/**
+ * quantity * chosen / written in hundredths, half up, and whether that is exact. Whole numbers only:
+ * floating point would turn 1.005 into 1.00.
+ */
+export function hundredths(quantity: number, written: number, chosen: number) {
+  const [mantissa, exponent = '0'] = quantity.toPrecision(15).split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const places = fraction.length - Number(exponent);
+  const zeros = (n: number) => BigInt('1' + '0'.repeat(Math.max(0, n)));
+  const top = BigInt(whole + fraction) * zeros(-places) * BigInt(chosen) * BigInt(100);
+  const bottom = zeros(places) * BigInt(written);
+  const two = BigInt(2);
+  return { value: Number((top * two + bottom) / (bottom * two)), exact: top % bottom === BigInt(0) };
+}
 
 /** "2 ст. л.", "0,5 кг", "за смаком". Quantity 0 is unknown, so only the unit shows. */
 export function amount(quantity: number, unit: string) {
   if (!quantity) return unit;
-  return `${String(Math.round(quantity * 100) / 100).replace('.', ',')} ${unit}`.trim();
+  return `${String(hundredths(quantity, 1, 1).value / 100).replace('.', ',')} ${unit}`.trim();
 }
 
 export function plural(n: number, one: string, few: string, many: string) {

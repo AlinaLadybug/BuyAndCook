@@ -6,13 +6,14 @@ import { randomUUID } from 'node:crypto';
 const port = Number(process.env.PORT ?? 5170);
 const delay = Number(process.env.DELAY_MS ?? 0);
 const recipes = [
-  { id: 'src-1', name: 'Борщ', imageUrl: null, sourceUrl: 'https://example.com/borshch',
-    ingredients: [{ name: 'Буряк', quantity: 2, unit: 'шт' }, { name: 'Капуста', quantity: 0.5, unit: 'кг' }, { name: 'Олія', quantity: 2, unit: 'ст. л.' }, { name: 'Сіль', quantity: 0, unit: 'за смаком' }],
+  { id: 'src-1', name: 'Борщ', imageUrl: null, sourceUrl: 'https://example.com/borshch', servings: 6, totalMinutes: 90,
+    ingredients: [{ name: 'Буряк', quantity: 2, unit: 'шт' }, { name: 'Капуста', quantity: 0.5, unit: 'кг' }, { name: 'Олія', quantity: 2, unit: 'ст. л.' }, { name: 'Часник', quantity: 2, unit: 'зубчики' }, { name: 'Сіль', quantity: 0, unit: 'за смаком' }],
     steps: ['Зваріть бульйон.', 'Потушкуйте буряк і додайте в каструлю.'] },
   { id: 'src-2', name: 'Деруни', imageUrl: `http://localhost:${port}/mock/deruny.svg`, sourceUrl: null,
     ingredients: [{ name: 'Картопля', quantity: 1, unit: 'кг' }, { name: 'Олія', quantity: 3, unit: 'ст. л.' }],
     steps: ['Натріть картоплю.', 'Смажте з обох боків.'] },
-  { id: 'src-3', name: 'Сирники', imageUrl: null, sourceUrl: null,
+  // src-2 has no servings or time, like an older server; src-3 has more servings than the stepper's usual 20.
+  { id: 'src-3', name: 'Сирники', imageUrl: null, sourceUrl: null, servings: 24, totalMinutes: 45,
     ingredients: [{ name: 'Сир кисломолочний', quantity: 500, unit: 'г' }], steps: ['Змішайте і обсмажте.'] },
 ];
 
