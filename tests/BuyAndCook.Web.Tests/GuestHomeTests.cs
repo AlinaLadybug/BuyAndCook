@@ -79,7 +79,7 @@ public sealed class GuestHomeTests : IDisposable
 
         var html = await HomeAsync(app);
 
-        Assert.Contains("Не вдалося завантажити рецепти", html);
+        Assert.Matches("role=\"alert\"[^>]*>Не вдалося завантажити рецепти", html);
         Assert.Contains("aria-label=\"Розділи\"", html);
         Assert.Contains("Увійти", html);
 

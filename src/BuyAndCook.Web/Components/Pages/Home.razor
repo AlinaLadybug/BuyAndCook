@@ -9,6 +9,7 @@
 @using BuyAndCook.Web.Silpo
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Routing
+@using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
 @using System.Globalization
 @using System.Linq
@@ -19,6 +20,7 @@
 @inject IClipboardService ClipboardService
 @inject UserStore UserData
 @inject AuthenticationStateProvider Authentication
+@inject IServiceScopeFactory Scopes
 @inject IMetroCartService MetroCartService
 @inject MetroApiSettings MetroApiSettings
 @inject NavigationManager NavigationManager
@@ -97,7 +99,7 @@
                                @bind="_query" @bind:event="oninput" @bind:after="OnQueryChanged" />
                         @if (_query.Length > 0)
                         {
-                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" @onclick="ClearQuery">
+                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" disabled="@(!_isInteractive)" @onclick="ClearQuery">
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                             </button>
                         }
@@ -139,7 +141,7 @@
                         @if (noMatch)
                         {
                             <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
-                            <p class="ui-muted">Перевір написання або спробуй інший продукт.</p>
+                            <p class="ui-muted">@(_category == AllCategory ? "Перевір написання або спробуй інший продукт." : "Спробуй категорію «Усі» або інший продукт.")</p>
                         }
                     </div>
                     @if (noMatch)
@@ -265,14 +267,14 @@
                             }
                         </ul>
                         <h3>Приготування</h3>
-                        @if (_userId == null)
+                        @if (active.Steps.Count == 0)
+                        {
+                            <p class="ui-muted">@(IsWebUrl(active.SourceUrl) ? "Кроки приготування дивись в оригіналі." : "Кроків приготування немає.")</p>
+                        }
+                        else if (_userId == null)
                         {
                             <p class="ui-muted">Кроки приготування видно після входу.</p>
                             <a class="ui-link" href="@LoginUrl(active.Id)" target="_top">Увійти</a>
-                        }
-                        else if (active.Steps.Count == 0)
-                        {
-                            <p class="ui-muted">@(IsWebUrl(active.SourceUrl) ? "Кроки приготування дивись в оригіналі." : "Кроків приготування немає.")</p>
                         }
                         else
                         {
@@ -435,6 +437,7 @@
     private string _query = string.Empty;
     private int _shown = PageSize;
     private bool _heroWasShown = true;
+    private int _opening; // counts the recipes opened in the panel
     private readonly HashSet<string> _selectedIds = new();
     private List<Ingredient> _shoppingList = new();
     private GroceryExport? _metroExport;
@@ -459,9 +462,27 @@
     {
         ReadAddress(NavigationManager.Uri);
         NavigationManager.LocationChanged += OnLocationChanged;
-        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User);
+        _userId = await ExistingUserIdAsync();
         await LoadAsync();
         _heroWasShown = ShowHero;
+    }
+
+    // The cookie of a deleted account still authenticates for a while: such a visitor is a guest.
+    private async Task<string?> ExistingUserIdAsync()
+    {
+        var principal = (await Authentication.GetAuthenticationStateAsync()).User;
+        try
+        {
+            // A scope of its own: the circuit's one would keep the database context for hours.
+            await using var scope = Scopes.CreateAsyncScope();
+            return (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().GetUserAsync(principal))?.Id;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Account check failed");
+            _mealPlanError = "Не вдалося завантажити план.";
+            return null;
+        }
     }
 
     private void ReadAddress(string uri)
@@ -478,6 +499,13 @@
         ResetShown();
         StateHasChanged();
         _ = InvokeAsync(ShowRecipeFromAddressAsync);
+
+        // A late write from before this navigation may have put old parameters back.
+        // Never on the way to another page.
+        if (NavigationManager.ToBaseRelativePath(e.Location).Split('?', '#')[0].Length == 0)
+        {
+            _ = InvokeAsync(WriteAddressAsync);
+        }
     }
 
     // The address is changed by the browser alone: a Blazor navigation would echo an older
@@ -485,12 +513,30 @@
     // NavigationManager.Uri does not see these changes, so both parameters come from the state.
     private async Task WriteAddressAsync()
     {
+        // Not loaded yet: nothing has written to the address, so there is nothing to correct.
+        if (_module == null)
+        {
+            return;
+        }
+
         var url = NavigationManager.GetUriWithQueryParameters(new Dictionary<string, object?>
         {
             ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
             ["recipe"] = _recipeId
         });
-        await JS.InvokeVoidAsync("history.replaceState", null, "", url);
+        try
+        {
+            // Without the origin: behind a TLS proxy the scheme may differ, and the browser would refuse.
+            await _module.InvokeVoidAsync("replaceAddress", new Uri(url).PathAndQuery);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The page was left meanwhile.
+        }
+        catch (JSException)
+        {
+            // WebKit and Firefox throw when it is called too often; a stale address is better than a dead page.
+        }
     }
 
     private Task OnQueryChanged()
@@ -561,17 +607,20 @@
         }
     }
 
-    private Task OnRecipeClosedAsync()
+    private async Task OnRecipeClosedAsync()
     {
+        // The event can be late, after a newer recipe was opened. The browser runs calls in order,
+        // so it knows of every "open" sent so far; the counter covers one sent while we wait.
+        var opening = _opening;
         // Already cleared when the address closed the panel.
-        if (_activeRecipe == null)
+        if (_activeRecipe == null || await _module!.InvokeAsync<bool>("isOpen", _recipeDialog) || opening != _opening)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         _activeRecipe = null;
         _recipeId = null;
-        return WriteAddressAsync();
+        await WriteAddressAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -652,6 +701,7 @@
 
     private async Task OpenRecipeAsync(Recipe recipe)
     {
+        _opening++;
         _activeRecipe = recipe;
         _recipeId = recipe.Id;
         // The content must be on the page before the dialog opens and takes the focus.
