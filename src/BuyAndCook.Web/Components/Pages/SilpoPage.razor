@@ -1,4 +1,5 @@
 @page "/silpo"
+@layout ShopLayout
 @attribute [Authorize]
 @using System.Globalization
 @using BuyAndCook.Application.Abstractions
@@ -19,251 +20,301 @@
 
 <PageTitle>Кошик Сільпо</PageTitle>
 
-<div class="app" lang="uk">
-    <section class="section">
-        <div class="section-head">
-            <h1>Кошик Сільпо</h1>
-            <a class="link" href="/">← До рецептів</a>
-        </div>
-        @if (_recipeNames != "")
-        {
-            <p class="meta">Рецепти: @_recipeNames</p>
-        }
-        @if (_error != "")
-        {
-            <div class="error" role="alert">@_error</div>
-        }
-        @if (_ticksFailed && _needs.Count > 0)
-        {
-            <div class="error" role="alert">Не вдалося завантажити позначки «куплено»: перевір, чого не треба купувати.</div>
-        }
-        @if (_busy != "")
-        {
-            <div class="loading" role="status">@_busy</div>
-        }
-    </section>
+<HeadContent>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+</HeadContent>
 
-    @if (_loaded && _userId == null)
-    {
-        <section class="silpo-card">
-            <h2>Підключи свій акаунт Сільпо</h2>
-            <p>Вхід відбувається на сторінці Сільпо: номер телефону й код з SMS. BuyAndCook не бачить ні номера, ні коду й отримує лише ключ доступу.</p>
-            <p class="meta">
-                Застосунок прочитає твої адреси доставки, слоти, товари й кошик, а після твого підтвердження додасть товари в кошик.
-                Замовлення й оплату він не робить. Відключити акаунт можна тут будь-коли.
-                Перший запит після входу означає згоду з <a class="link" href="https://ai-factory.silpo.ua/terms" target="_blank" rel="noopener">умовами Сільпо</a>.
-            </p>
-            <div class="silpo-actions"><a class="btn primary silpo-button-link" href="/silpo/connect">Увійти в Сільпо</a></div>
-        </section>
-    }
-    else if (_loaded && _needs.Count == 0)
-    {
-        <section class="silpo-card">
-            <h2>Спершу обери рецепт</h2>
-            <p>Повернись до рецептів, додай хоча б один у план і знову натисни «Сформувати кошик».</p>
-            <div class="silpo-actions"><a class="btn primary silpo-button-link" href="/">До рецептів</a></div>
-        </section>
-    }
-    else if (_loaded)
-    {
-        <section class="section">
-            <h2>Доставка</h2>
-            @if (_cart is { IsReady: true } && !_editingDelivery)
-            {
-                <div class="silpo-card" data-testid="silpo-delivery">
-                    <div><strong>@DeliveryName(_cart.DeliveryType)</strong>: @_cart.AddressText</div>
-                    <div>@FormatSlot(_cart.Slot!)</div>
-                    @if (_cart.Lines.Count > 0)
-                    {
-                        <div class="meta">У кошику вже є товарів: @_cart.Lines.Count. Вони залишаться.</div>
-                    }
-                    <div class="silpo-actions"><button class="btn outline" disabled="@IsBusy" @onclick="StartEditingAsync">Змінити</button></div>
+<div class="ui" lang="uk">
+    <header class="ui-header">
+        <nav class="ui-header-nav" aria-label="Розділи">
+            <a class="ui-navlink" href="/">Рецепти</a>
+            <a class="ui-navlink" href="/calendar">Календар</a>
+            <a class="ui-navlink" href="/?list=1">Список</a>
+            <a class="ui-navlink" href="/saved">Збережені</a>
+        </nav>
+        <span class="ui-wordmark">BuyAndCook</span>
+        <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
+            <AntiforgeryToken />
+            <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
+        </form>
+    </header>
+
+    <main>
+        <div class="ui-wrap">
+            <div class="ui-silpo">
+                <div class="ui-finder">
+                    <h1 class="ui-display">Кошик Сільпо</h1>
                 </div>
-            }
-            else
-            {
-                <div class="silpo-card">
-                    @if (_cart != null && _cart.BranchId != "" && _address == null)
-                    {
-                        <div>
-                            <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
-                            <p class="meta">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
-                        </div>
-                        <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="ChangeSlotAsync" />
-                    }
-                    <div>
-                        <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
-                        @if (_cart is { Lines.Count: > 0 })
+                @if (_recipeNames != "")
+                {
+                    <p class="ui-muted">Рецепти: @_recipeNames</p>
+                }
+                @if (_error != "")
+                {
+                    <div class="ui-error" role="alert">@_error</div>
+                }
+                @if (_ticksFailed && _needs.Count > 0)
+                {
+                    <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено»: перевір, чого не треба купувати.</div>
+                }
+                @if (_busy != "")
+                {
+                    <p class="ui-muted" role="status">@_busy</p>
+                }
+
+                @if (_loaded && _userId == null)
+                {
+                    <section class="ui-silpo-block">
+                        <h2>Підключи свій акаунт Сільпо</h2>
+                        <p>Вхід відбувається на сторінці Сільпо: номер телефону й код з SMS. BuyAndCook не бачить ні номера, ні коду й отримує лише ключ доступу.</p>
+                        <p class="ui-muted">
+                            Застосунок прочитає твої адреси доставки, слоти, товари й кошик, а після твого підтвердження додасть товари в кошик.
+                            Замовлення й оплату він не робить. Відключити акаунт можна тут будь-коли.
+                            Перший запит після входу означає згоду з <a class="ui-silpo-terms" href="https://ai-factory.silpo.ua/terms" target="_blank" rel="noopener">умовами Сільпо</a>.
+                        </p>
+                        <a class="ui-btn ui-btn-lime" href="/silpo/connect">Увійти в Сільпо</a>
+                    </section>
+                }
+                else if (_loaded && _needs.Count == 0)
+                {
+                    <section class="ui-silpo-block">
+                        <h2>Спершу обери рецепт</h2>
+                        <p>Повернись до рецептів, додай хоча б один у план і знову натисни «Сформувати кошик».</p>
+                        <a class="ui-btn ui-btn-lime" href="/">До рецептів</a>
+                    </section>
+                }
+                else if (_loaded)
+                {
+                    <section class="ui-silpo-block">
+                        <h2>Доставка</h2>
+                        @if (_cart is { IsReady: true } && !_editingDelivery)
                         {
-                            <p class="meta">Інша адреса може означати інший магазин: частини товарів, які вже в кошику, там може не бути.</p>
-                        }
-                    </div>
-                    @foreach (var address in _addresses)
-                    {
-                        <div class="silpo-suggestion">
-                            <span>@address.Text</span>
-                            <button class="btn outline" disabled="@IsBusy" @onclick="() => PickAddressAsync(address)">Обрати</button>
-                        </div>
-                    }
-                    <form class="silpo-form" @onsubmit="SearchAddressAsync">
-                        <label class="silpo-field">Адреса з номером будинку
-                            <input class="input" @bind="_addressText" placeholder="Київ, вулиця Хрещатик, 1" />
-                        </label>
-                        <button class="btn outline" disabled="@IsBusy">Знайти</button>
-                    </form>
-                    @if (_address != null)
-                    {
-                        <div class="silpo-selection">
-                            <strong>@_address.Text</strong>
-                            <div class="silpo-share-actions">
-                                @foreach (var option in _options)
+                            <div class="ui-silpo-block ui-silpo-panel" data-testid="silpo-delivery">
+                                <div><strong>@DeliveryName(_cart.DeliveryType)</strong>: @_cart.AddressText</div>
+                                <div>@FormatSlot(_cart.Slot!)</div>
+                                @if (_cart.Lines.Count > 0)
                                 {
-                                    <button class="btn @(option == _option ? "primary" : "outline")" disabled="@IsBusy" @onclick="() => PickOptionAsync(option)">@DeliveryName(option.Type)</button>
+                                    <div class="ui-muted">У кошику вже є товарів: @_cart.Lines.Count. Вони залишаться.</div>
+                                }
+                                <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy" @onclick="StartEditingAsync">Змінити</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="ui-silpo-block">
+                                @if (_cart != null && _cart.BranchId != "" && _address == null)
+                                {
+                                    <div>
+                                        <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
+                                        <p class="ui-muted">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
+                                    </div>
+                                    <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="ChangeSlotAsync" />
+                                }
+                                <div>
+                                    <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
+                                    @if (_cart is { Lines.Count: > 0 })
+                                    {
+                                        <p class="ui-muted">Інша адреса може означати інший магазин: частини товарів, які вже в кошику, там може не бути.</p>
+                                    }
+                                </div>
+                                @foreach (var address in _addresses)
+                                {
+                                    <div class="ui-silpo-choice">
+                                        <span>@address.Text</span>
+                                        <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy" @onclick="() => PickAddressAsync(address)">Обрати</button>
+                                    </div>
+                                }
+                                <form class="ui-silpo-form" @onsubmit="SearchAddressAsync">
+                                    <label class="ui-label">Адреса з номером будинку
+                                        <input class="ui-input" @bind="_addressText" placeholder="Київ, вулиця Хрещатик, 1" />
+                                    </label>
+                                    <button class="ui-btn ui-btn-outline" disabled="@IsBusy">Знайти</button>
+                                </form>
+                                @if (_address != null)
+                                {
+                                    <div class="ui-silpo-block">
+                                        <strong>@_address.Text</strong>
+                                        <div class="ui-actions">
+                                            @foreach (var option in _options)
+                                            {
+                                                <button class="ui-btn ui-btn-small @(option == _option ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(option == _option ? "true" : "false")" disabled="@IsBusy" @onclick="() => PickOptionAsync(option)">@DeliveryName(option.Type)</button>
+                                            }
+                                        </div>
+                                        @if (_option?.Type == "SelfPickup")
+                                        {
+                                            <p class="ui-muted">Найближчі магазини:</p>
+                                            @foreach (var branch in _branches)
+                                            {
+                                                <div class="ui-silpo-choice">
+                                                    <span>@branch.City, @branch.Address</span>
+                                                    <button class="ui-btn ui-btn-small @(branch == _pickup ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(branch == _pickup ? "true" : "false")" disabled="@IsBusy" @onclick="() => PickBranchAsync(branch)">Обрати магазин</button>
+                                                </div>
+                                            }
+                                        }
+                                        @if (_option != null && (_option.Type != "SelfPickup" || _pickup != null))
+                                        {
+                                            <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="SaveDeliveryAsync" />
+                                        }
+                                    </div>
+                                }
+                                @if (_cart is { IsReady: true })
+                                {
+                                    <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy" @onclick="() => _editingDelivery = false">Скасувати</button>
                                 }
                             </div>
-                            @if (_option?.Type == "SelfPickup")
-                            {
-                                <p class="meta">Найближчі магазини:</p>
-                                @foreach (var branch in _branches)
-                                {
-                                    <div class="silpo-suggestion">
-                                        <span>@branch.City, @branch.Address</span>
-                                        <button class="btn @(branch == _pickup ? "primary" : "outline")" disabled="@IsBusy" @onclick="() => PickBranchAsync(branch)">Обрати магазин</button>
-                                    </div>
-                                }
-                            }
-                            @if (_option != null && (_option.Type != "SelfPickup" || _pickup != null))
-                            {
-                                <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="SaveDeliveryAsync" />
-                            }
-                        </div>
-                    }
-                    @if (_cart is { IsReady: true })
-                    {
-                        <div class="silpo-actions"><button class="btn outline" disabled="@IsBusy" @onclick="() => _editingDelivery = false">Скасувати</button></div>
-                    }
-                </div>
-            }
-        </section>
+                        }
+                    </section>
 
-        @if (_result != null)
-        {
-            <section class="silpo-card" data-testid="silpo-result" role="status">
-                <h2>@(_result.Failed.Count == 0 ? "Готово" : "Додано не все")</h2>
-                <p>Додано в кошик позицій: @_result.Added.</p>
-                @if (_result.AlreadyInCart.Count > 0)
-                {
-                    <p>Уже були в кошику, кількість не змінено: @string.Join(", ", _result.AlreadyInCart).</p>
-                }
-                @if (_result.Failed.Count > 0)
-                {
-                    <p>Не підтвердилися в кошику: @string.Join(", ", _result.Failed). Перевір їх у Сільпо.</p>
-                }
-                @if (_result.Cart is { MinimumOrder: { } minimum, Total: { } total } && minimum > total)
-                {
-                    <p>У кошику товарів на @Money(total), а Сільпо приймає замовлення від @Money(minimum). Додай ще щось на @Money(minimum - total): обери ще один рецепт або докинь товари в Сільпо.</p>
-                }
-                else if (_result.Cart.Problems.Count > 0)
-                {
-                    <p>Сільпо має зауваження до кошика, подробиці буде видно під час оформлення.</p>
-                }
-                <p class="meta">Перевір кошик, оформи й оплати замовлення на сайті Сільпо.</p>
-                <div class="silpo-actions"><a class="btn primary silpo-button-link" href="@(_result.Cart.CheckoutUrl ?? "https://silpo.ua/basket")" target="_blank" rel="noopener">Відкрити кошик у Сільпо</a></div>
-            </section>
-        }
-        else if (_rows.Count > 0 && !_editingDelivery)
-        {
-            <section class="section">
-                <h2>Товари за рецептом</h2>
-                @if (_needs.All(need => need.Bought))
-                {
-                    <p>Усе зі списку вже куплено.</p>
-                }
-                <div class="silpo-product-list">
-                    @foreach (var row in _rows)
+                    @if (_result != null)
                     {
-                        <article class="silpo-card silpo-row" data-testid="silpo-row" @key="row">
-                            <label class="silpo-row-head">
-                                <input type="checkbox" @bind="row.Include" disabled="@(row.Choice == null)" />
-                                <strong>@row.Need.Name</strong>
-                                <span class="meta">за рецептом @row.Need.AmountText@(row.Need.Bought ? " · уже куплено" : row.Need.Rule.Pantry ? " · мабуть, є вдома" : "")</span>
-                            </label>
-                            @if (row.Choice is { } choice)
+                        <section class="ui-silpo-block ui-silpo-panel" data-testid="silpo-result" role="status">
+                            <h2>@(_result.Failed.Count == 0 ? "Готово" : "Додано не все")</h2>
+                            <p>Додано в кошик позицій: @_result.Added.</p>
+                            @if (_result.AlreadyInCart.Count > 0)
                             {
-                                <div class="silpo-row-choice">
-                                    <select class="input" aria-label="@($"Товар: {row.Need.Name}")" value="@row.Index" @onchange="e => row.Pick(int.Parse((string)e.Value!))">
-                                        @for (var i = 0; i < row.Choices.Count; i++)
+                                <p>Уже були в кошику, кількість не змінено: @string.Join(", ", _result.AlreadyInCart).</p>
+                            }
+                            @if (_result.Failed.Count > 0)
+                            {
+                                <p>Не підтвердилися в кошику: @string.Join(", ", _result.Failed). Перевір їх у Сільпо.</p>
+                            }
+                            @if (_result.Cart is { MinimumOrder: { } minimum, Total: { } total } && minimum > total)
+                            {
+                                <p>У кошику товарів на @Money(total), а Сільпо приймає замовлення від @Money(minimum). Додай ще щось на @Money(minimum - total): обери ще один рецепт або докинь товари в Сільпо.</p>
+                            }
+                            else if (_result.Cart.Problems.Count > 0)
+                            {
+                                <p>Сільпо має зауваження до кошика, подробиці буде видно під час оформлення.</p>
+                            }
+                            <p class="ui-muted">Перевір кошик, оформи й оплати замовлення на сайті Сільпо.</p>
+                            <a class="ui-btn ui-btn-lime" href="@(_result.Cart.CheckoutUrl ?? "https://silpo.ua/basket")" target="_blank" rel="noopener">Відкрити кошик у Сільпо</a>
+                        </section>
+                    }
+                    else if (_rows.Count > 0 && !_editingDelivery)
+                    {
+                        <section class="ui-silpo-block">
+                            <h2>Товари за рецептом</h2>
+                            @if (_needs.All(need => need.Bought))
+                            {
+                                <p>Усе зі списку вже куплено.</p>
+                            }
+                            <div>
+                                @foreach (var row in _rows)
+                                {
+                                    <article class="ui-silpo-row" data-testid="silpo-row" @key="row">
+                                        <div class="ui-silpo-head">
+                                            <label class="ui-tick silpo-row-head">
+                                                <input type="checkbox" @bind="row.Include" disabled="@(row.Choice == null)" />
+                                                <span>
+                                                    <strong>@row.Need.Name</strong>
+                                                    <span class="ui-muted">за рецептом @row.Need.AmountText@(row.Need.Bought ? " · уже куплено" : row.Need.Rule.Pantry ? " · мабуть, є вдома" : "")</span>
+                                                </span>
+                                            </label>
+                                            @if (row.Choice is { } priced)
+                                            {
+                                                <strong class="ui-silpo-price">@Money(row.Quantity * priced.Product.Price)</strong>
+                                            }
+                                        </div>
+                                        @if (row.Choice is { } choice)
                                         {
-                                            <option value="@i">@row.Choices[i].Product.Name@(row.Choices[i].Product.Weighted ? "" : $", {row.Choices[i].Product.PackSize}") · @Money(row.Choices[i].Product.Price)@(row.Choices[i].Product.Weighted ? "/кг" : "")</option>
+                                            <select class="ui-input" aria-label="@($"Товар: {row.Need.Name}")" value="@row.Index" @onchange="e => row.Pick(int.Parse((string)e.Value!))">
+                                                @for (var i = 0; i < row.Choices.Count; i++)
+                                                {
+                                                    <option value="@i">@row.Choices[i].Product.Name@(row.Choices[i].Product.Weighted ? "" : $", {row.Choices[i].Product.PackSize}") · @Money(row.Choices[i].Product.Price)@(row.Choices[i].Product.Weighted ? "/кг" : "")</option>
+                                                }
+                                            </select>
+                                            <div class="ui-stepper">
+                                                <button class="ui-icon-btn" aria-label="@($"Менше: {row.Need.Name}")" disabled="@(row.Quantity <= row.Step)" @onclick="() => row.Quantity -= row.Step">−</button>
+                                                <span>@row.Quantity.ToString("0.###", Ukrainian) @(choice.Product.Weighted ? "кг" : "шт")</span>
+                                                <button class="ui-icon-btn" aria-label="@($"Більше: {row.Need.Name}")" disabled="@(row.Quantity + row.Step > choice.Product.Stock)" @onclick="() => row.Quantity += row.Step">+</button>
+                                            </div>
                                         }
-                                    </select>
-                                    <div class="silpo-quantity">
-                                        <button class="btn outline" aria-label="@($"Менше: {row.Need.Name}")" disabled="@(row.Quantity <= row.Step)" @onclick="() => row.Quantity -= row.Step">−</button>
-                                        <span>@row.Quantity.ToString("0.###", Ukrainian) @(choice.Product.Weighted ? "кг" : "шт")</span>
-                                        <button class="btn outline" aria-label="@($"Більше: {row.Need.Name}")" disabled="@(row.Quantity + row.Step > choice.Product.Stock)" @onclick="() => row.Quantity += row.Step">+</button>
-                                        <strong>@Money(row.Quantity * choice.Product.Price)</strong>
-                                    </div>
+                                        <details>
+                                            <summary>Шукати інакше</summary>
+                                            <form class="ui-silpo-form" @onsubmit="() => SearchRowAsync(row)">
+                                                <input class="ui-input" aria-label="@($"Пошук: {row.Need.Name}")" @bind="row.Query" />
+                                                <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy">Шукати</button>
+                                            </form>
+                                        </details>
+                                        @if (row.Choice is { } chosen)
+                                        {
+                                            @if (chosen.SubstituteName != null)
+                                            {
+                                                <p><strong>Заміна:</strong> у цьому магазині немає «@row.Need.Name», пропонуємо «@chosen.SubstituteName».</p>
+                                            }
+                                            @if (chosen.QuantityIsGuess)
+                                            {
+                                                <p class="ui-muted">Не вдалося порівняти упаковку з рецептом, перевір кількість.</p>
+                                            }
+                                            @if (InCart(chosen) is { } line)
+                                            {
+                                                @if (!row.Include)
+                                                {
+                                                    <p class="ui-muted">Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian).</p>
+                                                }
+                                                else if (Shortfall(chosen) is > 0 and var missing)
+                                                {
+                                                    <p>Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). <strong>Бракує @missing.ToString("0.###", Ukrainian) @(chosen.Product.Weighted ? "кг" : "шт"), додамо.</strong></p>
+                                                }
+                                                else
+                                                {
+                                                    <label class="ui-tick"><input type="checkbox" @bind="row.IncreaseExisting" /> Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). Додати ще?</label>
+                                                }
+                                            }
+                                        }
+                                        else
+                                        {
+                                            <p>Відповідного товару не знайдено. Спробуй інші слова.</p>
+                                        }
+                                    </article>
+                                }
+                            </div>
+                            <div class="ui-silpo-block ui-silpo-panel">
+                                <div>
+                                    <h3>Разом приблизно @Money(Additions.Sum(item => item.Quantity * item.Product.Price))</h3>
+                                    <p class="ui-muted">Позицій: @Additions.Count. Доставка й знижки рахуються в Сільпо.</p>
                                 </div>
-                                @if (choice.SubstituteName != null)
+                                @if (OverStock.Count > 0)
                                 {
-                                    <p><strong>Заміна:</strong> у цьому магазині немає «@row.Need.Name», пропонуємо «@choice.SubstituteName».</p>
+                                    <p class="ui-error" role="alert">У магазині стільки немає: @string.Join(", ", OverStock). Зменш кількість.</p>
                                 }
-                                @if (choice.QuantityIsGuess)
-                                {
-                                    <p class="meta">Не вдалося порівняти упаковку з рецептом, перевір кількість.</p>
-                                }
-                                @if (InCart(choice) is { } line)
-                                {
-                                    @if (!row.Include)
-                                    {
-                                        <p class="meta">Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian).</p>
-                                    }
-                                    else if (Shortfall(choice) is > 0 and var missing)
-                                    {
-                                        <p>Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). <strong>Бракує @missing.ToString("0.###", Ukrainian) @(choice.Product.Weighted ? "кг" : "шт"), додамо.</strong></p>
-                                    }
-                                    else
-                                    {
-                                        <label><input type="checkbox" @bind="row.IncreaseExisting" /> Уже в кошику: @line.Quantity.ToString("0.###", Ukrainian). Додати ще?</label>
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                <p>Відповідного товару не знайдено. Спробуй інші слова.</p>
-                            }
-                            <details>
-                                <summary>Шукати інакше</summary>
-                                <form class="silpo-form" @onsubmit="() => SearchRowAsync(row)">
-                                    <input class="input silpo-search" aria-label="@($"Пошук: {row.Need.Name}")" @bind="row.Query" />
-                                    <button class="btn outline" disabled="@IsBusy">Шукати</button>
-                                </form>
-                            </details>
-                        </article>
+                                <button class="ui-btn ui-btn-lime" disabled="@(IsBusy || Additions.Count == 0 || OverStock.Count > 0)" @onclick="AddToCartAsync">Додати в кошик</button>
+                            </div>
+                        </section>
                     }
-                </div>
-                <div class="silpo">
-                    <div>
-                        <h3>Разом приблизно @Money(Additions.Sum(item => item.Quantity * item.Product.Price))</h3>
-                        <p class="meta">Позицій: @Additions.Count. Доставка й знижки рахуються в Сільпо.</p>
-                    </div>
-                    @if (OverStock.Count > 0)
-                    {
-                        <p role="alert">У магазині стільки немає: @string.Join(", ", OverStock). Зменш кількість.</p>
-                    }
-                    <button class="btn primary" disabled="@(IsBusy || Additions.Count == 0 || OverStock.Count > 0)" @onclick="AddToCartAsync">Додати в кошик</button>
-                </div>
-            </section>
-        }
-    }
+                }
 
-    @if (_userId != null)
-    {
-        <form method="post" action="/silpo/disconnect" class="silpo-disconnect" data-enhance="false">
-            <AntiforgeryToken />
-            <button class="btn outline">Відключити акаунт Сільпо</button>
-        </form>
-    }
+                @if (_userId != null)
+                {
+                    <form method="post" action="/silpo/disconnect" class="ui-silpo-block" data-enhance="false">
+                        <AntiforgeryToken />
+                        <button class="ui-btn ui-btn-outline ui-btn-small">Відключити акаунт Сільпо</button>
+                    </form>
+                }
+            </div>
+
+            <HelpFooter />
+        </div>
+    </main>
+
+    <nav class="ui-tabbar" aria-label="Розділи">
+        <a href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM9 3v4M15 3v4" /></svg>
+            Рецепти
+        </a>
+        <a href="/calendar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5ZM5 10h14M9 3v4M15 3v4" /></svg>
+            Календар
+        </a>
+        <a href="/?list=1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
+            Список
+        </a>
+        <a href="/saved">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+            Збережені
+        </a>
+    </nav>
 </div>
 
 @code {

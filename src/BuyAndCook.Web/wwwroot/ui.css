@@ -248,6 +248,48 @@ details.ui-sources { display: block; }
 .ui-help p { margin: 0; }
 .ui-footer { display: flex; justify-content: center; align-self: stretch; margin-top: 40px; }
 
+/* Silpo cart: one column, the products are compact rows split by lines. */
+.ui .ui-silpo { max-width: 720px; }
+.ui-silpo p { margin: 0; }
+.ui .ui-silpo > * { margin-top: 12px; }
+.ui .ui-silpo .ui-finder { margin: 0; padding-top: 16px; }
+.ui .ui-silpo > section, .ui .ui-silpo > form { margin-top: 24px; }
+.ui-silpo-block { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.ui-silpo-block > div, .ui-silpo-block > section, .ui-silpo-block > .ui-silpo-form { align-self: stretch; }
+.ui-silpo-block > .ui-actions, .ui-actions > .ui-btn { max-width: 100%; }
+.ui-silpo-panel { padding: 16px; border-radius: 24px; background: var(--sage); }
+.ui-silpo-panel[data-testid="silpo-delivery"] { gap: 4px; }
+.ui-silpo-panel .ui-btn-outline:hover { background: var(--cream); }
+.ui .ui-silpo h2, .ui .ui-silpo h3 { margin: 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui .ui-silpo h3 { font-size: 20px; }
+.ui .ui-silpo .ui-btn:disabled, .ui .ui-silpo .ui-icon-btn:disabled { opacity: .5; }
+/* Padding on an inline link enlarges its target without moving the lines. */
+.ui-silpo-terms { padding: 14px 0; color: var(--forest); font-weight: 600; text-underline-offset: 4px; }
+.ui-silpo-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); }
+.ui-silpo-choice span { min-width: 0; overflow-wrap: anywhere; }
+.ui-silpo-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.ui-silpo-form > .ui-label, .ui-silpo-form > .ui-input { flex: 1 1 200px; }
+.ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; color: var(--ink); }
+.ui-silpo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0 4px; border-bottom: 1px solid rgba(14, 21, 14, .12); overflow-wrap: anywhere; }
+.ui-silpo-row > * { flex: 0 0 100%; min-width: 0; }
+.ui .ui-silpo-row > select.ui-input { min-height: 44px; padding: 0 8px; }
+.ui-silpo-head { display: flex; align-items: center; gap: 12px; }
+.ui-silpo-head .ui-tick { flex: 1; min-width: 0; }
+.ui-silpo-row .ui-tick { margin: 0; }
+.ui-silpo-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui-silpo-row > .ui-stepper { flex: none; }
+.ui-silpo-row > .ui-stepper > span { min-width: 56px; }
+.ui-silpo-row .ui-stepper .ui-icon-btn { font-size: 20px; }
+.ui-silpo-row > details { flex: none; margin-left: auto; font-size: 14px; }
+.ui-silpo-row > details[open] { flex: 0 0 100%; }
+.ui-silpo-row summary { min-height: 44px; line-height: 44px; color: var(--forest); cursor: pointer; }
+.ui-silpo-row details .ui-silpo-form { align-items: center; gap: 8px; padding-bottom: 8px; }
+.ui .ui-silpo-row details .ui-input { min-height: 44px; }
+@media (max-width: 699px) {
+    .ui .ui-silpo .ui-silpo-block > .ui-btn-lime { align-self: stretch; }
+    .ui .ui-silpo .ui-silpo-form > .ui-btn-lime { flex: 1 1 100%; }
+}
+
 @keyframes ui-from-right { from { transform: translateX(40px); opacity: 0; } }
 @keyframes ui-from-bottom { from { transform: translateY(40px); opacity: 0; } }
 
