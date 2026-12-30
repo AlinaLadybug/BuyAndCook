@@ -36,6 +36,10 @@ Curated weekly menus without dates, next to `recipes` in the same file; missing 
 ## API (JSON, `/api`)
 Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: Bearer <accessToken>`.
 
+A password reset (on the website) ends the account's tokens at once: routes that need sign-in, and `GET /api/recipes/{id}` with a token, answer 401, and `/api/auth/refresh` refuses the old refresh token. `/api/auth/forgotPassword` and `/api/auth/resetPassword` answer 404: a password is restored only on the website.
+
+Creating a two-factor key through `/api/auth/manage/2fa` changes the account's security stamp, so it ends the present tokens in the same way: sign in again.
+
 | Route | Auth | Request | Success |
 |---|---|---|---|
 | POST /api/auth/register | no | {email,password} | 200 |

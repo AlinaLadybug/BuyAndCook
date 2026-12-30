@@ -4,6 +4,7 @@ using BuyAndCook.Application.Services;
 using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 
 namespace BuyAndCook.Web.Api;
@@ -14,21 +15,49 @@ public static class ApiEndpoints
     public static void MapApi(this WebApplication app, bool useStub)
     {
         var api = app.MapGroup("/api").RequireCors(ApiSetup.Cors);
-        api.MapGroup("/auth").RequireRateLimiting(ApiSetup.AuthLimit).MapIdentityApi<IdentityUser>();
+        api.MapGroup("/auth").RequireRateLimiting(ApiSetup.AuthLimit)
+            .AddEndpointFilter(async (context, next) =>
+            {
+                // Identity's signed-in routes (manage/*) take a token whose stamp a password reset has changed.
+                if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>() == null)
+                {
+                    return await next(context);
+                }
 
-        api.MapGet("/recipes", async (HttpContext context, RecipeLibrary library, UserManager<IdentityUser> users) =>
+                var signIn = context.HttpContext.RequestServices.GetRequiredService<SignInManager<IdentityUser>>();
+                return await signIn.ValidateSecurityStampAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
+            })
+            .MapIdentityApi<IdentityUser>()
+            // The password is restored only on the website: these would take the code of its letter past its
+            // clean-up, and even with the feature off.
+            .Add(endpoint =>
+            {
+                if (((RouteEndpointBuilder)endpoint).RoutePattern.RawText is { } route
+                    && (route.EndsWith("/forgotPassword") || route.EndsWith("/resetPassword")))
+                {
+                    endpoint.RequestDelegate = context =>
+                    {
+                        context.Response.StatusCode = StatusCodes.Status404NotFound;
+                        return Task.CompletedTask;
+                    };
+                }
+            });
+
+        api.MapGet("/recipes", async (HttpContext context, RecipeLibrary library, UserManager<IdentityUser> users,
+            SignInManager<IdentityUser> signIn) =>
         {
-            var (user, rejected) = await VisitorAsync(context, users);
+            var (user, rejected) = await VisitorAsync(context, users, signIn);
             return rejected
                 ? Results.Unauthorized()
                 : Results.Ok((await library.GetAsync(user?.Id))
                     .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count, recipe.IsOwn }));
         });
 
-        api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes, UserStore store, UserManager<IdentityUser> users) =>
+        api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes, UserStore store, UserManager<IdentityUser> users,
+            SignInManager<IdentityUser> signIn) =>
         {
             // Who asks comes first: an own recipe is there for its owner only.
-            var (user, rejected) = await VisitorAsync(context, users);
+            var (user, rejected) = await VisitorAsync(context, users, signIn);
             if (rejected)
             {
                 return Results.Unauthorized();
@@ -57,11 +86,11 @@ public static class ApiEndpoints
         });
 
         var signedIn = api.MapGroup("").RequireAuthorization();
-        // A bearer token outlives a deleted account by up to an hour.
+        // A bearer token outlives a deleted account or a password reset by up to an hour.
         signedIn.AddEndpointFilter(async (context, next) =>
         {
-            var users = context.HttpContext.RequestServices.GetRequiredService<UserManager<IdentityUser>>();
-            return await users.GetUserAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
+            var signIn = context.HttpContext.RequestServices.GetRequiredService<SignInManager<IdentityUser>>();
+            return await signIn.ValidateSecurityStampAsync(context.HttpContext.User) == null ? Results.Unauthorized() : await next(context);
         });
 
         signedIn.MapDelete("/account", async (HttpContext context, UserManager<IdentityUser> users, SilpoOAuth oauth, SilpoTokenStore tokens) =>
@@ -295,13 +324,15 @@ public static class ApiEndpoints
     }
 
     // The signed-in person of a public route, if any. Rejected: a token that must not pass as a guest.
-    private static async Task<(IdentityUser? User, bool Rejected)> VisitorAsync(HttpContext context, UserManager<IdentityUser> users)
+    private static async Task<(IdentityUser? User, bool Rejected)> VisitorAsync(HttpContext context, UserManager<IdentityUser> users,
+        SignInManager<IdentityUser> signIn)
     {
         // Under /api the default scheme reads only the bearer token, so the website cookie is asked for by name.
         if (context.Request.Headers.Authorization.Count > 0)
         {
-            // Even beside a cookie: the app refreshes on 401. A bearer token outlives a deleted account by up to an hour.
-            var bearer = await users.GetUserAsync(context.User);
+            // Even beside a cookie: the app refreshes on 401. A bearer token outlives a deleted account or a password
+            // reset by up to an hour.
+            var bearer = await signIn.ValidateSecurityStampAsync(context.User);
             return (bearer, bearer == null);
         }
 

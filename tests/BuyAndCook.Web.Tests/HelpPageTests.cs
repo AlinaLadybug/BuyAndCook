@@ -20,6 +20,9 @@ public sealed class HelpPageTests : IDisposable
         builder.UseEnvironment("Development");
         builder.UseSetting("Database:Path", _path);
         builder.UseSetting("SilpoMcp:UseStub", "true");
+        // Password reset is off here; the developer's own secrets must not turn it on.
+        builder.UseSetting("Email:BrevoApiKey", "");
+        builder.UseSetting("Email:UseStub", "false");
     });
 
     public void Dispose()

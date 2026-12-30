@@ -8,6 +8,7 @@
 @using Microsoft.AspNetCore.Identity
 @inject SignInManager<IdentityUser> SignIn
 @inject IRecipeProvider Recipes
+@inject PasswordResetSettings Reset
 @inject ILogger<Login> Logger
 
 <PageTitle>Вхід</PageTitle>
@@ -29,6 +30,14 @@
             <p>Після входу збережемо «@saved.Name».</p>
         }
         <a class="ui-link" href="@AccountEndpoints.GuestAddress(ReturnUrl)" target="_top">Переглянути рецепти без входу</a>
+        @if (ResetDone == "two-factor")
+        {
+            <p role="status">Пароль змінено. Але для акаунта ввімкнено двофакторний вхід, а на сайті такого кроку поки що немає, тому увійти тут не вийде.</p>
+        }
+        else if (ResetDone != null)
+        {
+            <p role="status">Пароль змінено. Увійди з новим паролем.</p>
+        }
         @if (errorForm == null)
         {
             @Alert
@@ -60,6 +69,10 @@
                     }
                     <button class="ui-btn ui-btn-lime">@button</button>
                 </form>
+                @if (!register && Reset.Enabled)
+                {
+                    <a class="ui-link ui-auth-help" href="/forgot-password" target="_top">Не пам'ятаєш пароль?</a>
+                }
                 @if (!register)
                 {
                     @* A full load, so the browser goes to the section and Back returns to this address with the guest's action. *@
@@ -101,6 +114,7 @@
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
     [SupplyParameterFromQuery] private string? Add { get; set; }
     [SupplyParameterFromQuery] private string? Save { get; set; }
+    [SupplyParameterFromQuery(Name = "reset")] private string? ResetDone { get; set; }
 
     [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
 
