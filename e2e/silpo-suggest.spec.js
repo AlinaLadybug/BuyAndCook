@@ -169,6 +169,21 @@ test('shown addresses stay while a continued query is slow', async ({ page }) =>
   expect(await address.isVisible()).toBe(true); // no retry: it must not have vanished
 });
 
+test('an address made active during a slow answer is the one that gets chosen', async ({ page }) => {
+  await openEditor(page);
+  await field(page).fill('Київ, Тестова');
+  await expect(option(page, 'Київ, вулиця Тестова')).toBeVisible();
+  await field(page).fill('Київ, Тестова Нава дуже довго'); // answered late, with another street
+  await page.waitForTimeout(700); // past the 400 ms delay, before the answer
+  await field(page).press('ArrowDown');
+  const active = page.getByRole('option', { selected: true });
+  await expect(active).toHaveText('Київ, вулиця Тестова');
+  await page.waitForTimeout(1800); // the answer arrives
+  await expect(active).toHaveText('Київ, вулиця Тестова');
+  await field(page).press('Enter');
+  await expect(field(page)).toHaveValue('Київ, вулиця Тестова, ');
+});
+
 test('a slow older answer does not replace a newer one or come back after a search', async ({ page }) => {
   await openEditor(page);
   await field(page).fill('Нава дуже довго');
