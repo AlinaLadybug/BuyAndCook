@@ -37,11 +37,14 @@ test('refreshes once on 401 and retries', async () => {
 });
 
 test('a recipe is read with the token, refreshed on 401', async () => {
+  const sent: (string | undefined)[] = [];
   const s = setup((path, token) => {
     if (path === '/api/auth/refresh') return refreshed();
+    sent.push(token);
     return token === 'new' ? json(200, { steps: ['x'] }) : json(401);
   });
   assert.deepEqual((await s.client.recipe('a')).steps, ['x']);
+  assert.equal(sent[0], 'old');
   assert.deepEqual(s.calls, ['GET /api/recipes/a', 'POST /api/auth/refresh', 'GET /api/recipes/a']);
 });
 

@@ -121,6 +121,8 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, registered.StatusCode);
 
         Assert.True(await StepsAsync(client) > 0);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/recipes/plov-pork")).StatusCode);
     }
 
     [Fact]
@@ -154,6 +156,7 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/account")).StatusCode);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PutAsync("/api/plan/plov-pork", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/recipes/plov-pork")).StatusCode);
         var refresh = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = tokens.GetProperty("refreshToken").GetString() });
         Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
     }
