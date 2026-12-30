@@ -7,38 +7,107 @@ namespace BuyAndCook.Application.Services
 {
     public class ShoppingListGenerator
     {
-        public List<Ingredient> GenerateShoppingList(IEnumerable<Recipe> recipes)
+        // The forms of one counted unit: for 1, for 2-4, for 5 and more, for a fraction.
+        private static readonly string[][] CountedUnits =
         {
-            var combinedIngredients = new Dictionary<string, Ingredient>();
+            new[] { "зубчик", "зубчики", "зубчиків", "зубчика" },
+            new[] { "щіпка", "щіпки", "щіпок", "щіпки" },
+            new[] { "пучок", "пучки", "пучків", "пучка" },
+            new[] { "банка", "банки", "банок", "банки" },
+        };
+
+        public List<Ingredient> GenerateShoppingList(IEnumerable<Recipe> recipes) =>
+            GenerateWithSources(recipes).Select(line => line.Item).ToList();
+
+        /// <summary>The shopping list, each line with the recipes it is for. The recipes are not changed.</summary>
+        public List<(Ingredient Item, List<Recipe> Recipes)> GenerateWithSources(IEnumerable<Recipe> recipes)
+        {
+            var lines = new Dictionary<(string Name, string Unit), Line>();
 
             foreach (var recipe in recipes)
             {
                 foreach (var ingredient in recipe.Ingredients)
                 {
-                    var name = ingredient.Name ?? string.Empty;
-                    var unit = ingredient.Unit ?? string.Empty;
-                    var key = $"{name.ToLowerInvariant()}_{unit.ToLowerInvariant()}";
-                    
-                    if (combinedIngredients.ContainsKey(key))
+                    var name = (ingredient.Name ?? string.Empty).Trim();
+                    var (unit, factor) = BaseUnit((ingredient.Unit ?? string.Empty).Trim());
+                    var key = (Normalize(name), Normalize(unit));
+                    if (!lines.TryGetValue(key, out var line))
                     {
-                        combinedIngredients[key].Quantity += ingredient.Quantity;
+                        lines[key] = line = new Line(name, unit);
                     }
-                    else
-                    {
-                        combinedIngredients[key] = new Ingredient(
-                            name,
-                            ingredient.Quantity,
-                            unit
-                        );
-                    }
+
+                    // Decimal: no floating-point noise in the sums.
+                    line.Quantity += (decimal)ingredient.Quantity * factor;
+                    line.Recipes.Add(recipe);
                 }
             }
 
             // An unknown amount (0) is covered by a known amount of the same ingredient.
-            var known = new HashSet<string>(
-                combinedIngredients.Values.Where(item => item.Quantity > 0).Select(item => item.Name),
-                StringComparer.OrdinalIgnoreCase);
-            return combinedIngredients.Values.Where(item => item.Quantity > 0 || !known.Contains(item.Name)).ToList();
+            var known = lines.Where(line => line.Value.Quantity > 0).ToLookup(line => line.Key.Name, line => line.Value);
+            foreach (var (key, line) in lines)
+            {
+                if (line.Quantity <= 0)
+                {
+                    foreach (var covering in known[key.Name])
+                    {
+                        covering.Recipes.UnionWith(line.Recipes);
+                    }
+                }
+            }
+
+            return lines
+                .Where(line => line.Value.Quantity > 0 || !known.Contains(line.Key.Name))
+                .Select(line => (line.Value.ToIngredient(), line.Value.Recipes.ToList()))
+                .ToList();
+        }
+
+        private static string Normalize(string text) =>
+            text.ToLowerInvariant().Replace('’', '\'').Replace('ʼ', '\'').Replace('‘', '\'').Replace('`', '\'');
+
+        // The unit the amounts are summed in, and how many of it one of the given unit is.
+        private static (string Unit, decimal Factor) BaseUnit(string unit)
+        {
+            var lower = unit.ToLowerInvariant();
+            return lower switch
+            {
+                "г" or "мл" => (lower, 1),
+                "кг" => ("г", 1000),
+                "л" => ("мл", 1000),
+                _ => (CountedUnits.FirstOrDefault(forms => forms.Contains(lower))?[0] ?? unit, 1)
+            };
+        }
+
+        private sealed class Line
+        {
+            private readonly string _name;
+            private readonly string _unit;
+
+            public Line(string name, string unit) => (_name, _unit) = (name, unit);
+
+            public decimal Quantity { get; set; }
+
+            // Recipes compare by reference: one recipe is named once, however often it uses the product.
+            public HashSet<Recipe> Recipes { get; } = new();
+
+            public Ingredient ToIngredient()
+            {
+                var (quantity, unit) = (Quantity, _unit);
+                if (quantity >= 1000 && unit is "г" or "мл")
+                {
+                    (quantity, unit) = (quantity / 1000, unit == "г" ? "кг" : "л");
+                }
+                else if (quantity > 0 && CountedUnits.FirstOrDefault(forms => forms[0] == unit) is { } forms)
+                {
+                    unit = forms[quantity % 1 != 0 ? 3 : (quantity % 10, quantity % 100) switch
+                    {
+                        (1, not 11) => 0,
+                        ( >= 2 and <= 4, < 12 or > 14) => 1,
+                        _ => 2
+                    }];
+                }
+
+                return new Ingredient(_name, (double)quantity, unit);
+            }
         }
 
         public string FormatShoppingList(List<Ingredient> ingredients)

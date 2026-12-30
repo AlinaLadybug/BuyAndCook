@@ -164,7 +164,7 @@ public static class IngredientNeeds
             "кг" or "л" => (quantity * 1000, false),
             "чл" => (quantity * 5, false),
             "стл" => (quantity * 15, false),
-            _ when unit.StartsWith("щіпк") => (quantity, false),
+            _ when unit.StartsWith("щіп") => (quantity, false),
             _ when unit == "шт" || unit.StartsWith("зубч") => rule.PieceGrams is { } grams
                 ? (quantity * grams, false)
                 : (quantity, true),

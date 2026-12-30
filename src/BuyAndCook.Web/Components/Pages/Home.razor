@@ -289,12 +289,19 @@
                             <div class="ui-error" role="alert">@_mealPlanError</div>
                         }
                         <h3>Інгредієнти</h3>
-                        <ul class="ui-rows">
-                            @foreach (var ingredient in active.Ingredients)
-                            {
-                                <li><span>@ingredient.Name</span><span>@Amount(ingredient)</span></li>
-                            }
-                        </ul>
+                        @if (active.Ingredients.Count == 0)
+                        {
+                            <p class="ui-muted">@NoIngredients</p>
+                        }
+                        else
+                        {
+                            <ul class="ui-rows">
+                                @foreach (var ingredient in active.Ingredients)
+                                {
+                                    <li><span>@ingredient.Name</span><span>@Amount(ingredient)</span></li>
+                                }
+                            </ul>
+                        }
                         <h3>Приготування</h3>
                         @if (active.Steps.Count == 0)
                         {
@@ -334,11 +341,12 @@
                     {
                         <div class="ui-error" role="alert">@_mealPlanError</div>
                     }
-                    @if (_selectedIds.Count == 0)
+                    @* A plan that did not load is unknown: neither empty nor complete. *@
+                    @if (!_planFailed && _selectedIds.Count == 0)
                     {
                         <p class="ui-muted">Додай страву, і ми складемо список.</p>
                     }
-                    else
+                    else if (!_planFailed)
                     {
                         <ul class="ui-dishes" data-testid="plan-dishes">
                             @foreach (var recipe in Chosen())
@@ -353,12 +361,35 @@
                             }
                         </ul>
                         <h3>Продукти</h3>
-                        <ul class="ui-rows" data-testid="shopping-list">
-                            @foreach (var item in _shoppingList)
-                            {
-                                <li><span>@item.Name</span><span>@Amount(item)</span></li>
-                            }
-                        </ul>
+                        @if (_shoppingList.Count == 0)
+                        {
+                            <p class="ui-muted">@NoIngredients</p>
+                        }
+                        else
+                        {
+                            <ul class="ui-rows" data-testid="shopping-list">
+                                @foreach (var (item, dishes) in _listLines)
+                                {
+                                    <li>
+                                        <div class="ui-product">
+                                            @item.Name
+                                            @if (dishes.Count > 3)
+                                            {
+                                                <details class="ui-sources">
+                                                    <summary>Для @Plural(dishes.Count, "страви", "страв", "страв")</summary>
+                                                    @DishLinks(dishes)
+                                                </details>
+                                            }
+                                            else
+                                            {
+                                                <div class="ui-sources">@DishLinks(dishes)</div>
+                                            }
+                                        </div>
+                                        <span>@Amount(item)</span>
+                                    </li>
+                                }
+                            </ul>
+                        }
                     }
 
                     @if (MetroApiSettings.Enabled)
@@ -427,7 +458,7 @@
                     }
                 </div>
             </div>
-            @if (_selectedIds.Count > 0)
+            @if (!_planFailed && _selectedIds.Count > 0)
             {
                 <div class="ui-panel-foot">
                     <button type="button" class="ui-btn ui-btn-lime" @onclick="@(() => NavigationManager.NavigateTo("/silpo"))">Зібрати кошик у Сільпо</button>
@@ -441,6 +472,7 @@
 @code {
     private const int PageSize = 24;
     private const string ListLoginUrl = "/login?returnUrl=%2F";
+    private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
     private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
 
     private sealed record Category(string Name, Func<Recipe, bool> Matches);
@@ -473,6 +505,7 @@
     private readonly HashSet<string> _saving = new();
     private bool _openList; // the "list" parameter of the address
     private List<Ingredient> _shoppingList = new();
+    private List<(Ingredient Item, List<Recipe> Recipes)> _listLines = new();
     private GroceryExport? _metroExport;
     private string _metroQueries = string.Empty;
     private bool _metroCartBusy;
@@ -896,13 +929,21 @@
         }
 
         var selectedRecipes = _recipes.Where(r => _selectedIds.Contains(r.Id)).ToList();
-        _shoppingList = ShoppingListGenerator.GenerateShoppingList(selectedRecipes);
+        _listLines = ShoppingListGenerator.GenerateWithSources(selectedRecipes);
+        _shoppingList = _listLines.Select(line => line.Item).ToList();
         _metroCart = null;
         _metroCartError = string.Empty;
         _metroCartStatus = string.Empty;
         _metroCartSkipped.Clear();
         UpdateMetroExport();
     }
+
+    private RenderFragment DishLinks(List<Recipe> dishes) => @<text>
+        @foreach (var dish in dishes)
+        {
+            <button type="button" class="ui-source" @key="dish.Id" @onclick="() => OpenRecipeAsync(dish)">@dish.Name</button>
+        }
+    </text>;
 
     // 0 means the amount is unknown: show only the unit.
     private static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
