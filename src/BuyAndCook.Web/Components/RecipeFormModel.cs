@@ -23,9 +23,16 @@ public sealed class RecipeFormModel
         public string Unit { get; set; } = ""; // empty: not chosen
         public string Other { get; set; } = "";
         public bool Unrecognised { get; set; } // a pasted line that stays whole
+        public Stored? Loaded { get; set; } // null: not from a stored recipe
 
         public bool IsEmpty() => string.IsNullOrWhiteSpace(Name) && string.IsNullOrWhiteSpace(Amount) && Unit.Length == 0;
     }
+
+    /// <summary>
+    /// The texts a stored ingredient filled its row with, and its amount and unit as stored. While the texts are
+    /// untouched the stored pair is saved: the form would round it or choose a unit of its own.
+    /// </summary>
+    public sealed record Stored(string Amount, string Unit, string Other, double Quantity, string StoredUnit);
 
     public sealed class Step
     {
@@ -47,6 +54,8 @@ public sealed class RecipeFormModel
     public RecipeCut? Imported { get; set; } // null: not filled from a page
     public string ImportedFrom { get; set; } = ""; // the site of that page
 
+    public string? Version { get; set; } // of the stored recipe the form started from; null: a new one
+
     // Sent with every save of this form, so that a repeated one does not add a second recipe.
     public string SubmissionId { get; set; } = NewSubmissionId();
 
@@ -54,6 +63,60 @@ public sealed class RecipeFormModel
 
     public bool IsEmpty() => string.IsNullOrWhiteSpace(Name + Paste + Servings + Hours + Minutes + SourceUrl + Author)
         && Ingredients.All(row => row.IsEmpty()) && Steps.All(step => string.IsNullOrWhiteSpace(step.Text));
+
+    /// <summary>The form of a stored own recipe.</summary>
+    public static RecipeFormModel Of(VersionedRecipe recipe)
+    {
+        var model = new RecipeFormModel
+        {
+            Name = recipe.Name, SourceUrl = recipe.SourceUrl ?? "", Author = recipe.Author ?? "",
+            Ingredients = [], Steps = [], LastId = 0, Version = recipe.Version
+        };
+        model.SetNumbers(recipe.Servings, recipe.TotalMinutes);
+        foreach (var ingredient in recipe.Ingredients)
+        {
+            var row = model.AddRow();
+            row.Name = ingredient.Name;
+            row.Amount = ingredient.Quantity > 0 ? ingredient.Quantity.ToString("0.###############", CultureInfo.GetCultureInfo("uk-UA")) : "";
+            var listed = ingredient.Unit.Length == 0 || Units.Contains(ingredient.Unit);
+            row.Unit = listed ? ingredient.Unit : OtherUnit;
+            row.Other = listed ? "" : ingredient.Unit;
+            row.Loaded = new(row.Amount, row.Unit, row.Other, ingredient.Quantity, ingredient.Unit);
+        }
+
+        foreach (var text in recipe.Steps)
+        {
+            model.AddStep().Text = text;
+        }
+
+        if (model.Ingredients.Count == 0)
+        {
+            model.AddRow();
+        }
+
+        if (model.Steps.Count == 0)
+        {
+            model.AddStep();
+        }
+
+        return model;
+    }
+
+    /// <summary>Takes everything from another form. The object stays: the page holds it too.</summary>
+    public void CopyFrom(RecipeFormModel other)
+    {
+        foreach (var property in typeof(RecipeFormModel).GetProperties().Where(property => property.CanWrite))
+        {
+            property.SetValue(this, property.GetValue(other));
+        }
+    }
+
+    private void SetNumbers(int? servings, int? totalMinutes)
+    {
+        Servings = servings?.ToString(CultureInfo.InvariantCulture) ?? "";
+        Hours = totalMinutes >= 60 ? (totalMinutes.Value / 60).ToString(CultureInfo.InvariantCulture) : "";
+        Minutes = totalMinutes % 60 > 0 ? (totalMinutes.Value % 60).ToString(CultureInfo.InvariantCulture) : "";
+    }
 
     public Row AddRow()
     {
@@ -127,9 +190,7 @@ public sealed class RecipeFormModel
         }
 
         Paste = "";
-        Servings = recipe.Servings?.ToString(CultureInfo.InvariantCulture) ?? "";
-        Hours = recipe.TotalMinutes >= 60 ? (recipe.TotalMinutes.Value / 60).ToString(CultureInfo.InvariantCulture) : "";
-        Minutes = recipe.TotalMinutes % 60 > 0 ? (recipe.TotalMinutes.Value % 60).ToString(CultureInfo.InvariantCulture) : "";
+        SetNumbers(recipe.Servings, recipe.TotalMinutes);
         SourceUrl = source.AbsoluteUri;
         Author = recipe.Author ?? "";
         Imported = recipe.Cut;
@@ -239,6 +300,12 @@ public sealed class RecipeFormModel
             else if (name.Length > UserStore.MaxNameLength)
             {
                 errors.Add((key + "name", $"Назва інгредієнта задовга: не більше {UserStore.MaxNameLength} знаків."));
+            }
+
+            if (row.Loaded is { } was && (was.Amount, was.Unit, was.Other) == (row.Amount, row.Unit, row.Other))
+            {
+                ingredients.Add(new Ingredient(name, was.Quantity, was.StoredUnit));
+                continue;
             }
 
             var amount = ParseAmount(row.Amount);

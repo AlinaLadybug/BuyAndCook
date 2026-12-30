@@ -1,5 +1,7 @@
+using System.Text.Json;
 using BuyAndCook.Web.Components;
 using BuyAndCook.Web.Data;
+using Microsoft.AspNetCore.Identity;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -136,6 +138,53 @@ public sealed class RecipeFormTests
         Assert.All(texts, text => Assert.Matches("[а-яіїєґ]", text));
         Assert.Equal("source", RecipeFormModel.FieldOf(OwnRecipeError.InvalidSourceUrl));
         Assert.Null(RecipeFormModel.FieldOf(OwnRecipeError.TooManyRecipes));
+    }
+
+    // What the API accepts and the form could not have typed: none of it may change by opening and saving.
+    [Fact]
+    public async Task A_stored_recipe_opened_and_saved_unchanged_stays_the_same()
+    {
+        using var database = new TestDatabase();
+        var store = new UserStore(database);
+        await using (var db = database.CreateDbContext())
+        {
+            db.Users.Add(new IdentityUser("a") { Id = "a" });
+            await db.SaveChangesAsync();
+        }
+
+        var draft = new OwnRecipeDraft("Суп",
+            [new("Олія", 1.0 / 3, "ст. л."), new("Сіль", 0, "г"), new("Яйце", 2, ""), new("Перець", 0, ""),
+             new("Кріп", 0, RecipeFormModel.ToTaste), new("Цукор", 1.5, RecipeFormModel.ToTaste), new("Дріжджі", 0.00001, "кг"),
+             new("Мука", 1000000, "жменя"), new("Вода", 2.25, "інша"), new("Сода", 0.5, "ч. л.")],
+            [new string('я', 2000), "Подай."], "https://example.com/a?b=c", "Галя", 4, 10080);
+        var id = (await store.AddOwnRecipeAsync("a", draft)).Id!;
+        var stored = (await store.GetOwnRecipeAsync("a", id))!;
+
+        var model = RecipeFormModel.Of(stored);
+        Assert.Equal(("168", ""), (model.Hours, model.Minutes));
+        Assert.Equal(RecipeFormModel.OtherUnit, model.Ingredients[7].Unit);
+        Assert.Equal("жменя", model.Ingredients[7].Other);
+        // Through the browser's storage too.
+        var kept = JsonSerializer.Deserialize<RecipeFormModel>(JsonSerializer.Serialize(model))!;
+        var (again, errors) = kept.Check();
+
+        Assert.Empty(errors);
+        Assert.Equal(stored.Version, kept.Version);
+        Assert.Equal(OwnRecipeUpdate.Saved, (await store.UpdateOwnRecipeAsync("a", id, again!, "another")).Outcome);
+        Assert.Equal(stored.Version, (await store.GetOwnRecipeAsync("a", id))!.Version);
+    }
+
+    [Fact]
+    public void An_edited_amount_or_unit_replaces_the_stored_one()
+    {
+        var model = RecipeFormModel.Of(new VersionedRecipe
+        {
+            Name = "Суп", Version = "v", Ingredients = [new("Сіль", 0, "г"), new("Олія", 1.23456, "л")]
+        });
+        model.Ingredients[0].Unit = "кг";
+        model.Ingredients[1].Amount = "2";
+
+        Assert.Equal([(0d, "за смаком"), (2d, "л")], model.Check().Draft!.Ingredients!.Select(item => (item!.Quantity, item.Unit)));
     }
 
     [Fact]
