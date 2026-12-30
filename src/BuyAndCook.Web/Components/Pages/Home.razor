@@ -358,7 +358,7 @@
                                     <li @key="recipe.Id">
                                         <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
                                         <span>@recipe.Name</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="() => RemoveDishAsync(recipe.Id)">
+                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="press => RemoveDishAsync(recipe.Id, press)">
                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                                         </button>
                                     </li>
@@ -373,7 +373,7 @@
                                 {
                                     <li @key="day.Key">
                                         <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => _recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="() => RemoveDayAsync(day.Key)">
+                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="press => RemoveDayAsync(day.Key, press)">
                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                                         </button>
                                     </li>
@@ -492,7 +492,7 @@
 
 @code {
     private const int PageSize = 24;
-    private const string ListLoginUrl = "/login?returnUrl=%2F";
+    private const string ListLoginUrl = "/login?returnUrl=%2F%3Flist%3D1";
     private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
     private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
 
@@ -983,10 +983,10 @@
     }
 
     // A press in the list panel: the pressed button goes at once.
-    private async Task RemoveDishAsync(string id)
+    private async Task RemoveDishAsync(string id, MouseEventArgs press)
     {
-        // The second press of a double press would put the dish back.
-        if (!_selectedIds.Contains(id))
+        // The second click of a double click lands on the row that moved up, or puts this dish back.
+        if (press.Detail > 1 || !_selectedIds.Contains(id))
         {
             return;
         }
@@ -1052,9 +1052,10 @@
     }
 
     // The row goes only after the store has accepted the removal.
-    private async Task RemoveDayAsync(DateOnly date)
+    private async Task RemoveDayAsync(DateOnly date, MouseEventArgs press)
     {
-        if (!_removingDays.Add(date))
+        // The second click of a double click lands on the row that moved up.
+        if (press.Detail > 1 || !_removingDays.Add(date))
         {
             return;
         }

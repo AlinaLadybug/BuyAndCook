@@ -132,7 +132,7 @@
                                                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4" /></svg>
                                                             </button>
                                                             <button type="button" class="ui-icon-btn ui-remove" disabled="@(!_isInteractive)"
-                                                                    aria-label="@($"Прибрати: {about}")" @onclick="() => RemoveAsync(entry)">
+                                                                    aria-label="@($"Прибрати: {about}")" @onclick="press => RemoveAsync(entry, press)">
                                                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></svg>
                                                             </button>
                                                         </span>
@@ -557,8 +557,14 @@
         }
     }
 
-    private async Task RemoveAsync(CalendarEntry entry)
+    private async Task RemoveAsync(CalendarEntry entry, MouseEventArgs press)
     {
+        // The second click of a double click lands on the dish that moved up.
+        if (press.Detail > 1)
+        {
+            return;
+        }
+
         if (await ChangeAsync(entry, () => UserData.RemoveCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId), "Не вдалося прибрати страву."))
         {
             _entries?.RemoveAll(other => SameDish(other, entry));
