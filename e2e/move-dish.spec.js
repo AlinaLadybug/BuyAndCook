@@ -6,6 +6,8 @@ const plov = recipes.find((recipe) => recipe.id === 'plov-pork');
 const week = '/calendar?week=2026-12-30';
 const wednesdayLunch = 'обід, середа 30 грудня';
 const fridayDinner = 'вечеря, пʼятниця 1 січня';
+// The status names the year only when it is not the current one in Kyiv.
+const in2027 = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Kyiv', year: 'numeric' }).format(new Date()) === '2027' ? '' : ' 2027';
 
 const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
 // The apostrophe in "пʼятниця" comes from the culture data of the server.
@@ -58,6 +60,13 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await expect(save).toBeDisabled();
   await expectUiRules(page);
   // Day and month are equal, so the order of the field's parts does not matter.
+  // A two-digit year is year 27, which is not offered.
+  await date.focus();
+  await page.keyboard.type('010127');
+  await expect(date).toHaveValue('0027-01-01');
+  await expect(save).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await moveButton(page, wednesdayLunch).press('Enter');
   await date.focus();
   await page.keyboard.type('01012027');
   await expect(date).toHaveValue('2027-01-01');
@@ -68,7 +77,7 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await save.focus();
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
-  await expect(moved(page)).toHaveText(new RegExp(`^${plov.name} перенесено: вечеря, п.ятниця 1 січня$`));
+  await expect(moved(page)).toHaveText(new RegExp(`^${plov.name} перенесено: вечеря, п.ятниця 1 січня${in2027}$`));
   await expect(moved(page).getByRole('link')).toHaveCount(0);
   await expect(moveButton(page, fridayDinner)).toBeFocused();
   await expect(dishes(page)).toHaveCount(1);
@@ -85,7 +94,7 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await save.focus();
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
-  await expect(moved(page)).toContainText(`${plov.name} перенесено: вечеря, вівторок 2 лютого`);
+  await expect(moved(page)).toContainText(`${plov.name} перенесено: вечеря, вівторок 2 лютого${in2027}`);
   await expect(dishes(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: new RegExp('^Додати: вечеря, п.ятниця 1 січня$') })).toBeFocused();
   await moved(page).getByRole('link', { name: 'Відкрити той тиждень' }).press('Enter');
@@ -112,13 +121,21 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await expect(dialog.getByRole('alert')).toHaveText('У цьому прийомі їжі вже є ця страва.');
   await expect(dialog.getByRole('status')).toContainText('4 порції');
   await expect(save).toBeDisabled();
+  await expect(date).toBeFocused();
+  // Another choice takes the refusal away.
+  await dialog.getByRole('radio', { name: 'Вечеря' }).check();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
   await expect(dishes(page)).toHaveCount(3);
   expect(await entries('2027-02-01', '2027-02-07')).toEqual(['2027-02-02 dinner 5', '2027-02-04 breakfast 3', '2027-02-04 lunch 4']);
 
   // Removed elsewhere while the dialog is open.
-  await dialog.getByRole('radio', { name: 'Вечеря' }).check();
   expect((await request.delete(api('2027-02-02/dinner'), { headers })).status()).toBe(204);
   await save.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Страву вже прибрано.');
+  await expect(save).toBeDisabled();
+  await expect(date).toBeFocused();
+  await date.fill('2027-02-05');
+  await dialog.getByRole('radio', { name: 'Обід' }).check();
   await expect(dialog.getByRole('alert')).toHaveText('Страву вже прибрано.');
   await expect(save).toBeDisabled();
   await expect(dishes(page)).toHaveCount(2);
@@ -126,4 +143,11 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('button', { name: 'Додати: вечеря, вівторок 2 лютого', exact: true })).toBeFocused();
   expect(await entries('2027-02-01', '2027-02-07')).toEqual(['2027-02-04 breakfast 3', '2027-02-04 lunch 4']);
+
+  // Added elsewhere after the page was read: the dialog still knows about it.
+  expect((await request.put(api('2027-02-04/dinner'), { headers, data: { servings: 7 } })).status()).toBe(204);
+  await moveButton(page, 'обід, четвер 4 лютого').click();
+  await dialog.getByRole('radio', { name: 'Вечеря' }).check();
+  await expect(dialog.getByRole('status')).toContainText('7 порцій');
+  await expect(save).toBeDisabled();
 });

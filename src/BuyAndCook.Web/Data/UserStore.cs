@@ -145,16 +145,26 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
     public async Task<CalendarMove> MoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, DateOnly toDate, Meal toMeal)
     {
         await using var db = await contexts.CreateDbContextAsync();
-        int moved;
         try
         {
-            // One statement, so one transaction: the entry is never lost or doubled, and of two moves at once only one finds it.
-            moved = await db.CalendarEntries
+            // The cleanup belongs to the move: a dish is never moved by a call that reports a failure.
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            // One statement: the entry is never lost or doubled, and of two moves at once only one finds it.
+            var moved = await db.CalendarEntries
                 .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
                 .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Date, toDate).SetProperty(entry => entry.Meal, toMeal));
+            if (moved == 0)
+            {
+                return CalendarMove.Missing;
+            }
+
+            await DropEmptyListDayAsync(db, userId, date);
+            await transaction.CommitAsync();
+            return CalendarMove.Moved;
         }
         catch (DbException)
         {
+            // The transaction is rolled back by now: PostgreSQL takes no query in a failed one.
             if (!await db.CalendarEntries.AnyAsync(entry => entry.UserId == userId && entry.Date == toDate && entry.Meal == toMeal && entry.RecipeId == recipeId))
             {
                 throw;
@@ -162,14 +172,6 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
 
             return CalendarMove.Occupied;
         }
-
-        if (moved == 0)
-        {
-            return CalendarMove.Missing;
-        }
-
-        await DropEmptyListDayAsync(db, userId, date);
-        return CalendarMove.Moved;
     }
 
     // A day without dishes leaves the shopping list.

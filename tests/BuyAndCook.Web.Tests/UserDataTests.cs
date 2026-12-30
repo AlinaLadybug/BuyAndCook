@@ -257,6 +257,21 @@ public sealed class UserDataTests : IDisposable
     }
 
     [Fact]
+    public async Task A_move_whose_list_cleanup_fails_changes_nothing()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        await _store.AddListDayAsync("a", Day);
+        using (var db = _database.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER keep BEFORE DELETE ON \"ListDays\" BEGIN SELECT RAISE(ABORT, 'no'); END");
+        }
+
+        await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day.AddDays(1), Meal.Lunch));
+
+        Assert.Equal(new[] { "12-31 Lunch plov 2" }, await CalendarAsync("a", Day, Day.AddDays(1)));
+    }
+
+    [Fact]
     public async Task Two_moves_at_once_never_lose_or_double_a_dish()
     {
         var ids = Enumerable.Range(0, 50).Select(i => $"r{i}").ToList();

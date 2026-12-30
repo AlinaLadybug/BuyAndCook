@@ -287,7 +287,7 @@
                         <p>@_recipes[dish.RecipeId].Name</p>
                         <label class="ui-label">
                             Дата
-                            <input type="@DateType" class="ui-input" min="@Iso(FirstDate)" max="@Iso(LastDate)" @bind="_moveText" @bind:after="ReadTargetAsync" />
+                            <input @ref="_dateField" type="@DateType" class="ui-input" min="@Iso(FirstTargetDate)" max="@Iso(LastDate)" @bind="_moveText" @bind:after="DateChangedAsync" />
                         </label>
                         <fieldset class="ui-meals">
                             <legend>Прийом їжі</legend>
@@ -295,7 +295,7 @@
                                 @foreach (var meal in Meals)
                                 {
                                     <label>
-                                        <input type="radio" name="meal" checked="@(_moveMeal == meal)" @onchange="() => _moveMeal = meal" />
+                                        <input type="radio" name="meal" checked="@(_moveMeal == meal)" @onchange="() => ChooseMeal(meal)" />
                                         @MealName(meal)
                                     </label>
                                 }
@@ -328,6 +328,8 @@
     // The limits leave room for the whole week and its neighbours.
     private static readonly DateOnly FirstDate = new(1, 1, 8);
     private static readonly DateOnly LastDate = new(9999, 12, 19);
+    // A year typed with two digits reads as year 27: a dish is not moved that far back.
+    private static readonly DateOnly FirstTargetDate = new(2000, 1, 1);
     // Not written into the markup: for type="date" Razor binds a DateTime only.
     private const string DateType = "date";
 
@@ -364,6 +366,7 @@
     private string? _moveText;
     private Meal _moveMeal;
     private IReadOnlyList<CalendarEntry> _target = Array.Empty<CalendarEntry>(); // the dishes of the chosen day
+    private Task _reading = Task.CompletedTask; // the read of the chosen day
     private string _moveError = "";
     private bool _gone; // the dish was removed elsewhere while the dialog was open
     private (DateOnly Date, string Message)? _moved;
@@ -372,6 +375,7 @@
     private bool _left; // the page was left
     private ElementReference _dialog;
     private ElementReference _moveDialog;
+    private ElementReference _dateField;
     private readonly Dictionary<(DateOnly, Meal, string), ElementReference> _moveButtons = new();
     private readonly ElementReference[] _daySections = new ElementReference[7];
     private readonly Dictionary<(DateOnly, Meal), ElementReference> _addButtons = new();
@@ -754,19 +758,42 @@
         _moving = entry;
         _moveText = Iso(entry.Date);
         _moveMeal = entry.Meal;
-        _target = _entries!.Where(other => other.Date == entry.Date).ToList();
+        _target = Array.Empty<CalendarEntry>();
         _moveError = "";
         _gone = false;
         _error = "";
         _moved = null;
+        // The day of the dish too: the page may be behind the store.
+        _reading = ReadTargetAsync();
         StateHasChanged();
         await _module!.InvokeVoidAsync("open", _moveDialog);
+        await _reading;
+    }
+
+    private Task DateChangedAsync()
+    {
+        ClearMoveError();
+        return _reading = ReadTargetAsync();
+    }
+
+    private void ChooseMeal(Meal meal)
+    {
+        _moveMeal = meal;
+        ClearMoveError();
+    }
+
+    // Why the dish cannot be moved at all stays on screen.
+    private void ClearMoveError()
+    {
+        if (!_gone)
+        {
+            _moveError = "";
+        }
     }
 
     // The chosen day can be in another week, so it is read from the store.
     private async Task ReadTargetAsync()
     {
-        _moveError = "";
         if (MoveDate is not { } date)
         {
             return;
@@ -794,7 +821,7 @@
     private CalendarEntry? Occupant() => _moving is not { } dish ? null : _target.FirstOrDefault(entry =>
         entry.Date == MoveDate && entry.Meal == _moveMeal && entry.RecipeId == dish.RecipeId && !SameDish(entry, dish));
 
-    private bool CanMove() => _moving is { } dish && MoveDate is { } date && date >= FirstDate && date <= LastDate
+    private bool CanMove() => _moving is { } dish && MoveDate is { } date && date >= FirstTargetDate && date <= LastDate
         && (date != dish.Date || _moveMeal != dish.Meal) && !_gone && Occupant() == null;
 
     // The page shows the new place only after the store has accepted it.
@@ -817,18 +844,43 @@
         var meal = _moveMeal;
         try
         {
+            // A taken place is shown before anything is saved. Waited for here, so the button does not flicker.
+            await _reading;
+            if (opening != _opening || MoveDate != date || _moveMeal != meal)
+            {
+                return;
+            }
+
+            if (Occupant() != null)
+            {
+                await UnlessLeftAsync(() => _dateField.FocusAsync());
+                return;
+            }
+
             var result = await UserData.MoveCalendarEntryAsync(_userId, dish.Date, dish.Meal, dish.RecipeId, date, meal);
             if (result != CalendarMove.Moved)
             {
+                var gone = result == CalendarMove.Missing;
                 await ReloadWeekAsync();
-                await ReadTargetAsync();
-                _gone = result == CalendarMove.Missing;
-                await ShowMoveErrorAsync(opening, _gone ? "Страву вже прибрано." : "У цьому прийомі їжі вже є ця страва.");
+                // Another dialog may have been opened meanwhile: it is left as it is.
+                if (opening == _opening)
+                {
+                    _gone = gone;
+                    await (_reading = ReadTargetAsync());
+                }
+
+                await ShowMoveErrorAsync(opening, gone ? "Страву вже прибрано." : "У цьому прийомі їжі вже є ця страва.");
+                // The pressed button is now disabled and would drop the focus.
+                if (opening == _opening && _moveError.Length > 0)
+                {
+                    await UnlessLeftAsync(() => _dateField.FocusAsync());
+                }
+
                 return;
             }
 
             _added = null;
-            _moved = (date, $"{_recipes[dish.RecipeId].Name} перенесено: {SlotName(date, meal)}");
+            _moved = (date, $"{_recipes[dish.RecipeId].Name} перенесено: {SlotName(date, meal)}{(date.Year == _today.Year ? "" : $" {date.Year}")}");
             // Shown even if the week cannot be read again.
             _entries?.RemoveAll(other => SameDish(other, dish));
             await ReloadWeekAsync();
