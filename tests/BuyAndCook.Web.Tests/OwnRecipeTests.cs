@@ -724,6 +724,22 @@ public sealed class OwnRecipeAccessTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repeated_send_with_one_submission_id_is_one_recipe()
+    {
+        var owner = await SignUpAsync("a@example.com");
+        async Task<string> PostAsync(object body) =>
+            (await (await owner.PostAsJsonAsync("/api/own-recipes", body)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var submitted = new { name = Name, submissionId = "0123456789abcdef0123456789abcdef" };
+
+        var first = await PostAsync(submitted);
+        Assert.Equal(first, await PostAsync(submitted));
+        Assert.Single((await JsonAsync(await owner.GetAsync("/api/recipes"))).EnumerateArray(), recipe => recipe.GetProperty("isOwn").GetBoolean());
+
+        Assert.NotEqual(await PostAsync(new { name = Name }), await PostAsync(new { name = Name }));
+        Assert.Equal(3, (await JsonAsync(await owner.GetAsync("/api/recipes"))).EnumerateArray().Count(recipe => recipe.GetProperty("isOwn").GetBoolean()));
+    }
+
+    [Fact]
     public async Task Refusals_name_the_limit_and_need_a_valid_sign_in()
     {
         var owner = await SignUpAsync("a@example.com");

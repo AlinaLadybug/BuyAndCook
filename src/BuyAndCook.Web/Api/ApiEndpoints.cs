@@ -114,7 +114,7 @@ public static class ApiEndpoints
 
         signedIn.MapPost("/own-recipes", async (OwnRecipeDraft body, HttpContext context, UserStore store) =>
         {
-            var added = await store.AddOwnRecipeAsync(UserId(context), body);
+            var added = await store.AddOwnRecipeAsync(UserId(context), body, body.SubmissionId);
             return added.Error is { } error
                 ? Invalid(error.ToString(), Explain(error), error == OwnRecipeError.TooManyRecipes ? StatusCodes.Status409Conflict : null)
                 : Results.Created($"/api/recipes/{added.Id}", new { added.Id });

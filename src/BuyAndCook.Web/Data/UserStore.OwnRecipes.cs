@@ -10,7 +10,8 @@ namespace BuyAndCook.Web.Data;
 /// <summary>A recipe as a person gives it, before the store has checked it.</summary>
 public sealed record OwnRecipeDraft(string? Name, IReadOnlyList<Ingredient?>? Ingredients = null, IReadOnlyList<string?>? Steps = null,
     string? SourceUrl = null, string? Author = null, int? Servings = null, int? TotalMinutes = null,
-    string? Version = null); // only the body of PUT /api/own-recipes/{id} is read for it
+    string? Version = null, // only the body of PUT /api/own-recipes/{id} is read for it
+    string? SubmissionId = null); // only the body of POST /api/own-recipes is read for it
 
 /// <summary>The limit or rule a draft broke.</summary>
 public enum OwnRecipeError
