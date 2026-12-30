@@ -56,31 +56,137 @@ test('a link fills the form, which is saved only by the person', async ({ page }
   await expect(page.getByRole('dialog', { name: imported })).toContainText('Звари борщ.');
 });
 
-test('typed text is replaced only after a yes, also text typed while the page loads', async ({ page }) => {
+const question = (page) => page.getByRole('alertdialog');
+const replace = (page) => page.getByRole('button', { name: 'Замінити', exact: true });
+const keep = (page) => page.getByRole('button', { name: 'Залишити моє' });
+const save = (page) => page.getByRole('button', { name: 'Зберегти рецепт' });
+
+// The connection to the server: its messages can be held, the browser's can be lost, and it can be dropped.
+async function connection(page) {
+  const state = { held: null, deaf: false, socket: null };
+  await page.routeWebSocket(/_blazor/, (ws) => {
+    state.socket = ws;
+    state.held = null;
+    state.deaf = false;
+    const server = ws.connectToServer();
+    ws.onMessage((message) => { if (!state.deaf) server.send(message); });
+    server.onMessage((message) => (state.held ? state.held.push(message) : ws.send(message)));
+  });
+  return {
+    hold: () => (state.held = []),
+    count: () => state.held.length,
+    release: () => {
+      state.held.forEach((message) => state.socket.send(message));
+      state.held = null;
+    },
+    lose: () => (state.deaf = true),
+    drop: () => state.socket.close(),
+  };
+}
+
+// The stored draft is renewed, so the answer is asked for a form that the server knows.
+const typed = (page, text) => expect.poll(() => page.evaluate(() => Object.values(sessionStorage).map((kept) => (kept.startsWith('{') ? JSON.parse(kept).Name : '')))).toContain(text);
+
+test('typed text is replaced only after a yes, asked in the page', async ({ page }) => {
+  const dialogs = [];
   await open(page);
+  page.on('dialog', (dialog) => { dialogs.push(dialog.message()); dialog.dismiss(); });
   await link(page).fill(`${site}/slow`);
   await activate(button(page));
   await expect(button(page)).toHaveText('Завантажую…');
   await expect(button(page)).toBeFocused();
   await button(page).press('Enter'); // a second press does nothing; click() would wait for the button
-  await name(page).fill('Моя назва');
+  await name(page).fill('Моя');
 
-  const asked = [];
-  page.once('dialog', (dialog) => { asked.push(dialog.message()); dialog.dismiss(); });
-  await expect(button(page)).toHaveText('Заповнити з посилання');
-  expect(asked).toEqual(['Замінити набране у формі даними зі сторінки?']);
+  await expect(question(page)).toBeFocused();
+  await expect(question(page)).toContainText('Замінити його даними зі сторінки recipes.example?');
+  // Nothing is locked while the question waits.
+  await name(page).fill('Моя назва');
+  await activate(keep(page));
+  await expect(question(page)).toHaveCount(0);
+  await expect(button(page)).toBeFocused();
   await expect(name(page)).toHaveValue('Моя назва');
   await expect(filled(page)).toHaveCount(0);
-  // The fields are open again.
-  await name(page).fill('Моя інша назва');
-  await expect(name(page)).toHaveValue('Моя інша назва');
 
-  page.once('dialog', (dialog) => dialog.accept());
+  // A changed link and a save take the question back.
   await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+  await link(page).fill(`${site}/x`);
+  await expect(question(page)).toHaveCount(0);
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+  await name(page).fill('');
+  await page.getByLabel('Порції').fill('0');
+  await activate(save(page));
+  await expect(question(page)).toHaveCount(0);
+
+  await load(page, '/borshch');
+  await activate(replace(page));
   await expect(name(page)).toHaveValue(imported);
   await expect(filled(page)).toBeFocused();
+  await expect(filled(page)).toContainText('Форму заповнено зі сторінки recipes.example.');
   await name(page).fill('Після імпорту');
   await expect(name(page)).toHaveValue('Після імпорту');
+  expect(dialogs).toEqual([]);
+});
+
+test('a save pressed while the page replaces the text is not taken', async ({ page }) => {
+  const server = await connection(page);
+  await open(page);
+  await name(page).fill('Моя назва');
+  await typed(page, 'Моя назва');
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+
+  server.hold();
+  await activate(replace(page));
+  await expect.poll(() => server.count()).toBeGreaterThan(0);
+  await save(page).click(); // the browser locks the fields; the server is waiting for its answer
+  await expect(name(page)).toBeDisabled();
+  server.release();
+
+  await expect(name(page)).toHaveValue(imported);
+  await expect(name(page)).toBeEnabled();
+  await expect(filled(page)).toBeFocused();
+  await expect(page).toHaveURL(/\/recipes\/new$/);
+});
+
+test('a save lost with the connection leaves no locked field', async ({ page }) => {
+  const server = await connection(page);
+  await open(page);
+  await name(page).fill('Моя назва');
+  await typed(page, 'Моя назва');
+
+  server.lose();
+  await save(page).click();
+  await expect(name(page)).toBeDisabled();
+  await server.drop();
+
+  await expect(name(page)).toBeEnabled();
+  await expect(name(page)).toHaveValue('Моя назва');
+  await activate(save(page));
+  await expect(page.getByRole('dialog', { name: 'Моя назва' })).toBeVisible();
+});
+
+test('a replacement lost with the connection opens the fields and asks again', async ({ page }) => {
+  const server = await connection(page);
+  await open(page);
+  await name(page).fill('Моя назва');
+  await typed(page, 'Моя назва');
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+
+  server.hold();
+  await activate(replace(page));
+  await expect.poll(() => server.count()).toBeGreaterThan(0);
+  await server.drop();
+
+  await expect(question(page)).toBeVisible();
+  await expect(name(page)).toBeEnabled();
+  await expect(name(page)).toHaveValue('Моя назва');
+  await activate(replace(page));
+  await expect(name(page)).toHaveValue(imported);
+  await expect(name(page)).toBeEnabled();
 });
 
 test('every failure says why next to the button and leaves the form', async ({ page }) => {

@@ -55,8 +55,25 @@ export function lockOnSave(form) {
         if (!button) return;
         // Safari does not focus a pressed button, and the field that had the focus is about to be locked.
         button.focus();
+        form.presses = (form.presses ?? 0) + 1;
         form.querySelector('[data-fields]').disabled = true;
     });
+}
+
+// A lost connection can take a press or an unlock with it: when it is back, the server says whether the fields wait.
+export function followServer(form, component) {
+    const modal = document.getElementById('components-reconnect-modal');
+    const sync = async event => {
+        if (event.detail.state !== 'hide') return;
+        if (!form.isConnected) {
+            modal.removeEventListener('components-reconnect-state-changed', sync);
+            return;
+        }
+        const presses = form.presses;
+        // A press made while the answer was on its way locks for itself.
+        if (!await component.invokeMethodAsync('IsBusy') && presses === form.presses) unlock(form);
+    };
+    modal?.addEventListener('components-reconnect-state-changed', sync);
 }
 
 export function unlock(form) {

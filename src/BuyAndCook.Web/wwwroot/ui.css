@@ -173,6 +173,8 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-form h2 { margin: 24px 0 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
 .ui .ui-form p { margin: 0; }
 .ui-form .ui-input { width: 100%; }
+.ui-ask { display: flex; flex-wrap: wrap; gap: 8px; align-self: stretch; }
+.ui-ask p { flex-basis: 100%; margin: 0; }
 .ui .ui-form :is(input, select, textarea).ui-input { font: inherit; font-size: 16px; color: var(--ink); }
 .ui .ui-form textarea.ui-input { padding: 12px 16px; line-height: 1.4; resize: vertical; }
 .ui .ui-form .ui-input[aria-invalid] { border-color: var(--error); }

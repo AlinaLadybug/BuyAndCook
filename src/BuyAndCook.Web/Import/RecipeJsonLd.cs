@@ -20,7 +20,12 @@ public enum RecipeCut
     Steps = 64,
 
     /// <summary>An ingredient or a step was there but could not be read.</summary>
-    Unread = 128
+    Unread = 128,
+
+    /// <summary>The page states it, but it could not be read.</summary>
+    ServingsUnread = 256,
+    TimeUnread = 512,
+    AuthorUnread = 1024
 }
 
 public sealed record RecipeDraft(
@@ -63,7 +68,7 @@ public static class RecipeJsonLd
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private static readonly Regex Yield = new(
-        @"^(?:на\s+)?(\d{1,4})(?:\s*[-–—]\s*(\d{1,4}))?(\s*(?:порці[яїюй]|особ[аиу]?|осіб|люд(?:ин[аиу]|ей)|персон[аиу]?|servings?|portions?|persons?|people)\.?)?$",
+        @"^(?:(?:на|serves)\s+)?(\d{1,4})(?:\s*[-–—]\s*(\d{1,4}))?(\s*(?:порці[яїюй]|особ[аиу]?|осіб|люд(?:ин[аиу]|ей)|персон[аиу]?|servings?|portions?|persons?|people)\.?)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     public static RecipeDraft? Parse(string html)
@@ -144,9 +149,33 @@ public static class RecipeJsonLd
             author = Cap(author, MaxName, RecipeCut.Author, ref cut);
         }
 
-        return new RecipeDraft(name, author, ingredients, steps, Servings(Property(recipe, "recipeYield")),
-            TotalMinutes(recipe), cut);
+        else if (Stated(Property(recipe, "author")))
+        {
+            cut |= RecipeCut.AuthorUnread;
+        }
+
+        var servings = Servings(Property(recipe, "recipeYield"));
+        if (servings == null && Stated(Property(recipe, "recipeYield")))
+        {
+            cut |= RecipeCut.ServingsUnread;
+        }
+
+        var minutes = TotalMinutes(recipe);
+        if (minutes == null && new[] { "totalTime", "prepTime", "cookTime" }.Any(time => Stated(Property(recipe, time))))
+        {
+            cut |= RecipeCut.TimeUnread;
+        }
+
+        return new RecipeDraft(name, author, ingredients, steps, servings, minutes, cut);
     }
+
+    private static bool Stated(JsonElement? element) => element is { } value && value.ValueKind switch
+    {
+        JsonValueKind.Null => false,
+        JsonValueKind.String => !string.IsNullOrWhiteSpace(value.GetString()),
+        JsonValueKind.Array => value.EnumerateArray().Any(item => Stated(item)),
+        _ => true
+    };
 
     // ---- HTML ----
 

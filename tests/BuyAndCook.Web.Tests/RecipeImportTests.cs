@@ -26,6 +26,7 @@ public sealed class RecipeImportTests
             model.Ingredients.Select(row => (row.Name, row.Amount, row.Unit, row.Unrecognised)));
         Assert.Equal(["Наріж.", "Звари."], model.Steps.Select(step => step.Text));
         Assert.Equal(RecipeCut.Unread, model.Imported);
+        Assert.Equal("recipes.example", model.ImportedFrom);
     }
 
     [Theory]
@@ -41,6 +42,36 @@ public sealed class RecipeImportTests
         Assert.Equal((hours, minutes, "", ""), (model.Hours, model.Minutes, model.Servings, model.Author));
         Assert.Equal("", Assert.Single(model.Steps).Text);
     }
+
+    [Theory]
+    [InlineData("\"recipeYield\":\"12 штук\"", RecipeCut.ServingsUnread)]
+    [InlineData("\"recipeYield\":[\"Serves 4\",\"12 pieces\"]", RecipeCut.ServingsUnread)]
+    [InlineData("\"totalTime\":\"1 година\"", RecipeCut.TimeUnread)]
+    [InlineData("\"prepTime\":\"PT20M\",\"cookTime\":\"довго\"", RecipeCut.TimeUnread)]
+    [InlineData("\"author\":{\"@id\":\"#cook\"}", RecipeCut.AuthorUnread)]
+    [InlineData("\"recipeYield\":\"\",\"totalTime\":null,\"author\":[]", RecipeCut.None)]
+    public void What_a_page_states_and_cannot_be_read_is_recorded(string properties, RecipeCut cut)
+    {
+        var recipe = Read(properties);
+
+        Assert.Equal(cut, recipe.Cut);
+        Assert.Equal((null, null, null), (recipe.Servings, recipe.TotalMinutes, recipe.Author));
+    }
+
+    [Theory]
+    [InlineData("Serves 4", 4)]
+    [InlineData("4 servings", 4)]
+    [InlineData("serves 4-6", 6)]
+    public void English_servings_are_read(string text, int servings)
+    {
+        var recipe = Read($"\"recipeYield\":\"{text}\"");
+
+        Assert.Equal((servings, RecipeCut.None), (recipe.Servings, recipe.Cut));
+    }
+
+    private static RecipeDraft Read(string properties) => RecipeJsonLd.Parse(
+        "<script type=\"application/ld+json\">{\"@type\":\"Recipe\",\"name\":\"Суп\",\"recipeIngredient\":[\"Сіль\"],"
+        + properties + "}</script>")!;
 
     [Fact]
     public void Every_cut_and_every_refusal_has_its_own_words()

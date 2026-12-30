@@ -45,6 +45,7 @@ public sealed class RecipeFormModel
     public int LastId { get; set; } = 2;
     public string Link { get; set; } = ""; // of the page to import: not a part of the recipe
     public RecipeCut? Imported { get; set; } // null: not filled from a page
+    public string ImportedFrom { get; set; } = ""; // the site of that page
 
     // Sent with every save of this form, so that a repeated one does not add a second recipe.
     public string SubmissionId { get; set; } = NewSubmissionId();
@@ -132,6 +133,7 @@ public sealed class RecipeFormModel
         SourceUrl = source.AbsoluteUri;
         Author = recipe.Author ?? "";
         Imported = recipe.Cut;
+        ImportedFrom = source.Host;
         SubmissionId = NewSubmissionId();
     }
 
@@ -163,7 +165,10 @@ public sealed class RecipeFormModel
             (RecipeCut.Ingredients, $"Взято лише перші {UserStore.MaxIngredients} інгредієнтів, решти у формі немає."),
             (RecipeCut.StepText, "Деякі кроки скорочено: порівняй їх зі сторінкою."),
             (RecipeCut.Steps, $"Взято лише перші {UserStore.MaxSteps} кроків, решти у формі немає."),
-            (RecipeCut.Unread, "Частину інгредієнтів або кроків не вдалося прочитати: порівняй зі сторінкою.")
+            (RecipeCut.Unread, "Частину інгредієнтів або кроків не вдалося прочитати: порівняй зі сторінкою."),
+            (RecipeCut.ServingsUnread, "Порції на сторінці не вдалося прочитати: впиши їх вручну."),
+            (RecipeCut.TimeUnread, "Час приготування на сторінці не вдалося прочитати: впиши його вручну."),
+            (RecipeCut.AuthorUnread, "Автора на сторінці не вдалося прочитати: впиши його вручну.")
         ];
         return notes.Where(note => cut.HasFlag(note.Cut)).Select(note => note.Text);
     }

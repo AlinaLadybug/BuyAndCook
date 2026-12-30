@@ -16,7 +16,7 @@
             <input class="ui-input" id="f-link" data-key="link" type="url" autocomplete="off" readonly="@(_import != null)" aria-invalid="@(_importError.Length > 0 || _refused == "link" ? "true" : null)"
                    aria-describedby="@(_importError.Length > 0 || _refused == "link" ? "e-link" : null)" @bind="Model.Link" @bind:event="oninput" @bind:after="LinkTyped" />
         </label>
-        <button class="ui-btn ui-btn-outline" data-import aria-disabled="@(_import != null || _saving ? "true" : null)">@(_import != null ? "Завантажую…" : "Заповнити з посилання")</button>
+        <button class="ui-btn ui-btn-outline" id="f-import" data-import aria-disabled="@(_import != null || _filling || _saving ? "true" : null)">@(_import != null ? "Завантажую…" : "Заповнити з посилання")</button>
         @if (_refused == "link")
         {
             @ErrorText("link")
@@ -27,6 +27,15 @@
             <p class="ui-error" id="e-link" role="alert" @key="@($"import-{_imports}")">@_importError</p>
         }
         <p class="ui-muted" role="status">@_importNote</p>
+        @if (_pending is { } pending)
+        {
+            @* Asked in the page: a native confirm stops the browser, and the server drops a silent connection. *@
+            <div class="ui-ask" id="f-ask" tabindex="-1" role="alertdialog" aria-labelledby="f-ask-text" @key="@($"ask-{_imports}")">
+                <p id="f-ask-text">У формі вже є набране. Замінити його даними зі сторінки @pending.Address.Host?</p>
+                <button type="button" class="ui-btn ui-btn-outline" @onclick="ReplaceAsync">Замінити</button>
+                <button type="button" class="ui-btn ui-btn-outline" @onclick="KeepMine">Залишити моє</button>
+            </div>
+        }
     </fieldset>
 </form>
 
@@ -35,7 +44,7 @@
     var unknown = Model.Ingredients.Count(row => row.Unrecognised && row.Amount.Length == 0);
     <div class="ui-form ui-muted" id="f-imported" tabindex="-1" role="group" aria-labelledby="f-imported-text">
         <div id="f-imported-text">
-            <p>Заповнили форму з посилання. Перевір усе перед тим, як зберегти: чогось на сторінці могло не бути.</p>
+            <p>Форму заповнено зі сторінки @Model.ImportedFrom. Перевір усе перед тим, як зберегти: чогось на сторінці могло не бути.</p>
             @if (unknown > 0)
             {
                 <p>Кількість не розпізнано: @unknown. Такі рядки лишили цілими в назві.</p>
@@ -231,6 +240,10 @@
     private string _importError = "";
     private string _importNote = "";
     private int _imports;
+    private (RecipeDraft Recipe, Uri Address)? _pending; // a page that waits for a yes to replace the typed text
+    private bool _filling; // a page is taking the place of the text in the form
+    private CancellationTokenSource? _hold; // the browser has not yet said that the fields are locked
+    private bool _unlocking; // a save has failed; only the browser's fields are still to be opened
     private bool _reveal; // the import's error is to be scrolled into view
     private IJSObjectReference? _module;
     private DotNetObjectReference<RecipeForm>? _self;
@@ -261,6 +274,7 @@
             await _module.InvokeVoidAsync("lockOnSave", _form);
             await _module.InvokeVoidAsync("limitPaste", _importForm, _self, RecipeFormModel.MaxFieldLength);
             await _module.InvokeVoidAsync("keepFocusOnImport", _importForm);
+            // mutation
             _ready = true;
             StateHasChanged();
         }
@@ -387,6 +401,7 @@
 
     private void LinkTyped()
     {
+        _pending = null;
         _importError = _importNote = "";
         Typed();
     }
@@ -394,7 +409,7 @@
     // Fills the form from the page; nothing is saved until the person presses the button for that.
     private async Task ImportAsync()
     {
-        if (!_ready || _import != null || _saving)
+        if (!_ready || _import != null || _filling || _saving)
         {
             return;
         }
@@ -403,8 +418,7 @@
         _importError = _importNote = "";
         _refused = null;
         _imports++;
-        var held = false;
-        var filled = false;
+        _pending = null;
         try
         {
             var page = await Fetch(Model.Link.Trim(), import.Token);
@@ -425,24 +439,14 @@
                 return;
             }
 
-            // The fields lock first: what was typed before reaches the server before this call returns.
-            await _module!.InvokeVoidAsync("hold", _form);
-            held = true;
-            if (Stale() || (!Model.IsEmpty()
-                && !await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, ["Замінити набране у формі даними зі сторінки?"]))
-                || Stale())
+            if (Model.IsEmpty())
             {
-                return;
+                await FillAsync(recipe, page.Address!, agreed: false);
             }
-
-            Model.Fill(recipe, page.Address!);
-            _errors.Clear();
-            _summary = _pasted = "";
-            _restored = false;
-            _dirty = true;
-            await StoreAsync();
-            _focus = "imported";
-            filled = true;
+            else
+            {
+                Ask(recipe, page.Address!);
+            }
         }
         catch (Exception ex) when (!import.IsCancellationRequested)
         {
@@ -456,13 +460,6 @@
         finally
         {
             _import = null;
-            // A save that started meanwhile has the fields locked for itself.
-            if (held && !_saving && !_done)
-            {
-                // The new values go to the browser before the fields open.
-                StateHasChanged();
-                await ReleaseAsync(refocus: !filled);
-            }
         }
 
         bool Stale() => import.IsCancellationRequested || _done;
@@ -472,6 +469,104 @@
             _importError = text;
             _reveal = true;
         }
+    }
+
+    private void Ask(RecipeDraft recipe, Uri address)
+    {
+        _pending = (recipe, address);
+        _focus = "ask";
+    }
+
+    private async Task ReplaceAsync()
+    {
+        if (_pending is not { } page || _filling || _saving)
+        {
+            return;
+        }
+
+        _pending = null;
+        await FillAsync(page.Recipe, page.Address, agreed: true);
+    }
+
+    private void KeepMine()
+    {
+        _pending = null;
+        _focus = "import";
+    }
+
+    // Puts the page into the form. A save pressed meanwhile is not taken: the screen does not show the new text yet.
+    private async Task FillAsync(RecipeDraft recipe, Uri address, bool agreed)
+    {
+        using var hold = _hold = new CancellationTokenSource();
+        _filling = true;
+        var filled = false;
+        try
+        {
+            // The fields lock first: what was typed before reaches the server before this call returns.
+            await _module!.InvokeVoidAsync("hold", hold.Token, _form);
+            _hold = null;
+            if (_done)
+            {
+                return;
+            }
+
+            if (!agreed && !Model.IsEmpty())
+            {
+                Ask(recipe, address);
+                return;
+            }
+
+            Model.Fill(recipe, address);
+            _errors.Clear();
+            _summary = _pasted = "";
+            _restored = false;
+            _dirty = true;
+            await StoreAsync();
+            _focus = "imported";
+            filled = true;
+        }
+        catch (OperationCanceledException) when (hold.IsCancellationRequested)
+        {
+            // The connection was lost before the browser answered: nothing is replaced, the question is back.
+            Ask(recipe, address);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Recipe import failed");
+            _importError = RecipeFormModel.Explain(RecipeFetchError.Failed);
+            _focus = "import";
+            _reveal = true;
+        }
+        finally
+        {
+            _hold = null;
+            if (!_done && !_saving)
+            {
+                // The new values go to the browser before the fields open.
+                StateHasChanged();
+                await ReleaseAsync(refocus: !filled);
+            }
+
+            _filling = false;
+        }
+    }
+
+    /// <summary>
+    /// Asked by the browser when a lost connection is back: true while the fields are to stay locked. A press or an
+    /// answer may have been lost with the connection.
+    /// </summary>
+    [JSInvokable]
+    public bool IsBusy()
+    {
+        if (_saving && !_unlocking)
+        {
+            return true;
+        }
+
+        _hold?.Cancel();
+        _saving = _unlocking = _filling = false;
+        StateHasChanged();
+        return false;
     }
 
     private async Task ReleaseAsync(bool refocus)
@@ -555,13 +650,15 @@
 
     private async Task SaveAsync()
     {
-        // A second press while the first is being stored.
+        // A second press while the first is being stored, or one while a page is taking the form: the end of the
+        // filling opens the fields that this press locked in the browser.
         if (_saving)
         {
             return;
         }
 
         _saving = true;
+        _pending = null;
         _importError = _importNote = "";
         if (_import != null)
         {
@@ -644,6 +741,8 @@
     // taken, the fields would open in the middle of its save.
     private async Task UnlockAsync()
     {
+        var attempt = _attempt;
+        _unlocking = true;
         try
         {
             await _module!.InvokeVoidAsync("unlock", _form);
@@ -654,7 +753,11 @@
         }
         finally
         {
-            _saving = false;
+            // A lost connection may have ended this attempt already, and another one may run by now.
+            if (attempt == _attempt)
+            {
+                _saving = _unlocking = false;
+            }
         }
     }
 
