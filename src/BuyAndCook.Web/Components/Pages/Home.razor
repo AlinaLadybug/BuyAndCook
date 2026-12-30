@@ -32,16 +32,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 </HeadContent>
 
-<div class="ui @(_selectedIds.Count > 0 ? "ui-has-plan" : "")">
+<div class="ui @(_toBuy.Count > 0 ? "ui-has-plan" : "")">
     <header class="ui-header">
         <nav class="ui-header-nav" aria-label="Розділи">
             <a class="ui-navlink" href="/" aria-current="page">Рецепти</a>
             <a class="ui-navlink" href="/calendar" target="@SavedTarget">Календар</a>
             <button type="button" class="ui-navlink" disabled="@(!_isInteractive)" @onclick="OpenListAsync">
                 Список
-                @if (_selectedIds.Count > 0)
+                @if (_toBuy.Count > 0)
                 {
-                    <span class="ui-count">@_selectedIds.Count</span>
+                    <span class="ui-count">@_toBuy.Count</span>
                 }
             </button>
             <a class="ui-navlink" href="/saved" target="@SavedTarget">Збережені</a>
@@ -218,17 +218,17 @@
         <div class="ui-toast ui-error" role="alert">@_mealPlanError</div>
     }
 
-    @if (_selectedIds.Count > 0)
+    @if (_toBuy.Count > 0)
     {
         <div class="ui-planbar" role="region" aria-label="План страв" data-testid="plan-bar">
             <div class="ui-thumbs" aria-hidden="true">
-                @foreach (var recipe in Chosen().Take(3))
+                @foreach (var recipe in _toBuy.Distinct().Take(3))
                 {
                     <span class="ui-thumb">@Photo(recipe)</span>
                 }
             </div>
             <p>
-                <span>@Plural(_selectedIds.Count, "страва", "страви", "страв"),</span>
+                <span>@Plural(_toBuy.Count, "страва", "страви", "страв"),</span>
                 <span>@Plural(_shoppingList.Count, "продукт", "продукти", "продуктів")</span>
             </p>
             <button type="button" class="ui-btn ui-btn-lime" disabled="@(!_isInteractive)" @onclick="OpenListAsync">Відкрити список</button>
@@ -336,30 +336,48 @@
             @CloseForm
             <div class="ui-panel-scroll" tabindex="-1">
                 <div class="ui-panel-body">
-                    <h2 id="ui-list-title" class="ui-panel-title ui-clear-close">Список покупок</h2>
+                    <h2 id="ui-list-title" class="ui-panel-title ui-clear-close" tabindex="-1" @ref="_listTitle">Список покупок</h2>
                     @if (_mealPlanError.Length > 0)
                     {
                         <div class="ui-error" role="alert">@_mealPlanError</div>
                     }
                     @* A plan that did not load is unknown: neither empty nor complete. *@
-                    @if (!_planFailed && _selectedIds.Count == 0)
+                    @if (!_planFailed && _selectedIds.Count == 0 && _listDays.Count == 0)
                     {
                         <p class="ui-muted">Додай страву, і ми складемо список.</p>
                     }
                     else if (!_planFailed)
                     {
-                        <ul class="ui-dishes" data-testid="plan-dishes">
-                            @foreach (var recipe in Chosen())
-                            {
-                                <li @key="recipe.Id">
-                                    <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
-                                    <span>@recipe.Name</span>
-                                    <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="() => ToggleRecipeAsync(recipe.Id)">
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                                    </button>
-                                </li>
-                            }
-                        </ul>
+                        @if (_selectedIds.Count > 0)
+                        {
+                            <ul class="ui-dishes" data-testid="plan-dishes">
+                                @foreach (var recipe in Chosen())
+                                {
+                                    <li @key="recipe.Id">
+                                        <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
+                                        <span>@recipe.Name</span>
+                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="() => ToggleRecipeAsync(recipe.Id)">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                                        </button>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                        @if (_listDays.Count > 0)
+                        {
+                            <ul class="ui-dishes" data-testid="list-days">
+                                @foreach (var day in _listDays.GroupBy(entry => entry.Date))
+                                {
+                                    <li @key="day.Key">
+                                        <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => _recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
+                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="() => RemoveDayAsync(day.Key)">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                                        </button>
+                                    </li>
+                                }
+                            </ul>
+                            <p class="ui-muted">Дні беруться з календаря: зміниш день, і список теж зміниться.</p>
+                        }
                         <h3>Продукти</h3>
                         @if (_shoppingList.Count == 0)
                         {
@@ -458,7 +476,7 @@
                     }
                 </div>
             </div>
-            @if (!_planFailed && _selectedIds.Count > 0)
+            @if (!_planFailed && _toBuy.Count > 0)
             {
                 <div class="ui-panel-foot">
                     <button type="button" class="ui-btn ui-btn-lime" @onclick="@(() => NavigationManager.NavigateTo("/silpo"))">Зібрати кошик у Сільпо</button>
@@ -501,6 +519,9 @@
     private bool _heroWasShown = true;
     private int _opening; // counts the recipes opened in the panel
     private readonly HashSet<string> _selectedIds = new();
+    private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
+    private List<Recipe> _toBuy = new(); // with repetitions
+    private readonly HashSet<DateOnly> _removingDays = new();
     private HashSet<string>? _savedIds; // null: a guest, or not loaded
     private readonly HashSet<string> _saving = new();
     private bool _openList; // the "list" parameter of the address
@@ -522,6 +543,7 @@
     private IJSObjectReference? _module;
     private ElementReference _recipeDialog;
     private ElementReference _listDialog;
+    private ElementReference _listTitle;
     private ElementReference _finder;
 
     private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory;
@@ -637,8 +659,11 @@
         {
             try
             {
-                // A recipe can leave the dataset; its plan entry is then ignored.
-                _selectedIds.UnionWith((await UserData.GetPlanAsync(_userId)).Intersect(recipes.Select(recipe => recipe.Id)));
+                // A recipe can leave the dataset; its plan and calendar entries are then ignored.
+                var toBuy = await UserData.GetToBuyAsync(_userId);
+                var known = recipes.Select(recipe => recipe.Id).ToHashSet();
+                _selectedIds.UnionWith(toBuy.Plan.Where(known.Contains));
+                _listDays = toBuy.Days.Where(entry => known.Contains(entry.RecipeId)).ToList();
             }
             catch (Exception ex)
             {
@@ -921,6 +946,38 @@
         _saving.Remove(id);
     }
 
+    // The row goes only after the store has accepted the removal.
+    private async Task RemoveDayAsync(DateOnly date)
+    {
+        if (!_removingDays.Add(date))
+        {
+            return;
+        }
+
+        _mealPlanError = string.Empty;
+        try
+        {
+            await UserData.RemoveListDayAsync(_userId!, date);
+            _listDays.RemoveAll(entry => entry.Date == date);
+            GenerateShoppingList();
+            // The pressed button is gone.
+            await _listTitle.FocusAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "List day removal failed");
+            _mealPlanError = "Не вдалося прибрати день зі списку. Спробуй ще раз.";
+        }
+
+        _removingDays.Remove(date);
+    }
+
+    private static string DayName(DateOnly date, bool capital = false)
+    {
+        var name = date.ToString("dddd, d MMMM", Ukrainian);
+        return capital ? char.ToUpper(name[0], Ukrainian) + name[1..] : name;
+    }
+
     private void GenerateShoppingList()
     {
         if (_recipes == null)
@@ -928,8 +985,8 @@
             return;
         }
 
-        var selectedRecipes = _recipes.Where(r => _selectedIds.Contains(r.Id)).ToList();
-        _listLines = ShoppingListGenerator.GenerateWithSources(selectedRecipes);
+        _toBuy = new ToBuy(_selectedIds, _listDays).Of(_recipes);
+        _listLines = ShoppingListGenerator.GenerateWithSources(_toBuy);
         _shoppingList = _listLines.Select(line => line.Item).ToList();
         _metroCart = null;
         _metroCartError = string.Empty;

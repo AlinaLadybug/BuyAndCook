@@ -3,6 +3,7 @@
 @attribute [Authorize]
 @implements IAsyncDisposable
 @using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Application.Services
 @using BuyAndCook.Domain.Models
 @using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Silpo
@@ -11,6 +12,7 @@
 @using System.Globalization
 @inject IRecipeProvider RecipeProvider
 @inject UserStore UserData
+@inject ShoppingListGenerator ShoppingListGenerator
 @inject AuthenticationStateProvider Authentication
 @inject IJSRuntime JS
 @inject ILogger<CalendarPage> Logger
@@ -89,6 +91,15 @@
                                 @if (day == _today)
                                 {
                                     <span class="ui-today">Сьогодні</span>
+                                }
+                                @if (_entries.Any(entry => entry.Date == day))
+                                {
+                                    var listed = _listDays.Contains(day);
+                                    var label = listed ? "День у списку" : "Додати день у список";
+                                    <button type="button" class="ui-btn ui-btn-small @(listed ? "ui-btn-forest" : "ui-btn-outline")" disabled="@(!_isInteractive)"
+                                            aria-pressed="@(listed ? "true" : "false")" aria-label="@($"{label}: {day.ToString("dddd d MMMM", Ukrainian)}")"
+                                            @onclick="e => ToggleListDayAsync(day, e)">@label</button>
+                                    <span class="ui-muted" role="status">@(_added?.Date == day ? _added?.Message : null)</span>
                                 }
                             </div>
                             @foreach (var meal in Meals)
@@ -258,6 +269,9 @@
     private bool _isInteractive;
     private readonly HashSet<(DateOnly, Meal, string)> _busy = new();
     private readonly Dictionary<(DateOnly, Meal, string), int> _wanted = new(); // servings still being written
+    private HashSet<DateOnly> _listDays = new(); // the days on the shopping list
+    private readonly HashSet<DateOnly> _listing = new();
+    private (DateOnly Date, string Message)? _added;
 
     // The add dialog
     private (DateOnly Date, Meal Meal)? _slot;
@@ -292,6 +306,7 @@
 
         _shownMonday = _monday;
         _entries = null;
+        _added = null;
         _error = "";
         // The back button can change the week under an open dialog.
         if (_module != null)
@@ -350,8 +365,12 @@
     }
 
     // A recipe can leave the dataset; it is then skipped.
-    private async Task<List<CalendarEntry>> ReadAsync(DateOnly monday) =>
-        (await UserData.GetCalendarAsync(_userId, monday, monday.AddDays(6))).Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
+    private async Task<List<CalendarEntry>> ReadAsync(DateOnly monday)
+    {
+        var entries = await UserData.GetCalendarAsync(_userId, monday, monday.AddDays(6));
+        _listDays = (await UserData.GetListDaysAsync(_userId)).ToHashSet();
+        return entries.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
+    }
 
     private async Task ReloadAfterFailureAsync()
     {
@@ -433,6 +452,17 @@
         if (await ChangeAsync(entry, () => UserData.RemoveCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId), "Не вдалося прибрати страву."))
         {
             _entries?.Remove(entry);
+            // The store takes a day without dishes off the list.
+            if (_entries?.Any(other => other.Date == entry.Date) == false)
+            {
+                _listDays.Remove(entry.Date);
+            }
+
+            if (_added?.Date == entry.Date)
+            {
+                _added = null;
+            }
+
             // The pressed button is gone: the focus goes to the same meal.
             if (_addButtons.TryGetValue((entry.Date, entry.Meal), out var add) && entry.Date >= _monday && entry.Date <= _monday.AddDays(6))
             {
@@ -440,6 +470,67 @@
             }
         }
     }
+
+    // The button shows the new state only after the store has accepted it. Not disabled meanwhile:
+    // a disabled button loses the keyboard focus.
+    private async Task ToggleListDayAsync(DateOnly day, MouseEventArgs press)
+    {
+        // The second click of a double click would undo the first.
+        if (press.Detail > 1 || !_listing.Add(day))
+        {
+            return;
+        }
+
+        var add = !_listDays.Contains(day);
+        _added = null;
+        _error = "";
+        try
+        {
+            if (!add)
+            {
+                await UserData.RemoveListDayAsync(_userId, day);
+                _listDays.Remove(day);
+            }
+            else
+            {
+                // Everything is read before the write, so that a failure leaves the list as it was.
+                var before = await UserData.GetToBuyAsync(_userId);
+                var after = before with { Days = before.Days.Concat(await UserData.GetCalendarAsync(_userId, day, day)).ToList() };
+                if (await UserData.AddListDayAsync(_userId, day))
+                {
+                    _listDays.Add(day);
+                    // The product lines that are new, or whose amount changed, with this day.
+                    var count = ProductLines(after).Except(ProductLines(before)).Count();
+                    _added = (day, count == 0 ? "Список продуктів не змінився." : $"До списку додано {Products(count)}");
+                }
+                else
+                {
+                    _error = "У цьому дні вже немає страв.";
+                    await ReloadAfterFailureAsync();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "List day change failed");
+            _error = add ? "Не вдалося додати день у список." : "Не вдалося прибрати день зі списку.";
+            await ReloadAfterFailureAsync();
+        }
+        finally
+        {
+            _listing.Remove(day);
+        }
+    }
+
+    private IEnumerable<(string, double, string)> ProductLines(ToBuy toBuy) =>
+        ShoppingListGenerator.GenerateShoppingList(toBuy.Of(_recipes.Values)).Select(item => (item.Name, item.Quantity, item.Unit));
+
+    private static string Products(int count) => $"{count} " + (count % 10, count % 100) switch
+    {
+        (1, not 11) => "продукт",
+        (>= 2 and <= 4, < 12 or > 14) => "продукти",
+        _ => "продуктів"
+    };
 
     private async Task OpenAsync(DateOnly date, Meal meal)
     {

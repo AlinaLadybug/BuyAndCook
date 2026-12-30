@@ -359,9 +359,8 @@
         };
 
         _accountId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
-        var plan = (await UserData.GetPlanAsync(_accountId)).ToHashSet();
-        var recipes = (await RecipeProvider.GetRecipesAsync()).Where(recipe => plan.Contains(recipe.Id)).ToList();
-        _recipeNames = string.Join(", ", recipes.Select(recipe => recipe.Name));
+        var recipes = (await UserData.GetToBuyAsync(_accountId)).Of(await RecipeProvider.GetRecipesAsync());
+        _recipeNames = string.Join(", ", recipes.Distinct().Select(recipe => recipe.Name));
         var saved = await UserData.GetSearchWordsAsync(_accountId, SavedQueriesProvider);
         _needs = IngredientNeeds.Build(ShoppingListGenerator.GenerateShoppingList(recipes), saved);
 

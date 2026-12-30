@@ -220,6 +220,7 @@ details.ui-sources { display: block; }
 .ui .ui-dishes li { display: flex; align-items: center; gap: 16px; padding: 8px 0; }
 .ui-dishes li > span:nth-child(2) { flex: 1; min-width: 0; font-weight: 600; line-height: 1.25; }
 .ui-dishes .ui-thumb { width: 56px; height: 56px; }
+.ui-dishes .ui-listed { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ui-panel-foot { padding: 16px 40px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid rgba(14, 21, 14, .12); text-align: center; }
 .ui-panel-foot .ui-btn { width: 100%; min-height: 56px; }
 .ui-panel-foot p { margin: 8px 0 0; text-wrap: balance; }

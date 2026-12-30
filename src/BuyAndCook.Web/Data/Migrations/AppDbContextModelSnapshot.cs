@@ -44,6 +44,19 @@ namespace BuyAndCook.Web.Data.Migrations
                     b.ToTable("CalendarEntries");
                 });
 
+            modelBuilder.Entity("BuyAndCook.Web.Data.ListDay", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.HasKey("UserId", "Date");
+
+                    b.ToTable("ListDays");
+                });
+
             modelBuilder.Entity("BuyAndCook.Web.Data.PlanItem", b =>
                 {
                     b.Property<string>("UserId")
@@ -320,6 +333,15 @@ namespace BuyAndCook.Web.Data.Migrations
                 });
 
             modelBuilder.Entity("BuyAndCook.Web.Data.CalendarEntry", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BuyAndCook.Web.Data.ListDay", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
                         .WithMany()

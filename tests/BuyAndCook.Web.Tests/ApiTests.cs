@@ -270,6 +270,61 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task List_days_add_their_dishes_to_the_shopping_list_of_their_owner()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+        await first.PutAsJsonAsync("/api/calendar/2027-01-01/lunch/greek-salad", new { servings = 2 });
+        await first.PutAsync("/api/plan/greek-salad", null);
+
+        var empty = await first.PutAsync("/api/list-days/2027-01-02", null);
+        Assert.Equal(HttpStatusCode.Conflict, empty.StatusCode);
+        Assert.True((await empty.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors").TryGetProperty("EmptyDay", out _));
+        Assert.Equal(HttpStatusCode.Conflict, (await second.PutAsync("/api/list-days/2027-01-01", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await first.PutAsync("/api/list-days/01.01.2027", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await first.DeleteAsync("/api/list-days/2027-02-30")).StatusCode);
+        Assert.Empty(await DatesAsync(first));
+        Assert.Equal("3", await TomatoesAsync(first));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsync("/api/list-days/2027-01-01", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsync("/api/list-days/2027-01-01", null)).StatusCode);
+        Assert.Equal(new[] { "2027-01-01" }, await DatesAsync(first));
+        Assert.Empty(await DatesAsync(second));
+        Assert.Equal("6", await TomatoesAsync(first));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await second.DeleteAsync("/api/list-days/2027-01-01")).StatusCode);
+        Assert.Single(await DatesAsync(first));
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/list-days/2027-01-01")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/list-days/2027-01-01")).StatusCode);
+        Assert.Equal("3", await TomatoesAsync(first));
+    }
+
+    private static async Task<string[]> DatesAsync(HttpClient client) =>
+        (await JsonAsync(await client.GetAsync("/api/list-days"))).GetProperty("dates").EnumerateArray().Select(date => date.GetString()!).ToArray();
+
+    private static async Task<string> TomatoesAsync(HttpClient client) =>
+        (await JsonAsync(await client.GetAsync("/api/shopping-list"))).GetProperty("items").EnumerateArray()
+        .Single(item => item.GetProperty("name").GetString() == "Помідори").GetProperty("quantity").GetRawText();
+
+    [Fact]
+    public async Task Deleting_the_account_removes_its_list_days()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+        foreach (var client in new[] { first, second })
+        {
+            await client.PutAsJsonAsync("/api/calendar/2027-01-01/dinner/plov-pork", new { servings = 1 });
+            await client.PutAsync("/api/list-days/2027-01-01", null);
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/account")).StatusCode);
+
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var left = Assert.Single(await db.ListDays.ToListAsync());
+        Assert.Equal((await db.Users.SingleAsync()).Id, left.UserId);
+    }
+
+    [Fact]
     public async Task Deleting_the_account_removes_its_calendar()
     {
         var (first, _) = await SignUpAsync("a@example.com");

@@ -1,8 +1,22 @@
+using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace BuyAndCook.Web.Data;
 
-/// <summary>What each account keeps: the recipe plan, saved recipes, the calendar and its own product search words.</summary>
+/// <summary>What the shopping list is made of: the planned recipes and the calendar entries of the listed days.</summary>
+public sealed record ToBuy(IReadOnlyCollection<string> Plan, IReadOnlyList<CalendarEntry> Days)
+{
+    public IEnumerable<string> RecipeIds => Plan.Concat(Days.Select(entry => entry.RecipeId));
+
+    /// <summary>Each recipe as often as it is bought, in the given order. One that left the dataset is skipped.</summary>
+    public List<Recipe> Of(IEnumerable<Recipe> recipes)
+    {
+        var ids = RecipeIds.ToLookup(id => id);
+        return recipes.SelectMany(recipe => Enumerable.Repeat(recipe, ids[recipe.Id].Count())).ToList();
+    }
+}
+
+/// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days on the shopping list and its own product search words.</summary>
 public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
 {
     public async Task<IReadOnlyList<string>> GetPlanAsync(string userId)
@@ -69,9 +83,12 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
             .Where(entry => entry.UserId == userId && entry.Date >= from && entry.Date <= to)
             .ToListAsync();
         // Sorted here: the database would order the meals by name.
-        return entries.OrderBy(entry => entry.Date).ThenBy(entry => entry.Meal)
-            .ThenBy(entry => entry.RecipeId, StringComparer.Ordinal).ToList();
+        return Ordered(entries);
     }
+
+    private static List<CalendarEntry> Ordered(IEnumerable<CalendarEntry> entries) => entries
+        .OrderBy(entry => entry.Date).ThenBy(entry => entry.Meal)
+        .ThenBy(entry => entry.RecipeId, StringComparer.Ordinal).ToList();
 
     public async Task SetCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
     {
@@ -107,6 +124,64 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         await db.CalendarEntries
             .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
             .ExecuteDeleteAsync();
+        // A day without dishes leaves the shopping list.
+        await db.ListDays
+            .Where(day => day.UserId == userId && day.Date == date
+                && !db.CalendarEntries.Any(entry => entry.UserId == userId && entry.Date == date))
+            .ExecuteDeleteAsync();
+    }
+
+    public async Task<IReadOnlyList<DateOnly>> GetListDaysAsync(string userId)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        return await db.ListDays.Where(day => day.UserId == userId).Select(day => day.Date).OrderBy(date => date).ToListAsync();
+    }
+
+    /// <summary>False, and nothing stored, when the day has no dishes.</summary>
+    public async Task<bool> AddListDayAsync(string userId, DateOnly date)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        if (!await db.CalendarEntries.AnyAsync(entry => entry.UserId == userId && entry.Date == date))
+        {
+            return false;
+        }
+
+        if (await db.ListDays.FindAsync(userId, date) != null)
+        {
+            return true;
+        }
+
+        db.ListDays.Add(new ListDay { UserId = userId, Date = date });
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // The same day was added twice at once and the other write was first.
+            if (!await db.ListDays.AnyAsync(day => day.UserId == userId && day.Date == date))
+            {
+                throw;
+            }
+        }
+
+        return true;
+    }
+
+    public async Task RemoveListDayAsync(string userId, DateOnly date)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        await db.ListDays.Where(day => day.UserId == userId && day.Date == date).ExecuteDeleteAsync();
+    }
+
+    public async Task<ToBuy> GetToBuyAsync(string userId)
+    {
+        var plan = await GetPlanAsync(userId);
+        await using var db = await contexts.CreateDbContextAsync();
+        var entries = await db.CalendarEntries
+            .Where(entry => entry.UserId == userId && db.ListDays.Any(day => day.UserId == userId && day.Date == entry.Date))
+            .ToListAsync();
+        return new ToBuy(plan, Ordered(entries));
     }
 
     public async Task<IReadOnlyDictionary<string, string>> GetSearchWordsAsync(string userId, string providerId)
