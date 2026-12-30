@@ -13,6 +13,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -187,6 +188,50 @@ public sealed class OwnRecipeStoreTests : IDisposable
 
         Assert.Single(await _store.GetOwnRecipesAsync("a"));
         Assert.Equal(new[] { "plov" }, await _store.GetPlanAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_database_that_does_not_answer_is_asked_once()
+    {
+        var dead = new Contexts(() => new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=127.0.0.1;Port=1;Database=x;Username=x;Password=x").Options));
+
+        await Assert.ThrowsAnyAsync<Exception>(() => new UserStore(dead).DeleteOwnRecipeAsync("a", "own-1"));
+
+        Assert.Equal(1, dead.Asked);
+    }
+
+    [Theory]
+    [InlineData("40001")]
+    [InlineData("40P01")]
+    public async Task A_write_conflict_is_tried_again(string state)
+    {
+        var id = await AddAsync("a");
+        var contexts = new Contexts(_database.CreateDbContext) { Conflicts = 2, State = state };
+
+        Assert.True(await new UserStore(contexts).DeleteOwnRecipeAsync("a", id));
+        Assert.Equal(3, contexts.Asked);
+    }
+
+    [Fact]
+    public async Task A_write_conflict_that_stays_is_given_up()
+    {
+        var contexts = new Contexts(_database.CreateDbContext) { Conflicts = 1000, State = "40001" };
+
+        await Assert.ThrowsAsync<PostgresException>(() => new UserStore(contexts).DeleteOwnRecipeAsync("a", "own-1"));
+
+        Assert.InRange(contexts.Asked, 2, 8);
+    }
+
+    /// <summary>Counts the contexts asked for; the first <see cref="Conflicts"/> fail as PostgreSQL would.</summary>
+    private sealed class Contexts(Func<AppDbContext> create) : IDbContextFactory<AppDbContext>
+    {
+        public int Asked { get; private set; }
+        public int Conflicts { get; init; }
+        public string State { get; init; } = "";
+
+        public AppDbContext CreateDbContext() =>
+            ++Asked <= Conflicts ? throw new PostgresException("conflict", "ERROR", "ERROR", State) : create();
     }
 
     private sealed class Catalogue(bool fails) : IRecipeProvider
@@ -418,6 +463,53 @@ public sealed class OwnRecipeAccessTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync("/api/recipes/own-1")).StatusCode);
     }
 
+    private async Task BreakOwnRecipesAsync()
+    {
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        await db.OwnRecipes.ExecuteUpdateAsync(set => set.SetProperty(own => own.IngredientsJson, "broken"));
+    }
+
+    [Fact]
+    public async Task Answers_that_depend_on_the_person_are_not_to_be_stored()
+    {
+        var owner = await SignUpAsync("a@example.com");
+        var id = await CreateAsync(owner);
+        var guest = _app.CreateClient();
+
+        foreach (var (client, url) in new[] { (owner, "/api/recipes"), (owner, $"/api/recipes/{id}"), (owner, "/api/recipes/plov-pork"),
+            (guest, "/api/recipes"), (guest, "/api/recipes/plov-pork"), (guest, $"/api/recipes/{id}") })
+        {
+            Assert.True((await client.GetAsync(url)).Headers.CacheControl?.NoStore, url);
+        }
+    }
+
+    [Fact]
+    public async Task A_catalogue_recipe_is_added_when_own_recipes_cannot_be_read()
+    {
+        var owner = await SignUpAsync("a@example.com");
+        await CreateAsync(owner);
+        await BreakOwnRecipesAsync();
+
+        await DoneAsync(owner.PutAsync("/api/plan/plov-pork", null));
+        await DoneAsync(owner.PutAsync("/api/saved/plov-pork", null));
+        await DoneAsync(owner.PutAsJsonAsync("/api/calendar/2026-12-31/lunch/plov-pork", new { servings = 2 }));
+    }
+
+    [Fact]
+    public async Task A_week_is_not_moved_when_the_answer_cannot_be_made()
+    {
+        var owner = await SignUpAsync("a@example.com");
+        await CreateAsync(owner);
+        await DoneAsync(owner.PutAsJsonAsync("/api/calendar/2026-12-31/lunch/plov-pork", new { servings = 2 }));
+        await BreakOwnRecipesAsync();
+
+        var response = await owner.PostAsJsonAsync("/api/calendar/weeks/2026-12-31/move", new { date = "2027-01-08" });
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        Assert.Equal(new DateOnly(2026, 12, 31), Assert.Single(await db.CalendarEntries.ToListAsync()).Date);
+    }
+
     [Fact]
     public async Task Deleting_the_account_removes_its_own_recipes()
     {
@@ -437,17 +529,19 @@ public sealed class OwnRecipeAccessTests : IDisposable
         var owner = await SignUpAsync("a@example.com");
         var id = await CreateAsync(owner);
         await DoneAsync(owner.PutAsync($"/api/plan/{id}", null));
+        await DoneAsync(owner.PutAsync("/api/plan/plov-pork", null));
         var browser = await BrowserAsync("a@example.com");
         Assert.DoesNotContain("твої рецепти", await PageAsync(browser, "/"));
-        await using (var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
-        {
-            await db.OwnRecipes.ExecuteUpdateAsync(set => set.SetProperty(own => own.IngredientsJson, "broken"));
-        }
+        await BreakOwnRecipesAsync();
 
         var html = await PageAsync(browser, "/");
 
         Assert.Matches("role=\"alert\"[^>]*>Не вдалося завантажити твої рецепти", html);
         Assert.Contains("data-testid=\"recipe-card\"", html);
         Assert.DoesNotContain(Name, html);
+        // The list panel does not show the half that loaded as if it were the whole list.
+        Assert.Contains("Не вдалося завантажити план.", html);
+        Assert.DoesNotContain("data-testid=\"shopping-list\"", html);
+        Assert.DoesNotContain("Зібрати кошик у Сільпо", html);
     }
 }

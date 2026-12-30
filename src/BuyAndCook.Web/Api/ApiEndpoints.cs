@@ -46,6 +46,7 @@ public static class ApiEndpoints
         api.MapGet("/recipes", async (HttpContext context, RecipeLibrary library, UserManager<IdentityUser> users,
             SignInManager<IdentityUser> signIn) =>
         {
+            NeverStored(context);
             var (user, rejected) = await VisitorAsync(context, users, signIn);
             return rejected
                 ? Results.Unauthorized()
@@ -56,6 +57,7 @@ public static class ApiEndpoints
         api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes, UserStore store, UserManager<IdentityUser> users,
             SignInManager<IdentityUser> signIn) =>
         {
+            NeverStored(context);
             // Who asks comes first: an own recipe is there for its owner only.
             var (user, rejected) = await VisitorAsync(context, users, signIn);
             if (rejected)
@@ -133,7 +135,7 @@ public static class ApiEndpoints
 
         signedIn.MapPut("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, RecipeLibrary library) =>
         {
-            if ((await library.GetAsync(UserId(context))).All(recipe => recipe.Id != recipeId))
+            if (!await KnownAsync(context, library, recipeId))
             {
                 return Results.NotFound();
             }
@@ -157,7 +159,7 @@ public static class ApiEndpoints
 
         signedIn.MapPut("/saved/{recipeId}", async (string recipeId, HttpContext context, UserStore store, RecipeLibrary library) =>
         {
-            if ((await library.GetAsync(UserId(context))).All(recipe => recipe.Id != recipeId))
+            if (!await KnownAsync(context, library, recipeId))
             {
                 return Results.NotFound();
             }
@@ -187,7 +189,7 @@ public static class ApiEndpoints
         signedIn.MapPut("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, ServingsRequest body,
             HttpContext context, UserStore store, RecipeLibrary library) =>
         {
-            if (ParseMeal(meal) is not { } parsed || (await library.GetAsync(UserId(context))).All(recipe => recipe.Id != recipeId))
+            if (ParseMeal(meal) is not { } parsed || !await KnownAsync(context, library, recipeId))
             {
                 return Results.NotFound();
             }
@@ -248,6 +250,8 @@ public static class ApiEndpoints
                 return Invalid("SameWeek", "the new date must be in another week.");
             }
 
+            // Read before the write: a move must not be stored and then answered with a failure.
+            var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
             var result = await store.MoveCalendarWeekAsync(UserId(context), day, newDay);
             if (result.Moved.Count == 0)
             {
@@ -257,7 +261,6 @@ public static class ApiEndpoints
             }
 
             await store.ForgetStaleTicksAsync(UserId(context), library, logger);
-            var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
             return Results.Ok(new
             {
                 Moved = result.Moved.Where(entry => known.Contains(entry.RecipeId)).Select(EntryView),
@@ -340,6 +343,13 @@ public static class ApiEndpoints
         var cookie = (await context.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal;
         return (cookie != null ? await users.GetUserAsync(cookie) : null, false);
     }
+
+    // Own recipes are read only for an own id: adding a catalogue recipe works when they cannot be read.
+    private static async Task<bool> KnownAsync(HttpContext context, RecipeLibrary library, string recipeId) =>
+        (await library.GetAsync(OwnRecipe.IsOwnId(recipeId) ? UserId(context) : null)).Any(recipe => recipe.Id == recipeId);
+
+    // The same address answers each person differently: no cache may keep an answer.
+    private static void NeverStored(HttpContext context) => context.Response.Headers.CacheControl = "no-store";
 
     private static string Explain(OwnRecipeError error) => error switch
     {

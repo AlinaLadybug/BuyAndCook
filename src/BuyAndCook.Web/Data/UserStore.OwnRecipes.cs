@@ -1,10 +1,11 @@
 using System.Data;
-using System.Data.Common;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace BuyAndCook.Web.Data;
 
@@ -172,8 +173,16 @@ public sealed partial class UserStore
         return true;
     });
 
+    // PostgreSQL could not serialize two writes, or they locked each other. Nothing else is tried again:
+    // a database that does not answer would only be asked over and over. SQLite waits for its lock by itself.
+    // EF wraps the failure, so the causes are looked at too.
+    private static bool IsWriteConflict(Exception? exception) => exception != null
+        && (exception is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected }
+            || IsWriteConflict(exception.InnerException));
+
     private async Task<T> RetryOwnAsync<T>(Func<AppDbContext, Task<T>> write)
     {
+        var spent = Stopwatch.StartNew();
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -184,12 +193,10 @@ public sealed partial class UserStore
                 await transaction.CommitAsync();
                 return result;
             }
-            // PostgreSQL could not serialize two writes: the next try sees what the other one did.
-            // EF wraps the failure, so the causes are looked at too.
-            catch (Exception ex) when (attempt < 40
-                && (ex as DbException ?? ex.InnerException as DbException ?? ex.InnerException?.InnerException as DbException) is { IsTransient: true })
+            // The next try sees what the other write did. The random pause keeps the two from meeting again.
+            catch (Exception ex) when (attempt < 8 && spent.Elapsed < TimeSpan.FromSeconds(2) && IsWriteConflict(ex))
             {
-                await Task.Delay(Random.Shared.Next(10 * attempt));
+                await Task.Delay(Random.Shared.Next(20 * attempt));
             }
         }
     }
