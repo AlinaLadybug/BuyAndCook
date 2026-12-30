@@ -82,7 +82,7 @@ public sealed class SocialSignInTests : IDisposable
     {
         var registered = await PostAsync(Client(), "/account/register", new() { ["email"] = "cook@example.com", ["password"] = "Test-password-1" });
         Assert.Equal(HttpStatusCode.Redirect, registered.StatusCode);
-        Assert.Equal("/login?error=exists", await SignInWithGoogleAsync(Client()));
+        Assert.Equal("/login?error=exists&returnUrl=%2Fsilpo", await SignInWithGoogleAsync(Client()));
     }
 
     [Fact]

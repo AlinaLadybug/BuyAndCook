@@ -1,6 +1,11 @@
 @page "/login"
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Services
 @using Microsoft.AspNetCore.Identity
 @inject SignInManager<IdentityUser> SignIn
+@inject IRecipeProvider Recipes
+@inject ILogger<Login> Logger
 
 <PageTitle>Вхід</PageTitle>
 
@@ -27,6 +32,11 @@
         {
             <div class="error" role="alert">Вхід не вдався: провайдер не підтвердив доступ або не передав email.</div>
         }
+        @if (recipe != null)
+        {
+            <p>Після входу додамо «@recipe.Name» у план.</p>
+        }
+        <p><a class="btn outline silpo-button-link" href="@AccountEndpoints.GuestAddress(ReturnUrl)" target="_top">Переглянути рецепти без входу</a></p>
     </section>
 
     @if (providers.Count > 0)
@@ -36,6 +46,7 @@
             <form class="silpo-form" method="post" action="/account/external" data-enhance="false">
                 <AntiforgeryToken />
                 <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                <input type="hidden" name="add" value="@recipe?.Id" />
                 @foreach (var provider in providers)
                 {
                     <button class="btn primary" name="provider" value="@provider.Name">Увійти через @provider.DisplayName</button>
@@ -51,6 +62,7 @@
             <form class="silpo-form" method="post" action="@action" data-enhance="false">
                 <AntiforgeryToken />
                 <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                <input type="hidden" name="add" value="@recipe?.Id" />
                 <label class="silpo-field">Email
                     <input class="input" type="email" name="email" autocomplete="email" required />
                 </label>
@@ -76,9 +88,26 @@
 
     [SupplyParameterFromQuery] private string? Error { get; set; }
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery] private string? Add { get; set; }
 
+    private Recipe? recipe;
     private IReadOnlyList<Microsoft.AspNetCore.Authentication.AuthenticationScheme> providers = [];
 
-    protected override async Task OnInitializedAsync() =>
+    protected override async Task OnInitializedAsync()
+    {
         providers = [.. await SignIn.GetExternalAuthenticationSchemesAsync()];
+        if (string.IsNullOrEmpty(Add))
+        {
+            return;
+        }
+
+        try
+        {
+            recipe = (await Recipes.GetRecipesAsync()).FirstOrDefault(item => item.Id == Add);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not load the recipe to add after sign-in.");
+        }
+    }
 }

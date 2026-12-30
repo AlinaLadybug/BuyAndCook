@@ -38,7 +38,9 @@ public static class SocialSignIn
         // Cancelling on the provider's page is not a server error.
         options.Events.OnRemoteFailure = context =>
         {
-            context.Response.Redirect("/login?error=external");
+            context.Response.Redirect(AccountEndpoints.LoginAddress("external",
+                context.Properties?.GetString("returnUrl"),
+                context.Properties?.GetString("add")));
             context.HandleResponse();
             return Task.CompletedTask;
         };

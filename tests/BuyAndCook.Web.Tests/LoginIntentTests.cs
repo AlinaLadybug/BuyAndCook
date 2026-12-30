@@ -1,0 +1,286 @@
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using BuyAndCook.Application.Abstractions;
+using BuyAndCook.Domain.Models;
+using BuyAndCook.Web.Data;
+using Microsoft.AspNetCore.Authentication.Google;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BuyAndCook.Web.Tests;
+
+public sealed class LoginIntentTests : IDisposable
+{
+    private const string Email = "cook@example.com";
+    private const string Password = "Test-password-1";
+    private const string Recipe = "plov-pork";
+    private const string Catalogue = "/?recipe=plov-pork";
+    private const string Intent = "returnUrl=%2F%3Frecipe%3Dplov-pork&add=plov-pork";
+
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"intent-{Guid.NewGuid():N}.db");
+    private readonly WebApplicationFactory<Program> _app;
+
+    public LoginIntentTests() => _app = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    {
+        builder.UseEnvironment("Development");
+        builder.UseSetting("Database:Path", _path);
+        builder.UseSetting("SilpoMcp:UseStub", "true");
+        builder.UseSetting("Authentication:Google:ClientId", "test-id");
+        builder.UseSetting("Authentication:Google:ClientSecret", "test-secret");
+        builder.ConfigureTestServices(services => services.Configure<GoogleOptions>(
+            GoogleDefaults.AuthenticationScheme, options => options.BackchannelHttpHandler = new FakeGoogle()));
+    });
+
+    public void Dispose()
+    {
+        _app.Dispose();
+        SqliteConnection.ClearAllPools();
+        File.Delete(_path);
+    }
+
+    private sealed class FakeGoogle : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var json = request.Method == HttpMethod.Post
+                ? """{"access_token":"token","token_type":"Bearer","expires_in":3600}"""
+                : """{"id":"42","email":"cook@example.com","name":"Cook"}""";
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private sealed class BrokenRecipes : IRecipeProvider
+    {
+        public Task<IReadOnlyList<Recipe>> GetRecipesAsync() => throw new InvalidOperationException("broken");
+    }
+
+    private static HttpClient Client(WebApplicationFactory<Program> app) => app.CreateClient(new WebApplicationFactoryClientOptions
+    {
+        AllowAutoRedirect = false,
+        BaseAddress = new Uri("https://localhost") // the correlation cookie is Secure
+    });
+
+    private HttpClient Client() => Client(_app);
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string url, Dictionary<string, string> fields)
+    {
+        var page = await client.GetStringAsync("/login");
+        fields["__RequestVerificationToken"] = Regex.Match(page, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
+        return await client.PostAsync(url, new FormUrlEncodedContent(fields));
+    }
+
+    private static Dictionary<string, string> Fields(string? add = Recipe, string returnUrl = Catalogue, string password = Password)
+    {
+        var fields = new Dictionary<string, string> { ["email"] = Email, ["password"] = password, ["returnUrl"] = returnUrl };
+        if (add != null)
+        {
+            fields["add"] = add;
+        }
+
+        return fields;
+    }
+
+    private static async Task<string> SubmitAsync(HttpClient client, string url, Dictionary<string, string> fields) =>
+        (await PostAsync(client, url, fields)).Headers.Location!.OriginalString;
+
+    private static async Task<string> GoogleAsync(HttpClient client, bool cancel = false, string? add = Recipe)
+    {
+        var fields = new Dictionary<string, string> { ["provider"] = "Google", ["returnUrl"] = Catalogue };
+        if (add != null)
+        {
+            fields["add"] = add;
+        }
+
+        var challenge = await PostAsync(client, "/account/external", fields);
+        var query = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query);
+        Assert.DoesNotContain("add=", query["redirect_uri"].ToString());
+        var state = Uri.EscapeDataString(query["state"].ToString());
+        var returned = await client.GetAsync($"/signin-google?{(cancel ? "error=access_denied" : "code=code")}&state={state}");
+        if (cancel)
+        {
+            return returned.Headers.Location!.OriginalString;
+        }
+
+        Assert.DoesNotContain("add=", returned.Headers.Location!.OriginalString);
+        return (await client.GetAsync(returned.Headers.Location)).Headers.Location!.OriginalString;
+    }
+
+    private async Task<IReadOnlyList<string>> PlanAsync()
+    {
+        using var scope = _app.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByNameAsync(Email);
+        return await _app.Services.GetRequiredService<UserStore>().GetPlanAsync(user!.Id);
+    }
+
+    private async Task<int> PlanCountAsync()
+    {
+        using var scope = _app.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<AppDbContext>().PlanItems.Count();
+    }
+
+    private static async Task<string> PageAsync(HttpClient client, string url) =>
+        WebUtility.HtmlDecode(await client.GetStringAsync(url));
+
+    [Fact]
+    public async Task The_login_page_names_the_recipe_and_carries_it_in_every_form()
+    {
+        var html = await PageAsync(Client(), $"/login?{Intent}");
+
+        var recipes = await _app.Services.GetRequiredService<IRecipeProvider>().GetRecipesAsync();
+        Assert.Contains($"Після входу додамо «{recipes.Single(r => r.Id == Recipe).Name}» у план.", html);
+        Assert.Equal(3, Regex.Matches(html, $"name=\"add\" value=\"{Recipe}\"").Count);
+    }
+
+    [Fact]
+    public async Task An_unknown_recipe_is_ignored()
+    {
+        var client = Client();
+        var html = await PageAsync(client, "/login?add=no-such-recipe");
+        Assert.DoesNotContain("Після входу", html);
+        Assert.DoesNotContain("value=\"no-such-recipe\"", html);
+
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/register", Fields("no-such-recipe")));
+        Assert.Empty(await PlanAsync());
+    }
+
+    [Fact]
+    public async Task Registration_and_password_sign_in_add_the_recipe_once()
+    {
+        Assert.Equal(Catalogue, await SubmitAsync(Client(), "/account/register", Fields()));
+        Assert.Equal([Recipe], await PlanAsync());
+        Assert.Equal(Catalogue, await SubmitAsync(Client(), "/account/login", Fields()));
+        Assert.Equal([Recipe], await PlanAsync());
+    }
+
+    [Fact]
+    public async Task Password_sign_in_adds_the_recipe()
+    {
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        Assert.Empty(await PlanAsync());
+
+        Assert.Equal(Catalogue, await SubmitAsync(Client(), "/account/login", Fields()));
+        Assert.Equal([Recipe], await PlanAsync());
+    }
+
+    [Fact]
+    public async Task Google_sign_in_adds_the_recipe_once()
+    {
+        Assert.Equal(Catalogue, await GoogleAsync(Client()));
+        Assert.Equal([Recipe], await PlanAsync());
+        Assert.Equal(Catalogue, await GoogleAsync(Client()));
+        Assert.Equal([Recipe], await PlanAsync());
+    }
+
+    [Fact]
+    public async Task Without_add_nothing_is_added()
+    {
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        await SubmitAsync(Client(), "/account/login", Fields(add: null));
+
+        Assert.Empty(await PlanAsync());
+    }
+
+    [Fact]
+    public async Task A_wrong_password_keeps_the_action_for_the_next_try()
+    {
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        var client = Client();
+
+        var failed = await SubmitAsync(client, "/account/login", Fields(password: "wrong-password"));
+
+        Assert.Equal($"/login?error=login&{Intent}", failed);
+        Assert.Empty(await PlanAsync());
+        Assert.Contains($"name=\"add\" value=\"{Recipe}\"", await PageAsync(client, failed));
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/login", Fields()));
+        Assert.Equal([Recipe], await PlanAsync());
+    }
+
+    [Fact]
+    public async Task Failures_without_an_action_keep_the_plain_address()
+    {
+        var fields = new Dictionary<string, string> { ["email"] = Email, ["password"] = "wrong-password" };
+        Assert.Equal("/login?error=login", await SubmitAsync(Client(), "/account/login", fields));
+    }
+
+    [Fact]
+    public async Task Registration_errors_keep_the_action()
+    {
+        Assert.Equal($"/login?error=register&{Intent}", await SubmitAsync(Client(), "/account/register", Fields(password: "short")));
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        Assert.Equal($"/login?error=exists&{Intent}", await SubmitAsync(Client(), "/account/register", Fields()));
+        Assert.Equal($"/login?error=exists&{Intent}", await GoogleAsync(Client()));
+        Assert.Empty(await PlanAsync());
+    }
+
+    [Fact]
+    public async Task Cancelling_at_the_provider_keeps_the_action()
+    {
+        Assert.Equal($"/login?error=external&{Intent}", await GoogleAsync(Client(), cancel: true));
+        Assert.Equal(0, await PlanCountAsync());
+    }
+
+    [Fact]
+    public async Task The_rate_limit_keeps_the_action()
+    {
+        using var app = _app.WithWebHostBuilder(builder => builder.UseSetting("RateLimits:AuthPerMinute", "1"));
+        var client = Client(app);
+        await SubmitAsync(client, "/account/login", Fields(password: "wrong-password"));
+
+        Assert.Equal($"/login?error=limit&{Intent}", await SubmitAsync(client, "/account/login", Fields()));
+        Assert.Equal("/login?error=limit", await SubmitAsync(client, "/account/login",
+            new() { ["email"] = Email, ["password"] = Password, ["returnUrl"] = "//evil.example" }));
+    }
+
+    [Theory]
+    [InlineData("https://evil.example")]
+    [InlineData("//evil.example")]
+    [InlineData("/\\evil.example")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("/\t/evil.example")]
+    [InlineData("/\n/evil.example")]
+    [InlineData("/\r\\evil.example")]
+    public async Task A_foreign_return_address_is_refused(string returnUrl)
+    {
+        var client = Client();
+
+        Assert.Equal("/login?error=register", await SubmitAsync(client, "/account/register", Fields(null, returnUrl, "short")));
+        Assert.Equal("/", await SubmitAsync(client, "/account/register", Fields(null, returnUrl)));
+        Assert.Equal("/", await SubmitAsync(Client(), "/account/login", Fields(null, returnUrl)));
+        Assert.Equal("/", GuestLink(await PageAsync(Client(), $"/login?returnUrl={Uri.EscapeDataString(returnUrl)}")));
+    }
+
+    [Theory]
+    [InlineData("/", "/")]
+    [InlineData(Catalogue, Catalogue)]
+    [InlineData("/silpo", "/")]
+    public async Task The_guest_link_leads_to_the_catalogue(string returnUrl, string expected)
+    {
+        var response = await Client().GetAsync($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}&add={Recipe}");
+
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+        Assert.Equal(expected, GuestLink(html));
+        Assert.Matches("<a [^>]*target=\"_top\"[^>]*>Переглянути рецепти без входу</a>", html);
+        Assert.DoesNotContain(response.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies : [],
+            cookie => cookie.StartsWith("buyandcook-user"));
+        Assert.Equal(0, await PlanCountAsync());
+    }
+
+    private static string GuestLink(string html) =>
+        Regex.Match(html, "<a [^>]*href=\"([^\"]*)\"[^>]*>Переглянути рецепти без входу</a>").Groups[1].Value;
+
+    [Fact]
+    public async Task A_failed_plan_write_does_not_stop_the_sign_in()
+    {
+        using var app = _app.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddSingleton<IRecipeProvider, BrokenRecipes>()));
+
+        Assert.Equal(Catalogue, await SubmitAsync(Client(app), "/account/register", Fields()));
+        Assert.Equal(0, await PlanCountAsync());
+    }
+}
