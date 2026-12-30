@@ -124,29 +124,29 @@ public sealed class OwnRecipeStoreTests : IDisposable
         Assert.Null((await _store.AddOwnRecipeAsync("b", new("x"))).Error);
     }
 
+    private static readonly OwnRecipeDraft Submitted = new("Суп", [new("Морква", 2, "шт")], ["Звари."], Author: "Галя");
+
     [Fact]
-    public async Task The_same_submission_is_one_recipe_with_the_latest_content()
+    public async Task The_same_submission_with_the_same_content_is_one_recipe()
     {
         var submission = Guid.NewGuid().ToString("N");
-        var first = await _store.AddOwnRecipeAsync("a", new("Суп"), submission);
-        var created = await CreatedAsync("a");
+        var first = await _store.AddOwnRecipeAsync("a", Submitted, submission);
 
-        var second = await _store.AddOwnRecipeAsync("a", new("Борщ", [new("Буряк", 1, "шт")]), submission);
+        // The same after cleaning, and twice at once.
+        var again = await _store.AddOwnRecipeAsync("a", Submitted with { Name = " Суп\u0000 " }, submission);
+        var both = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => _store.AddOwnRecipeAsync("a", Submitted, submission))));
 
-        Assert.Equal($"own-{submission}", first.Id);
-        Assert.Equal(first, second);
-        var recipe = Assert.Single(await _store.GetOwnRecipesAsync("a"));
-        Assert.Equal(("Борщ", "Буряк"), (recipe.Name, recipe.Ingredients.Single().Name));
-        Assert.Equal(created, await CreatedAsync("a"));
+        Assert.All([first, again, .. both], added => Assert.Equal(first, added));
+        Assert.Single(await _store.GetOwnRecipesAsync("a"));
 
-        // Another person's row with the same id is neither found nor changed.
-        Assert.Null((await _store.AddOwnRecipeAsync("b", new("Чуже"), submission)).Error);
-        Assert.Equal("Борщ", Assert.Single(await _store.GetOwnRecipesAsync("a")).Name);
-        Assert.Equal("Чуже", Assert.Single(await _store.GetOwnRecipesAsync("b")).Name);
+        // Another person's copy is another row.
+        Assert.Null((await _store.AddOwnRecipeAsync("b", Submitted, submission)).Error);
+        Assert.Single(await _store.GetOwnRecipesAsync("a"));
+        Assert.Single(await _store.GetOwnRecipesAsync("b"));
     }
 
     [Fact]
-    public async Task Two_saves_of_one_submission_at_once_make_one_recipe()
+    public async Task Parallel_first_saves_of_one_submission_make_one_recipe()
     {
         for (var i = 0; i < 10; i++)
         {
@@ -155,32 +155,51 @@ public sealed class OwnRecipeStoreTests : IDisposable
             var results = await Task.WhenAll(Enumerable.Range(0, 2)
                 .Select(_ => Task.Run(() => _store.AddOwnRecipeAsync("a", new("x"), submission))));
 
-            Assert.All(results, result => Assert.Equal($"own-{submission}", result.Id));
+            Assert.Equal(results[0], results[1]);
+            Assert.Null(results[0].Error);
         }
 
         Assert.Equal(10, (await _store.GetOwnRecipesAsync("a")).Count);
     }
 
     [Fact]
-    public async Task A_repeated_save_takes_no_new_place_and_a_bad_id_is_replaced()
+    public async Task Other_content_under_the_same_submission_never_overwrites()
     {
         var submission = Guid.NewGuid().ToString("N");
-        await _store.AddOwnRecipeAsync("a", new("x"), submission);
+        OwnRecipeDraft[] drafts =
+        [
+            Submitted, Submitted with { Name = "Борщ" }, Submitted with { Author = null }, Submitted with { Servings = 2 },
+            Submitted with { TotalMinutes = 2 }, Submitted with { SourceUrl = "https://example.com" },
+            Submitted with { Ingredients = [new("Морква", 3, "шт")] }, Submitted with { Steps = ["Спечи."] }
+        ];
+        var ids = new List<string>();
+        foreach (var draft in drafts)
+        {
+            ids.Add((await _store.AddOwnRecipeAsync("a", draft, submission)).Id!);
+        }
+
+        Assert.Equal(drafts.Length, ids.Distinct().Count());
+        var stored = (await _store.GetOwnRecipesAsync("a")).ToDictionary(recipe => recipe.Id);
+        Assert.Equal(drafts.Length, stored.Count);
+        Assert.Equal(("Суп", "Галя", "Звари."), (stored[ids[0]].Name, stored[ids[0]].Author, stored[ids[0]].Steps.Single()));
+        Assert.Equal("Борщ", stored[ids[1]].Name);
+    }
+
+    [Fact]
+    public async Task At_the_limit_an_unchanged_repeat_works_and_a_changed_one_is_refused()
+    {
+        var submission = Guid.NewGuid().ToString("N");
+        var first = await _store.AddOwnRecipeAsync("a", Submitted, submission);
         for (var i = 1; i < 200; i++)
         {
             await AddAsync("a", $"r{i}");
         }
 
-        Assert.Null((await _store.AddOwnRecipeAsync("a", new("y"), submission)).Error);
-        Assert.Equal(OwnRecipeError.TooManyRecipes, (await _store.AddOwnRecipeAsync("a", new("z"), "../x")).Error);
-        Assert.StartsWith("own-", (await _store.AddOwnRecipeAsync("b", new("z"), "../x")).Id);
+        Assert.Equal(first, await _store.AddOwnRecipeAsync("a", Submitted, submission));
+        Assert.Equal(OwnRecipeError.TooManyRecipes, (await _store.AddOwnRecipeAsync("a", Submitted with { Name = "Інший" }, submission)).Error);
+        Assert.Equal(200, (await _store.GetOwnRecipesAsync("a")).Count);
+        Assert.StartsWith("own-", (await _store.AddOwnRecipeAsync("b", Submitted, "../x")).Id);
         Assert.DoesNotContain("..", (await _store.GetOwnRecipesAsync("b")).Single().Id);
-    }
-
-    private async Task<DateTime> CreatedAsync(string user)
-    {
-        await using var db = _database.CreateDbContext();
-        return (await db.OwnRecipes.SingleAsync(own => own.UserId == user)).CreatedAt;
     }
 
     [Fact]

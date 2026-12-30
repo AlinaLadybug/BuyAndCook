@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -43,8 +44,8 @@ public sealed partial class UserStore
     private static readonly JsonSerializerOptions Stored = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
-    /// A <paramref name="submissionId"/> (a Guid in the "N" form) names the recipe: sent again, it updates that
-    /// recipe of this person instead of adding a second one.
+    /// With a <paramref name="submissionId"/> (a Guid in the "N" form) the same content sent again is the same
+    /// recipe of this person and nothing is written. Nothing is ever overwritten: other content is another recipe.
     /// </summary>
     public async Task<OwnRecipeAdded> AddOwnRecipeAsync(string userId, OwnRecipeDraft draft, string? submissionId = null)
     {
@@ -105,7 +106,7 @@ public sealed partial class UserStore
         var row = new OwnRecipe
         {
             UserId = userId,
-            Id = Guid.TryParseExact(submissionId, "N", out var submitted) ? OwnRecipe.IdOf(submitted) : OwnRecipe.NewId(),
+            Id = OwnRecipe.NewId(),
             Name = name,
             SourceUrl = source.Length > 0 ? source : null,
             Author = author.Length > 0 ? author : null,
@@ -121,16 +122,20 @@ public sealed partial class UserStore
             return new(null, OwnRecipeError.TooLarge);
         }
 
+        if (Guid.TryParseExact(submissionId, "N", out var submitted))
+        {
+            // The id comes from the submission and everything stored, as a JSON array: no two contents read alike.
+            var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new object?[]
+                { submitted, row.Name, row.SourceUrl, row.Author, row.Servings, row.TotalMinutes, row.IngredientsJson, row.StepsJson }, Stored));
+            row.Id = OwnRecipe.IdOf(new Guid(hash.AsSpan(0, 16)));
+        }
+
         // Serializable: two adds at once must not both take the last place.
         return await SerializableAsync(async db =>
         {
-            // Always this person's row: the key holds the user. Sent again, maybe after an edit, it takes no new place.
-            if (await db.OwnRecipes.FindAsync(userId, row.Id) is { } stored)
+            // Stored already: this person's row, as the key holds the user. It takes no new place.
+            if (await db.OwnRecipes.AnyAsync(own => own.UserId == userId && own.Id == row.Id))
             {
-                var created = stored.CreatedAt;
-                db.Entry(stored).CurrentValues.SetValues(row);
-                stored.CreatedAt = created;
-                await db.SaveChangesAsync();
                 return new OwnRecipeAdded(row.Id);
             }
 

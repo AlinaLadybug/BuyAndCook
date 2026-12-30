@@ -10,8 +10,9 @@
 
 <form class="ui-form" novalidate @ref="_form" @onsubmit:preventDefault @onsubmit="() => { }" @onfocusout="StoreDueAsync">
     <fieldset disabled="@(!_ready)">
-    @* The fields wait while they are stored; the button stays, so that it keeps the keyboard focus. *@
-    <fieldset disabled="@_saving">
+    @* The fields wait while they are stored; the button stays, so that it keeps the keyboard focus.
+       RecipeForm.razor.js locks them at the press, before the server hears of it: Blazor must not set "disabled" here. *@
+    <fieldset data-fields>
         @if (_restored)
         {
             <p class="ui-muted" role="status">Повернули те, що було набрано раніше.</p>
@@ -151,7 +152,7 @@
             @* A new element for each press, so the same words are announced again. *@
             <p class="ui-error" role="alert" @key="@($"summary-{_attempt}")">@_summary</p>
         }
-        <button type="button" class="ui-btn ui-btn-lime" aria-disabled="@(_saving ? "true" : null)" @onclick="SaveAsync">@(_saving ? "Зберігаю…" : "Зберегти рецепт")</button>
+        <button type="button" class="ui-btn ui-btn-lime" data-save aria-disabled="@(_saving ? "true" : null)" @onclick="SaveAsync">@(_saving ? "Зберігаю…" : "Зберегти рецепт")</button>
     </fieldset>
 </form>
 
@@ -208,6 +209,7 @@
             await RestoreAsync();
             _self = DotNetObjectReference.Create(this);
             await _module.InvokeVoidAsync("limitPaste", _form, _self, RecipeFormModel.MaxFieldLength);
+            await _module.InvokeVoidAsync("lockOnSave", _form);
             _ready = true;
             StateHasChanged();
         }
@@ -410,8 +412,8 @@
         {
             _summary = Summary(errors);
             _summaryOfCheck = true;
+            await UnlockAsync();
             _focus = errors[0].Key;
-            _saving = false;
             return;
         }
 
@@ -426,20 +428,20 @@
         {
             Logger.LogError(ex, "Own recipe saving failed");
             _summary = "Не вдалося зберегти рецепт. Набране лишилося на місці, спробуй ще раз.";
-            _saving = false;
+            await UnlockAsync();
             return;
         }
 
         if (added.Error is { } error)
         {
             _summary = RecipeFormModel.Explain(error);
+            await UnlockAsync();
             if (RecipeFormModel.FieldOf(error) is { } field)
             {
                 _errors[field] = _summary;
                 _focus = field;
             }
 
-            _saving = false;
             return;
         }
 
@@ -465,6 +467,20 @@
         else
         {
             context.PreventNavigation();
+        }
+    }
+
+    // After every failure: the browser locked the fields itself, so no render gives them back.
+    private async Task UnlockAsync()
+    {
+        _saving = false;
+        try
+        {
+            await _module!.InvokeVoidAsync("unlock", _form);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Recipe fields could not be unlocked");
         }
     }
 

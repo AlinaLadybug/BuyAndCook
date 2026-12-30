@@ -29,16 +29,36 @@ export function focus(id) {
 }
 
 // A field's text goes to the server twice in one message: a paste too big for it is refused here,
-// before it is in the field. Nothing is cut.
+// before it is in the field. Nothing is cut. The message is measured as sent, as JSON in UTF-8, where a
+// control character takes six bytes; the server takes 128 KB (Program.cs).
 export function limitPaste(form, component, max) {
+    const tooBig = text => text.length > max || 2 * new TextEncoder().encode(JSON.stringify(text)).length > 112 * 1024;
     const check = (event, data, replaces) => {
         const field = event.target;
         if (!field.matches?.('input, textarea')) return;
-        const selected = replaces ? (field.selectionEnd ?? 0) - (field.selectionStart ?? 0) : 0;
-        if (field.value.length - selected + (data?.getData('text') ?? '').length <= max) return;
+        // Null for an input of a kind that tells no selection: nothing counts as replaced then.
+        const start = (replaces ? field.selectionStart : null) ?? field.value.length;
+        const end = (replaces ? field.selectionEnd : null) ?? start;
+        if (!tooBig(field.value.slice(0, start) + (data?.getData('text') ?? '') + field.value.slice(end))) return;
         event.preventDefault();
         component.invokeMethodAsync('RefusePaste', field.dataset.key);
     };
     form.addEventListener('paste', event => check(event, event.clipboardData, true));
     form.addEventListener('drop', event => check(event, event.dataTransfer, false));
+}
+
+// The fields lock at the press itself: on a slow line the server's word comes too late, and what is typed
+// meanwhile would be lost. The server unlocks them after a failure.
+export function lockOnSave(form) {
+    form.addEventListener('click', event => {
+        const button = event.target.closest('[data-save]');
+        if (!button) return;
+        // Safari does not focus a pressed button, and the field that had the focus is about to be locked.
+        button.focus();
+        form.querySelector('[data-fields]').disabled = true;
+    });
+}
+
+export function unlock(form) {
+    form.querySelector('[data-fields]').disabled = false;
 }

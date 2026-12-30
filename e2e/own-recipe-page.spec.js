@@ -226,10 +226,10 @@ test('leaving asks only when something is typed, and a reload keeps the text', a
   await expect(page).toHaveURL(/recipes\/new/);
   await expect(nameField(page)).toHaveValue('Чернетка');
 
-  // Reload: the browser asks, and the text comes back.
+  // Reload: the browser is told to ask (Playwright's Firefox shows no such dialog), and the text comes back.
   answer = true;
+  expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
   await page.reload();
-  await expect.poll(() => asked).toEqual(['confirm', 'beforeunload']);
   await expect(nameField(page)).toBeEnabled();
   await expect(nameField(page)).toHaveValue('Чернетка');
   await expect(field(page, 'Крок 1')).toHaveValue('Довгий крок. '.repeat(100));
@@ -333,24 +333,49 @@ test('a reload keeps the text of a field that was not left', async ({ page }) =>
   await expect(field(page, 'Крок 1')).toHaveValue('Не виходячи з поля');
 });
 
-test('a reload during a save and a second save make one recipe', async ({ page }) => {
-  await newForm(page);
-  page.on('dialog', (dialog) => dialog.accept());
-  const name = `Двічі ${Date.now()}`;
-  await nameField(page).fill(name);
+// The same text sent twice is one recipe; a changed one is a second recipe, and the first stays as it was.
+for (const edited of [false, true]) {
+  test(`a reload during a save and a second save${edited ? ' after an edit' : ''}`, async ({ page }) => {
+    await newForm(page);
+    page.on('dialog', (dialog) => dialog.accept());
+    const name = `Двічі ${edited} ${Date.now()}`;
+    const second = edited ? `${name} змінений` : name;
+    await nameField(page).fill(name);
 
-  await whileLocked(async () => {
-    await save(page).click();
-    await expect(page.getByRole('button', { name: 'Зберігаю…' })).toBeVisible();
-    await page.reload();
-    await expect(nameField(page)).toHaveValue(name);
-    await nameField(page).fill(`${name} змінений`);
-    await save(page).click();
-    await expect(page.getByRole('button', { name: 'Зберігаю…' })).toBeVisible();
+    await whileLocked(async () => {
+      await save(page).click();
+      await expect(page.getByRole('button', { name: 'Зберігаю…' })).toBeVisible();
+      await page.reload();
+      await expect(nameField(page)).toHaveValue(name);
+      await nameField(page).fill(second);
+      await save(page).click();
+      await expect(page.getByRole('button', { name: 'Зберігаю…' })).toBeVisible();
+    });
+
+    await expect(page.getByRole('dialog', { name: second })).toBeVisible();
+    // The save of the closed page may end after that of the new one.
+    await page.waitForTimeout(1000);
+    expect([count(name), count(second)]).toEqual([1, 1]);
   });
+}
 
-  await expect(page.getByRole('dialog', { name: `${name} змінений` })).toBeVisible();
-  await expect.poll(() => count(name) + count(`${name} змінений`)).toBe(1);
+test('two different recipes from a duplicated tab are two recipes', async ({ page }) => {
+  await newForm(page);
+  const name = `Вкладка ${Date.now()}`;
+  await nameField(page).fill(name);
+  await expect.poll(async () => (await draft(page))?.Name).toBe(name);
+
+  // window.open copies sessionStorage, as "duplicate tab" does: both forms send one submission id.
+  const [copy] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open('/recipes/new'); })]);
+  await expect(nameField(copy)).toHaveValue(name);
+  expect((await draft(copy)).SubmissionId).toBe((await draft(page)).SubmissionId);
+
+  await save(page).click();
+  await expect(page.getByRole('dialog', { name })).toBeVisible();
+  await nameField(copy).fill(`${name} другий`);
+  await save(copy).click();
+  await expect(copy.getByRole('dialog', { name: `${name} другий` })).toBeVisible();
+  expect([count(name), count(`${name} другий`)]).toEqual([1, 1]);
 });
 
 test('an old draft gets an id before the first write, and an emptied form a new one', async ({ page }) => {
@@ -410,8 +435,26 @@ test('the fields wait for a slow save and come back after a failed one', async (
   await expect(page.getByRole('dialog')).toContainText('Рецепт збережено');
 });
 
-test('a long step is not lost, and a paste too big for a field is refused', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+// A real copy and paste into the focused field: only Chromium lets a test write the clipboard itself.
+async function paste(page, text) {
+  const target = await page.evaluateHandle(() => document.activeElement);
+  await page.evaluate((value) => {
+    const source = document.createElement('textarea');
+    source.id = 'copy-source';
+    source.value = value;
+    document.body.append(source);
+    source.select();
+  }, text);
+  await page.keyboard.press('ControlOrMeta+C');
+  await target.evaluate((field) => {
+    document.getElementById('copy-source').remove();
+    field.focus();
+    field.select();
+  });
+  await page.keyboard.press('ControlOrMeta+V');
+}
+
+test('a long step is not lost, and a paste too big for a field is refused', async ({ page }) => {
   await newForm(page);
   const name = `Довгий ${Date.now()}`;
   const long = 'я'.repeat(10000);
@@ -423,10 +466,16 @@ test('a long step is not lost, and a paste too big for a field is refused', asyn
   expect(count(name)).toBe(0);
 
   await field(page, 'Автор').fill('Галя');
-  await page.evaluate(() => navigator.clipboard.writeText('б'.repeat(40000)));
-  await page.keyboard.press('ControlOrMeta+V');
-  await expect(field(page, 'Автор')).toHaveAccessibleDescription(/Текст задовгий: .* Нічого не вставлено/);
-  await expect(field(page, 'Автор')).toHaveValue('Галя');
+  // 40 000 characters; then 14 000 control characters, under the limit of characters but 168 KB as sent.
+  for (const text of ['б'.repeat(40000), '\u0001'.repeat(14000)]) {
+    await field(page, 'Автор').focus();
+    await paste(page, text);
+    await expect(field(page, 'Автор')).toHaveAccessibleDescription(/Текст задовгий: .* Нічого не вставлено/);
+    await expect(field(page, 'Автор')).toHaveValue('Галя');
+    // The next change takes the message away.
+    await field(page, 'Порції').fill(text.length > 20000 ? '2' : '3');
+    await expect(field(page, 'Автор')).not.toHaveAttribute('aria-invalid', /.*/);
+  }
 
   await field(page, 'Крок 1').fill('Звари.');
   await save(page).click();
@@ -529,4 +578,46 @@ test('a failed delete of a long recipe says so next to the button, once', async 
   } finally {
     run('ALTER TABLE OwnRecipesAway RENAME TO OwnRecipes');
   }
+});
+
+test('the fields lock at the press on a slow line, and open again after each failure', async ({ page }) => {
+  await newForm(page);
+  // What the server says arrives late; what the browser says does not.
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => setTimeout(() => socket.send(message), 500));
+  });
+  // A new page, so that its connection goes through the delay.
+  await page.goto('/recipes/new');
+  await expect(nameField(page)).toBeEnabled({ timeout: 15000 });
+  const press = async () => {
+    await save(page).click();
+    // At once, long before the server can answer.
+    expect(await nameField(page).isDisabled()).toBe(true);
+    expect(await field(page, 'Крок 1').isDisabled()).toBe(true);
+  };
+
+  // A failed check, twice: nothing of the form's state changes the second time.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await field(page, 'Порції').click();
+    await press();
+    await expect(nameField(page)).toBeEnabled();
+    await expect(nameField(page)).toBeFocused();
+  }
+
+  await nameField(page).fill(`Повільна мережа ${Date.now()}`);
+  run('ALTER TABLE OwnRecipes RENAME TO OwnRecipesAway');
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await press();
+      await expect(page.getByRole('alert')).toContainText('Не вдалося зберегти');
+      await expect(nameField(page)).toBeEnabled();
+    }
+  } finally {
+    run('ALTER TABLE OwnRecipesAway RENAME TO OwnRecipes');
+  }
+
+  await press();
+  await expect(page.getByRole('dialog')).toContainText('Рецепт збережено', { timeout: 15000 });
 });
