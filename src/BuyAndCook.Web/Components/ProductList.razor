@@ -55,7 +55,7 @@
                         <label class="ui-tick" @onmousedown="MarkPress">
                             @* preventDefault: the box changes only when the page says the store has the change. *@
                             <input type="checkbox" aria-describedby="@amount" checked="@ticked" disabled="@(_ticks == null || _readFailed)"
-                                   @onclick="() => ToggleAsync(item)" @onclick:preventDefault="true" />
+                                   @onclick="() => ToggleAsync(item, !ticked)" @onclick:preventDefault="true" />
                             <span>@item.Name</span>
                         </label>
                         @Sources(dishes)
@@ -170,7 +170,7 @@
         }
     }
 
-    private async Task ToggleAsync(Ingredient item)
+    private async Task ToggleAsync(Ingredient item, bool tick) // tick: the opposite of what the box showed
     {
         var key = ShoppingListGenerator.KeyOf(item);
         // The second click of a double click must not undo the first.
@@ -182,7 +182,7 @@
         }
 
         _writeFailed = false;
-        await WriteAsync(item, !IsTicked(item));
+        await WriteAsync(item, tick);
     }
 
     private async Task ToggleAllAsync(MouseEventArgs press)
@@ -203,6 +203,13 @@
             while (stored && _writing.TryGetValue(ShoppingListGenerator.KeyOf(item), out var earlier))
             {
                 stored = await earlier;
+            }
+
+            // Its dish may have been removed meanwhile.
+            var key = ShoppingListGenerator.KeyOf(item);
+            if (Lines.All(line => ShoppingListGenerator.KeyOf(line.Item) != key))
+            {
+                continue;
             }
 
             if (stored && IsTicked(item) != tick)

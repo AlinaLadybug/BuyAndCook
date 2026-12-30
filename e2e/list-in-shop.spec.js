@@ -1,5 +1,19 @@
 const { test, expect } = require('@playwright/test');
 const { register } = require('./account');
+const os = require('os');
+const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
+
+// The server's own database, as playwright.config.js names it.
+const database = process.env.BUYANDCOOK_DB_PATH || path.join(os.tmpdir(), 'buyandcook-e2e', 'buyandcook-e2e.db');
+const sql = (statement) => {
+  const db = new DatabaseSync(database);
+  try {
+    db.exec(statement);
+  } finally {
+    db.close();
+  }
+};
 
 const card = (page, name) => page.getByTestId('recipe-card').filter({ hasText: name });
 const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
@@ -94,7 +108,8 @@ test('ticks the whole list and unticks it with one button', async ({ page }) => 
 
   await tick(page, 'Морква').click();
   await expect(tick(page, 'Морква')).toBeChecked();
-  await all.click();
+  // From the keyboard: Safari does not focus a button on a mouse click.
+  await all.press('Enter');
   await expect(checked).toHaveCount(count);
   await expect(left(page)).toHaveText(`Лишилося 0 з ${count}`);
   await expect(none).toBeFocused();
@@ -123,6 +138,32 @@ test('ticks the whole list and unticks it with one button', async ({ page }) => 
   await page.setViewportSize({ width: 320, height: 700 });
   for (const area of [page.locator('html'), listPanel(page).locator('.ui-panel-scroll')]) {
     expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+});
+
+test('a box pressed while all are being ticked does what it showed', async ({ page }) => {
+  await register(page);
+  await add(page, 'Борщ');
+  await openList(page);
+  const count = await products(page).count();
+  const first = list(page).getByRole('checkbox').first();
+
+  // The last insert takes seconds: the others are stored by then, and the screen still shows them open.
+  sql(`CREATE TRIGGER SlowLastTick BEFORE INSERT ON ListTicks
+    WHEN (SELECT count(*) FROM ListTicks WHERE UserId = NEW.UserId) = ${count - 1}
+    BEGIN SELECT count(*) FROM (WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 30000000) SELECT x FROM n); END`);
+  try {
+    await view(page, 'Позначити все купленим').click();
+    await page.waitForTimeout(500);
+    await expect(first).not.toBeChecked();
+    await first.click();
+    await expect(view(page, 'Зняти всі позначки')).toBeVisible({ timeout: 30000 });
+    // Time for the press on the box to be handled.
+    await page.waitForTimeout(1000);
+    await expect(first).toBeChecked();
+    await expect(left(page)).toHaveText(`Лишилося 0 з ${count}`);
+  } finally {
+    sql('DROP TRIGGER SlowLastTick');
   }
 });
 
