@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
@@ -84,7 +85,206 @@ public sealed class SocialSignInTests : IDisposable
     {
         var registered = await PostAsync(Client(), "/account/register", new() { ["email"] = "cook@example.com", ["password"] = "Test-password-1" });
         Assert.Equal(HttpStatusCode.Redirect, registered.StatusCode);
-        Assert.Equal("/login?error=exists-external&returnUrl=%2Fsilpo", await SignInWithGoogleAsync(Client()));
+        var client = Client();
+
+        Assert.Equal("/link-account", await SignInWithGoogleAsync(client));
+
+        Assert.False(await IsSignedInAsync(client));
+        Assert.Empty(await LoginsAsync());
+    }
+
+    private const string Email = "cook@example.com";
+    private const string Password = "Test-password-1";
+
+    private Task<HttpResponseMessage> RegisterAsync(HttpClient? client = null) =>
+        PostAsync(client ?? Client(), "/account/register", new() { ["email"] = Email, ["password"] = Password });
+
+    private static async Task<string> SubmitAsync(HttpClient client, string url, string password, string? email = null)
+    {
+        var fields = new Dictionary<string, string> { ["password"] = password };
+        if (email != null)
+        {
+            fields["email"] = email;
+        }
+
+        return (await PostAsync(client, url, fields)).Headers.Location!.OriginalString;
+    }
+
+    private static Task<string> LinkAsync(HttpClient client, string password = Password) =>
+        SubmitAsync(client, "/account/link", password);
+
+    private static async Task<bool> IsSignedInAsync(HttpClient client) =>
+        (await client.GetAsync("/set-password")).StatusCode == HttpStatusCode.OK;
+
+    private async Task<T> UsersAsync<T>(Func<UserManager<IdentityUser>, Task<T>> work)
+    {
+        using var scope = _app.Services.CreateScope();
+        return await work(scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>());
+    }
+
+    // The provider logins of the only account.
+    private Task<IList<UserLoginInfo>> LoginsAsync() =>
+        UsersAsync(async users => await users.GetLoginsAsync(Assert.Single(users.Users.ToList())));
+
+    private Task<string> UserIdAsync() => UsersAsync(users => Task.FromResult(Assert.Single(users.Users.ToList()).Id));
+
+    private static async Task<string> PageAsync(HttpClient client, string url) =>
+        WebUtility.HtmlDecode(await client.GetStringAsync(url));
+
+    [Fact]
+    public async Task The_password_links_Google_to_the_same_account_once()
+    {
+        await RegisterAsync();
+        var id = await UserIdAsync();
+        var client = Client();
+        Assert.Equal("/link-account", await SignInWithGoogleAsync(client));
+        var page = await PageAsync(client, "/link-account");
+        Assert.Contains(Email, page);
+        Assert.Contains("через Google", page);
+
+        Assert.Equal("/silpo", await LinkAsync(client));
+
+        Assert.True(await IsSignedInAsync(client));
+        Assert.Equal("Google", Assert.Single(await LoginsAsync()).LoginProvider);
+        Assert.Equal(id, await UserIdAsync());
+        // The waiting sign-in is gone with its cookie.
+        Assert.Equal("/login?error=external", await LinkAsync(client));
+        Assert.Equal("/silpo", await SignInWithGoogleAsync(Client()));
+        var byPassword = await PostAsync(Client(), "/account/login", new() { ["email"] = Email, ["password"] = Password });
+        Assert.Equal("/", byPassword.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task A_wrong_password_links_nothing_and_can_be_retried()
+    {
+        await RegisterAsync();
+        var client = Client();
+        await SignInWithGoogleAsync(client);
+
+        Assert.Equal("/link-account?error=login", await LinkAsync(client, "wrong-password"));
+
+        Assert.False(await IsSignedInAsync(client));
+        Assert.Empty(await LoginsAsync());
+        var page = await PageAsync(client, "/link-account?error=login");
+        Assert.Contains("role=\"alert\">Невірний email або пароль.", page);
+        Assert.Equal("/silpo", await LinkAsync(client));
+    }
+
+    [Fact]
+    public async Task Wrong_passwords_on_the_link_page_lock_the_account()
+    {
+        await RegisterAsync();
+        var client = Client();
+        await SignInWithGoogleAsync(client);
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            await LinkAsync(client, "wrong-password");
+        }
+
+        Assert.Equal("/link-account?error=login", await LinkAsync(client));
+        Assert.Empty(await LoginsAsync());
+    }
+
+    [Fact]
+    public async Task Without_a_waiting_sign_in_there_is_nothing_to_link()
+    {
+        await RegisterAsync();
+        var client = Client();
+
+        var page = await client.GetAsync("/link-account");
+
+        Assert.Equal("/login?error=external", page.Headers.Location!.OriginalString.Replace("https://localhost", ""));
+        Assert.Equal("/login?error=external", await SubmitAsync(client, "/account/link", Password, Email));
+        Assert.False(await IsSignedInAsync(client));
+        Assert.Empty(await LoginsAsync());
+    }
+
+    [Fact]
+    public async Task An_email_in_the_form_does_not_choose_the_account()
+    {
+        await RegisterAsync();
+        await PostAsync(Client(), "/account/register", new() { ["email"] = "other@example.com", ["password"] = "Other-password-1" });
+        var client = Client();
+        await SignInWithGoogleAsync(client);
+
+        Assert.Equal("/link-account?error=login", await SubmitAsync(client, "/account/link", "Other-password-1", "other@example.com"));
+        Assert.Equal("/silpo", await SubmitAsync(client, "/account/link", Password, "other@example.com"));
+
+        Assert.Single(await UsersAsync(async users => await users.GetLoginsAsync((await users.FindByEmailAsync(Email))!)));
+        Assert.Empty(await UsersAsync(async users => await users.GetLoginsAsync((await users.FindByEmailAsync("other@example.com"))!)));
+    }
+
+    [Fact]
+    public async Task A_two_factor_account_is_not_linked()
+    {
+        await RegisterAsync();
+        await UsersAsync(async users => await users.SetTwoFactorEnabledAsync((await users.FindByEmailAsync(Email))!, true));
+        var client = Client();
+        await SignInWithGoogleAsync(client);
+
+        Assert.Equal("/link-account?error=login", await LinkAsync(client));
+
+        Assert.False(await IsSignedInAsync(client));
+        Assert.Empty(await LoginsAsync());
+    }
+
+    [Fact]
+    public async Task A_Google_account_gets_a_password_that_is_never_replaced()
+    {
+        var client = Client();
+        await SignInWithGoogleAsync(client);
+        var id = await UserIdAsync();
+        Assert.Contains("action=\"/account/set-password\"", await PageAsync(client, "/set-password"));
+
+        Assert.Equal("/set-password?error=password", await SubmitAsync(client, "/account/set-password", "short"));
+        Assert.Contains("щонайменше 8 символів", await PageAsync(client, "/set-password?error=password"));
+        Assert.Equal("/set-password?done=1", await SubmitAsync(client, "/account/set-password", Password));
+
+        // Still signed in although the security stamp changed.
+        var done = await PageAsync(client, "/set-password?done=1");
+        Assert.Contains("role=\"status\"", done);
+        Assert.DoesNotContain("action=\"/account/set-password\"", done);
+        Assert.Equal("/set-password", await SubmitAsync(client, "/account/set-password", "Another-password-2"));
+        Assert.True(await UsersAsync(async users => await users.CheckPasswordAsync((await users.FindByIdAsync(id))!, Password)));
+        Assert.Contains("вже є пароль", await PageAsync(client, "/set-password"));
+        var byPassword = await PostAsync(Client(), "/account/login", new() { ["email"] = Email, ["password"] = Password });
+        Assert.Equal("/", byPassword.Headers.Location!.OriginalString);
+        Assert.Equal("/silpo", await SignInWithGoogleAsync(Client()));
+        Assert.Equal(id, await UserIdAsync());
+    }
+
+    [Fact]
+    public async Task A_guest_cannot_set_a_password()
+    {
+        await SignInWithGoogleAsync(Client());
+        var guest = Client();
+
+        var page = await guest.GetAsync("/set-password");
+
+        Assert.Equal("/login?ReturnUrl=%2Fset-password", page.Headers.Location!.OriginalString.Replace("https://localhost", ""));
+        Assert.Equal("/login?returnUrl=%2Fset-password", await SubmitAsync(guest, "/account/set-password", Password));
+        Assert.False(await UsersAsync(users => users.HasPasswordAsync(Assert.Single(users.Users.ToList()))));
+    }
+
+    [Theory]
+    [InlineData("/account/link", "/link-account")]
+    [InlineData("/account/set-password", "/set-password")]
+    public async Task The_rate_limit_answers_on_the_forms_own_page(string url, string page)
+    {
+        var passwordAccount = url == "/account/link";
+        if (passwordAccount)
+        {
+            await RegisterAsync();
+        }
+
+        // The Google challenge is the first post under the limit, the form the second.
+        using var app = _app.WithWebHostBuilder(builder => builder.UseSetting("RateLimits:AuthPerMinute", "2"));
+        var client = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost") });
+        await SignInWithGoogleAsync(client);
+        await SubmitAsync(client, url, "short");
+
+        Assert.Equal($"{page}?error=limit", await SubmitAsync(client, url, Password));
+        Assert.Contains("Забагато спроб", await PageAsync(client, $"{page}?error=limit"));
     }
 
     [Fact]

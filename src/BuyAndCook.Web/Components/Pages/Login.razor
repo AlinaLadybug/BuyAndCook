@@ -129,7 +129,14 @@
     private IReadOnlyList<Microsoft.AspNetCore.Authentication.AuthenticationScheme> providers = [];
 
     private RenderFragment? Alert => Message is { } message
-        ? @<p class="ui-error" role="alert">@message</p>
+        ? @<p class="ui-error" role="alert">
+            @(message + " ")
+            @if (Error == "exists" && providers.Count > 0)
+            {
+                <span>Якщо акаунт створено через @string.Join(" чи ", providers.Select(provider => provider.DisplayName)), увійди так само, а потім</span>
+                <a class="ui-link" href="/set-password" target="_top">додай пароль</a>
+            }
+        </p>
         : null;
 
     private string? Message => Error switch

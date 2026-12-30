@@ -219,6 +219,19 @@ public sealed class LoginIntentTests : IDisposable
     }
 
     [Fact]
+    public async Task Linking_a_provider_finishes_the_action_once()
+    {
+        await SubmitAsync(Client(), "/account/register", Fields(add: null));
+        var client = Client();
+        Assert.Equal("/link-account", await GoogleAsync(client));
+
+        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/link", new() { ["password"] = Password }));
+
+        Assert.Equal([Recipe], await PlanAsync());
+        Assert.Equal(1, await PlanCountAsync());
+    }
+
+    [Fact]
     public async Task A_wrong_password_keeps_the_action_for_the_next_try()
     {
         await SubmitAsync(Client(), "/account/register", Fields(add: null));
@@ -246,7 +259,7 @@ public sealed class LoginIntentTests : IDisposable
         Assert.Equal($"/login?error=register&{Intent}", await SubmitAsync(Client(), "/account/register", Fields(password: "short")));
         await SubmitAsync(Client(), "/account/register", Fields(add: null));
         Assert.Equal($"/login?error=exists&{Intent}", await SubmitAsync(Client(), "/account/register", Fields()));
-        Assert.Equal($"/login?error=exists-external&{Intent}", await GoogleAsync(Client()));
+        Assert.Equal("/link-account", await GoogleAsync(Client()));
         Assert.Empty(await PlanAsync());
     }
 

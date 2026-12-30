@@ -74,40 +74,103 @@ public static class AccountEndpoints
             UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, string? returnUrl) =>
         {
             var info = await signIn.GetExternalLoginInfoAsync();
-            await context.SignOutAsync(IdentityConstants.ExternalScheme);
+            // The provider's cookie is dropped on every path but one: the way to /link-account.
+            Task ForgetProviderAsync() => context.SignOutAsync(IdentityConstants.ExternalScheme);
             var properties = info?.AuthenticationProperties;
             var action = GuestAction.From(properties);
             // For the login page: only what the guest really sent, not the "/" the callback falls back to.
             var asked = properties?.GetString("returnUrl");
             if (info?.Principal.FindFirstValue(ClaimTypes.Email) is not { } email)
             {
+                await ForgetProviderAsync();
                 return Results.LocalRedirect(LoginAddress("external", asked, action));
             }
 
             var known = await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true);
             if (known.Succeeded)
             {
+                await ForgetProviderAsync();
                 ForgetEmail(context);
                 await CompleteAsync(context, action);
                 return Results.LocalRedirect(Local(returnUrl));
             }
 
-            // An existing account is never linked by email alone: sign-up does not confirm addresses,
-            // so whoever registered it first would share it with the real owner of the address.
+            // An existing account is never linked by email alone: sign-up does not confirm addresses and Facebook
+            // does not vouch for them, so the person proves the account's password once, on /link-account.
             var user = new IdentityUser { UserName = email, Email = email };
             var created = await users.CreateAsync(user);
             if (!created.Succeeded)
             {
                 // There is no password here, so anything but a taken or refused address is a failed sign-in.
                 var error = CreationError(created);
+                if (error == "exists" && await users.FindByEmailAsync(email) is { } existing && await users.HasPasswordAsync(existing))
+                {
+                    return Results.LocalRedirect("/link-account");
+                }
+
+                await ForgetProviderAsync();
                 return Results.LocalRedirect(LoginAddress(error == "register" ? "external" : $"{error}-external", asked, action));
             }
 
+            await ForgetProviderAsync();
             await users.AddLoginAsync(user, info);
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
             await CompleteAsync(context, action);
             return Results.LocalRedirect(Local(returnUrl));
+        });
+
+        limited.MapPost("/link", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
+            [FromForm] string? password) =>
+        {
+            if (await PendingLinkAsync(users, signIn) is not var (info, user))
+            {
+                return Results.LocalRedirect(LoginAddress("external", null));
+            }
+
+            // The website has no second step, so an account that asks for one is refused like a wrong password.
+            var result = await signIn.CheckPasswordSignInAsync(user, password ?? "", lockoutOnFailure: true);
+            if (!result.Succeeded || user.TwoFactorEnabled)
+            {
+                return Results.LocalRedirect("/link-account?error=login");
+            }
+
+            var properties = info.AuthenticationProperties;
+            var action = GuestAction.From(properties);
+            var asked = properties?.GetString("returnUrl");
+            var added = await users.AddLoginAsync(user, info);
+            await context.SignOutAsync(IdentityConstants.ExternalScheme);
+            if (!added.Succeeded)
+            {
+                return Results.LocalRedirect(LoginAddress("external", asked, action));
+            }
+
+            await signIn.SignInAsync(user, isPersistent: true);
+            ForgetEmail(context);
+            await CompleteAsync(context, action);
+            return Results.LocalRedirect(Local(asked));
+        });
+
+        limited.MapPost("/set-password", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
+            [FromForm] string? password) =>
+        {
+            if (await users.GetUserAsync(context.User) is not { } user)
+            {
+                return Results.LocalRedirect("/login?returnUrl=%2Fset-password");
+            }
+
+            // Adds only: AddPasswordAsync refuses an account that has a password already.
+            var result = await users.AddPasswordAsync(user, password ?? "");
+            if (!result.Succeeded)
+            {
+                return Results.LocalRedirect(result.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.UserAlreadyHasPassword))
+                    ? "/set-password"
+                    : "/set-password?error=password");
+            }
+
+            // The new password changed the security stamp: without a new cookie this session would end.
+            await signIn.RefreshSignInAsync(user);
+            return Results.LocalRedirect("/set-password?done=1");
         });
 
         app.MapPost("/account/logout", async (HttpContext context, IAntiforgery antiforgery, SignInManager<IdentityUser> signIn) =>
@@ -121,6 +184,16 @@ public static class AccountEndpoints
             return Results.LocalRedirect("/");
         });
     }
+
+    /// <summary>The provider sign-in that waits for the password of the account with its email, or null.</summary>
+    internal static async Task<(ExternalLoginInfo Info, IdentityUser User)?> PendingLinkAsync(
+        UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn) =>
+        await signIn.GetExternalLoginInfoAsync() is { } info
+        && info.Principal.FindFirstValue(ClaimTypes.Email) is { } email
+        && await users.FindByEmailAsync(email) is { } user
+        && await users.HasPasswordAsync(user)
+            ? (info, user)
+            : null;
 
     private static string CreationError(IdentityResult result) =>
         result.Errors.Any(error => error.Code.StartsWith("Duplicate")) ? "exists"
