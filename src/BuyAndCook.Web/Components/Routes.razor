@@ -3,6 +3,7 @@
 @inject AuthenticationStateProvider Authentication
 @inject ILogger<Routes> Logger
 @inject BuyAndCook.Web.Services.CircuitRevocation Circuit
+@inject IJSRuntime JS
 @implements IDisposable
 
 @if (!_revoked)
@@ -57,6 +58,29 @@
         {
             // Nothing can catch it after an async void, and the circuit may be gone by now.
             Logger.LogWarning(exception, "Could not reload a page whose account is no longer valid.");
+        }
+    }
+
+    // The circuit gets the address once, when it starts, and hears of later moves only after it
+    // answers. A link pressed in between would be drawn over with the old page: take it up here.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            var address = await JS.GetValueAsync<string>("location.href");
+            if (!_revoked && address != Navigation.Uri)
+            {
+                Navigation.NavigateTo(address, replace: true);
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page is gone already.
         }
     }
 
