@@ -1,0 +1,122 @@
+@page "/recipes/{Id}/edit"
+@layout ShopLayout
+@attribute [Authorize]
+@using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Silpo
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@inject UserStore UserData
+@inject AuthenticationStateProvider Authentication
+@inject NavigationManager Navigation
+@inject RecipeLibrary Library
+@inject ILogger<EditRecipePage> Logger
+
+<PageTitle>Редагувати рецепт · BuyAndCook</PageTitle>
+<HeadContent>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+</HeadContent>
+
+<div class="ui">
+    <header class="ui-header">
+        <nav class="ui-header-nav" aria-label="Розділи">
+            <a class="ui-navlink" href="/">Рецепти</a>
+            <a class="ui-navlink" href="/calendar">Календар</a>
+            <a class="ui-navlink" href="/?list=1">Список</a>
+            <a class="ui-navlink" href="/saved">Збережені</a>
+        </nav>
+        <span class="ui-wordmark">BuyAndCook</span>
+        <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
+            <AntiforgeryToken />
+            <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
+        </form>
+    </header>
+
+    <main>
+        <div class="ui-wrap">
+            <div class="ui-finder">
+                <h1 class="ui-display">Редагувати рецепт</h1>
+            </div>
+            <p class="ui-muted ui-lead">Його бачиш лише ти.</p>
+            @if (_failed)
+            {
+                <div class="ui-error" role="alert">Не вдалося завантажити рецепт.</div>
+                <a class="ui-link" href="@($"/recipes/{Uri.EscapeDataString(Id)}/edit")" target="_top">Спробувати ще</a>
+            }
+            else if (_model != null)
+            {
+                <RecipeForm @key="Id" Model="_model" DraftKey="@($"own-recipe-edit:{_userId}:{Id}")"
+                            Update="(draft, version) => UserData.UpdateOwnRecipeAsync(_userId, Id, draft, version)"
+                            Latest="() => UserData.GetOwnRecipeAsync(_userId, Id)" Saved="ShowSavedAsync" />
+            }
+            <HelpFooter />
+        </div>
+    </main>
+
+    <nav class="ui-tabbar" aria-label="Розділи">
+        <a href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM9 3v4M15 3v4" /></svg>
+            Рецепти
+        </a>
+        <a href="/calendar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5ZM5 10h14M9 3v4M15 3v4" /></svg>
+            Календар
+        </a>
+        <a href="/?list=1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
+            Список
+        </a>
+        <a href="/saved">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+            Збережені
+        </a>
+    </nav>
+</div>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    private RecipeFormModel? _model;
+    private string _userId = "";
+    private string? _loaded; // the id the model is of: another render must not replace what is typed
+    private bool _failed;
+
+    // The new text opens in the recipe's panel; the home page reads the recipes again.
+    private async Task ShowSavedAsync()
+    {
+        await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
+        Navigation.NavigateTo($"/?recipe={Uri.EscapeDataString(Id)}&added=1");
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Id == _loaded)
+        {
+            return;
+        }
+
+        _loaded = Id;
+        _model = null;
+        _failed = false;
+        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
+        VersionedRecipe? recipe;
+        try
+        {
+            recipe = await UserData.GetOwnRecipeAsync(_userId, Id);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Own recipe loading failed");
+            _failed = true;
+            return;
+        }
+
+        // A missing recipe and another person's one look the same: the store holds them by user.
+        if (recipe == null)
+        {
+            Navigation.NotFound();
+            return;
+        }
+
+        _model = RecipeFormModel.Of(recipe);
+    }
+}

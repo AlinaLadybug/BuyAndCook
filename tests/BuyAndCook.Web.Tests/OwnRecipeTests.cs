@@ -538,6 +538,30 @@ public sealed class OwnRecipeAccessTests : IDisposable
     }
 
     [Fact]
+    public async Task The_edit_page_answers_the_same_for_a_missing_recipe_and_another_persons_one()
+    {
+        var owner = await SignUpAsync("a@example.com");
+        var id = await CreateAsync(owner);
+        await SignUpAsync("b@example.com");
+
+        var guest = await _app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }).GetAsync($"/recipes/{id}/edit");
+        Assert.Equal(HttpStatusCode.Redirect, guest.StatusCode);
+        Assert.Contains("/login?ReturnUrl=", guest.Headers.Location!.ToString());
+
+        Assert.Contains(Name, await PageAsync(await BrowserAsync("a@example.com"), $"/recipes/{id}/edit"));
+
+        var theirs = await BrowserAsync("b@example.com");
+        foreach (var url in new[] { $"/recipes/{id}/edit", "/recipes/own-00000000000000000000000000000000/edit", "/recipes/plov-pork/edit" })
+        {
+            var response = await theirs.GetAsync(url);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var page = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+            Assert.Contains("Такої сторінки немає", page);
+            Assert.DoesNotContain(Name, page);
+        }
+    }
+
+    [Fact]
     public async Task The_owner_reads_plans_and_shops_an_own_recipe_and_its_ticks_survive_the_cleanups()
     {
         var owner = await SignUpAsync("a@example.com");
