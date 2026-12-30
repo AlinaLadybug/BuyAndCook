@@ -17,12 +17,19 @@
 @inject AuthenticationStateProvider Authentication
 @inject SilpoMcpSettings Settings
 @inject ILogger<SilpoPage> Logger
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
 <PageTitle>Кошик Сільпо</PageTitle>
 
 <HeadContent>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 </HeadContent>
+
+@{
+    // A press that writes counts only for the state it was made on: the handler keeps the number it was rendered with.
+    var turn = _turn;
+}
 
 <div class="ui" lang="uk">
     <header class="ui-header">
@@ -40,6 +47,11 @@
     </header>
 
     <main>
+        @* Read out from here: always on the page before the text appears. The copy next to the button is for the eyes. *@
+        <div class="ui-sr">
+            <div role="alert">@_error</div>
+            <div role="status">@_busy</div>
+        </div>
         <div class="ui-wrap">
             <div class="ui-silpo">
                 <div class="ui-finder">
@@ -49,17 +61,10 @@
                 {
                     <p class="ui-muted">Рецепти: @_recipeNames</p>
                 }
-                @if (_error != "")
-                {
-                    <div class="ui-error" role="alert">@_error</div>
-                }
+                @Message(Spot.Page)
                 @if (_ticksFailed && _needs.Count > 0 && _result == null)
                 {
                     <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено»: перевір, чого не треба купувати.</div>
-                }
-                @if (_busy != "")
-                {
-                    <p class="ui-muted" role="status">@_busy</p>
                 }
 
                 @if (_loaded && _userId == null)
@@ -87,6 +92,7 @@
                 {
                     <section class="ui-silpo-block">
                         <h2>Доставка</h2>
+                        @Message(Spot.Delivery)
                         @if (_cart is { IsReady: true } && !_editingDelivery)
                         {
                             <div class="ui-silpo-block ui-silpo-panel" data-testid="silpo-delivery">
@@ -96,7 +102,7 @@
                                 {
                                     <div class="ui-muted">У кошику вже є товарів: @_cart.Lines.Count. Вони залишаться.</div>
                                 }
-                                <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy" @onclick="StartEditingAsync">Змінити</button>
+                                <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="StartEditingAsync">Змінити</button>
                             </div>
                         }
                         else
@@ -108,7 +114,8 @@
                                         <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
                                         <p class="ui-muted">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
                                     </div>
-                                    <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="ChangeSlotAsync" />
+                                    <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
+                                    @Message(Spot.CurrentSlot)
                                 }
                                 <div>
                                     <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
@@ -121,15 +128,17 @@
                                 {
                                     <div class="ui-silpo-choice">
                                         <span>@address.Text</span>
-                                        <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy" @onclick="() => PickAddressAsync(address)">Обрати</button>
+                                        <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="() => PickAddressAsync(address)">Обрати</button>
                                     </div>
+                                    @Message(address)
                                 }
                                 <form class="ui-silpo-form" @onsubmit="SearchAddressAsync">
                                     <label class="ui-label">Адреса з номером будинку
                                         <input class="ui-input" @bind="_addressText" placeholder="Київ, вулиця Хрещатик, 1" />
                                     </label>
-                                    <button class="ui-btn ui-btn-outline" disabled="@IsBusy">Знайти</button>
+                                    <button class="ui-btn ui-btn-outline" aria-disabled="@AriaBusy">Знайти</button>
                                 </form>
+                                @Message(Spot.Search)
                                 @if (_address != null)
                                 {
                                     <div class="ui-silpo-block">
@@ -137,9 +146,10 @@
                                         <div class="ui-actions">
                                             @foreach (var option in _options)
                                             {
-                                                <button class="ui-btn ui-btn-small @(option == _option ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(option == _option ? "true" : "false")" disabled="@IsBusy" @onclick="() => PickOptionAsync(option)">@DeliveryName(option.Type)</button>
+                                                <button class="ui-btn ui-btn-small @(option == _option ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(option == _option ? "true" : "false")" aria-disabled="@AriaBusy" @onclick="() => PickOptionAsync(option)">@DeliveryName(option.Type)</button>
                                             }
                                         </div>
+                                        @Message(Spot.Options)
                                         @if (_option?.Type == "SelfPickup")
                                         {
                                             <p class="ui-muted">Найближчі магазини:</p>
@@ -147,19 +157,21 @@
                                             {
                                                 <div class="ui-silpo-choice">
                                                     <span>@branch.City, @branch.Address</span>
-                                                    <button class="ui-btn ui-btn-small @(branch == _pickup ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(branch == _pickup ? "true" : "false")" disabled="@IsBusy" @onclick="() => PickBranchAsync(branch)">Обрати магазин</button>
+                                                    <button class="ui-btn ui-btn-small @(branch == _pickup ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(branch == _pickup ? "true" : "false")" aria-disabled="@AriaBusy" @onclick="() => PickBranchAsync(branch)">Обрати магазин</button>
                                                 </div>
+                                                @Message(branch)
                                             }
                                         }
                                         @if (_option != null && (_option.Type != "SelfPickup" || _pickup != null))
                                         {
-                                            <SlotPicker Slots="_slots" Disabled="IsBusy" OnPick="SaveDeliveryAsync" />
+                                            <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="slot => SaveDeliveryAsync(slot, turn)" />
+                                            @Message(Spot.NewSlot)
                                         }
                                     </div>
                                 }
                                 @if (_cart is { IsReady: true })
                                 {
-                                    <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy" @onclick="() => _editingDelivery = false">Скасувати</button>
+                                    <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="CancelEditing">Скасувати</button>
                                 }
                             </div>
                         }
@@ -190,7 +202,7 @@
                             <a class="ui-btn ui-btn-lime" href="@(_result.Cart.CheckoutUrl ?? "https://silpo.ua/basket")" target="_blank" rel="noopener">Відкрити кошик у Сільпо</a>
                         </section>
                     }
-                    else if (_rows.Count > 0 && !_editingDelivery)
+                    else if (ProductsShown)
                     {
                         <section class="ui-silpo-block">
                             <h2>Товари за рецептом</h2>
@@ -233,9 +245,10 @@
                                             <summary>Шукати інакше</summary>
                                             <form class="ui-silpo-form" @onsubmit="() => SearchRowAsync(row)">
                                                 <input class="ui-input" aria-label="@($"Пошук: {row.Need.Name}")" @bind="row.Query" />
-                                                <button class="ui-btn ui-btn-outline ui-btn-small" disabled="@IsBusy">Шукати</button>
+                                                <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy">Шукати</button>
                                             </form>
                                         </details>
+                                        @Message(row)
                                         @if (row.Choice is { } chosen)
                                         {
                                             @if (chosen.SubstituteName != null)
@@ -278,7 +291,12 @@
                                 {
                                     <p class="ui-error" role="alert">У магазині стільки немає: @string.Join(", ", OverStock). Зменш кількість.</p>
                                 }
-                                <button class="ui-btn ui-btn-lime" disabled="@(IsBusy || Additions.Count == 0 || OverStock.Count > 0)" @onclick="AddToCartAsync">Додати в кошик</button>
+                                @{
+                                    // A press on the greyed button stays refused, even if a tick just before it has made it active.
+                                    var active = !IsBusy && CanAdd;
+                                }
+                                <button class="ui-btn ui-btn-lime" aria-disabled="@(active ? null : "true")" @onclick="() => AddToCartAsync(turn, active)">Додати в кошик</button>
+                                @Message(Spot.Add)
                             </div>
                         </section>
                     }
@@ -321,6 +339,9 @@
     private const string SavedQueriesProvider = "silpo-mcp";
     private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
 
+    // The pressed control that the progress and the error belong to; a row, address or branch stands for its own.
+    private enum Spot { Page, Delivery, Search, Options, CurrentSlot, NewSlot, Add }
+
     private sealed class Row
     {
         public required IngredientNeed Need { get; set; }
@@ -355,6 +376,11 @@
     private bool _loaded;
     private string _busy = "Завантажую…";
     private string _error = "";
+    private object _at = Spot.Page;
+    private string _shownMessage = "";
+    private int _turn; // finished actions
+    private bool _left; // the script may arrive after the person has gone
+    private IJSObjectReference? _module; // SilpoPage.razor.js
     private string _recipeNames = "";
     private bool _ticksFailed;
     private IReadOnlyList<IngredientNeed> _needs = Array.Empty<IngredientNeed>();
@@ -373,6 +399,60 @@
     private IReadOnlyList<SilpoSlot> _slots = Array.Empty<SilpoSlot>();
 
     private bool IsBusy => _busy != "";
+
+    // Not "disabled" while working: the browser would take the focus away from the pressed button.
+    private string? AriaBusy => IsBusy ? "true" : null;
+
+    private bool CanAdd => Additions.Count > 0 && OverStock.Count == 0;
+
+    private bool ProductsShown => _result == null && _rows.Count > 0 && !_editingDelivery;
+
+    // Where the message shows: next to the pressed control, or, once that is gone, under "Доставка".
+    private object MessageSpot
+    {
+        get
+        {
+            if (_userId == null)
+            {
+                return Spot.Page;
+            }
+
+            var editing = _editingDelivery || _cart is not { IsReady: true };
+            var there = _at switch
+            {
+                Spot.Page => true,
+                Spot.Add => ProductsShown,
+                Row row => ProductsShown && _rows.Contains(row),
+                Spot.Search => editing,
+                Spot.Options => editing && _address != null,
+                Spot.CurrentSlot => editing && _cart != null && _cart.BranchId != "" && _address == null,
+                Spot.NewSlot => editing && _address != null,
+                SilpoAddress address => editing && _addresses.Any(item => ReferenceEquals(item, address)),
+                SilpoBranchInfo branch => editing && _address != null && _option?.Type == "SelfPickup" && _branches.Any(item => ReferenceEquals(item, branch)),
+                _ => false
+            };
+            return there ? _at : Spot.Delivery;
+        }
+    }
+
+    // Rows, addresses and branches by reference: two equal addresses are still two places.
+    private bool IsMessageSpot(object spot) => spot is Spot ? spot.Equals(MessageSpot) : ReferenceEquals(spot, MessageSpot);
+
+    private RenderFragment Message(object spot) => @<text>
+        @if ((_error != "" || _busy != "") && IsMessageSpot(spot))
+        {
+            <div class="ui-silpo-message" data-testid="silpo-message" aria-hidden="true">
+                @if (_error != "")
+                {
+                    <div class="ui-error">@_error</div>
+                }
+                @if (_busy != "")
+                {
+                    <p class="ui-muted">@_busy</p>
+                }
+            </div>
+        }
+    </text>;
 
     // Two needs can resolve to the same product: it goes once. A product already in the cart is topped up
     // only by what the recipes still miss, unless the guest asks for more.
@@ -404,8 +484,75 @@
     {
         if (firstRender)
         {
+            // Not awaited first: a download that hangs must not hold the page back.
+            var script = StartScriptAsync();
             await LoadAsync();
             StateHasChanged();
+            await script;
+        }
+
+        // A new message near the bottom edge can fall under the tab bar or off the screen.
+        // Once when the progress appears, and once for an error; a new step of the same work does not scroll.
+        var message = _error != "" ? _error : _busy != "" ? "busy" : "";
+        if (_module != null && message != _shownMessage)
+        {
+            _shownMessage = message;
+            if (message != "")
+            {
+                try
+                {
+                    await _module.InvokeVoidAsync("show");
+                }
+                catch (JSDisconnectedException)
+                {
+                    // The person has left the page.
+                }
+            }
+        }
+    }
+
+    // The page works without the script: the server refuses a late press by itself.
+    private async Task StartScriptAsync()
+    {
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/SilpoPage.razor.js");
+            if (!_left)
+            {
+                await _module.InvokeVoidAsync("start");
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            Logger.LogWarning("Silpo page script failed: {Type}", ex.GetType().Name);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _left = true;
+        if (_module == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _module.InvokeVoidAsync("stop");
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser is gone, and the listener with it.
+        }
+    }
+
+    private void CancelEditing()
+    {
+        if (!IsBusy)
+        {
+            _editingDelivery = false;
+            _error = "";
         }
     }
 
@@ -433,7 +580,7 @@
 
         if (_userId != null && _needs.Count > 0)
         {
-            await RunAsync("Читаю твій кошик у Сільпо…", async () =>
+            await RunAsync("Читаю твій кошик у Сільпо…", Spot.Page, async () =>
             {
                 _cart = await Shop.GetCartAsync(_userId);
                 await ContinueAsync();
@@ -470,7 +617,7 @@
         }
     }
 
-    private Task StartEditingAsync() => RunAsync("Завантажую адреси й час…", async () =>
+    private Task StartEditingAsync() => RunAsync("Завантажую адреси й час…", Spot.Delivery, async () =>
     {
         _editingDelivery = true;
         await LoadEditorAsync();
@@ -489,7 +636,7 @@
         }
     }
 
-    private Task SearchAddressAsync() => string.IsNullOrWhiteSpace(_addressText) ? Task.CompletedTask : RunAsync("Шукаю адресу…", async () =>
+    private Task SearchAddressAsync() => string.IsNullOrWhiteSpace(_addressText) ? Task.CompletedTask : RunAsync("Шукаю адресу…", Spot.Search, async () =>
     {
         _address = null;
         _addresses = await Shop.FindAddressAsync(_userId!, _addressText);
@@ -499,7 +646,7 @@
         }
     });
 
-    private Task PickAddressAsync(SilpoAddress address) => RunAsync("Перевіряю способи доставки…", async () =>
+    private Task PickAddressAsync(SilpoAddress address) => RunAsync("Перевіряю способи доставки…", address, async () =>
     {
         _address = address;
         _option = null;
@@ -511,7 +658,7 @@
         }
     });
 
-    private Task PickOptionAsync(SilpoDeliveryOption option) => RunAsync("Завантажую доступний час…", async () =>
+    private Task PickOptionAsync(SilpoDeliveryOption option) => RunAsync("Завантажую доступний час…", Spot.Options, async () =>
     {
         _option = option;
         _pickup = null;
@@ -526,20 +673,20 @@
         }
     });
 
-    private Task PickBranchAsync(SilpoBranchInfo branch) => RunAsync("Завантажую доступний час…", async () =>
+    private Task PickBranchAsync(SilpoBranchInfo branch) => RunAsync("Завантажую доступний час…", branch, async () =>
     {
         _pickup = branch;
         _slots = Array.Empty<SilpoSlot>();
         _slots = await Shop.GetSlotsAsync(_userId!, branch.Id, _option!.Type);
     });
 
-    private Task SaveDeliveryAsync(SilpoSlot slot) => RunAsync("Зберігаю доставку й підбираю товари…", async () =>
+    private Task SaveDeliveryAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю доставку й підбираю товари…", Spot.NewSlot, async () =>
     {
         _cart = await Shop.SetDeliveryAsync(_userId!, _cart, _address!, _option!.Type, _pickup, _pickup?.Id ?? _option.BranchId!, slot);
         await AfterDeliveryChangeAsync();
     });
 
-    private Task ChangeSlotAsync(SilpoSlot slot) => RunAsync("Зберігаю час і підбираю товари…", async () =>
+    private Task ChangeSlotAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю час і підбираю товари…", Spot.CurrentSlot, async () =>
     {
         _cart = await Shop.SetSlotAsync(_userId!, _cart!, slot);
         await AfterDeliveryChangeAsync();
@@ -569,7 +716,7 @@
         }).ToList();
     }
 
-    private Task SearchRowAsync(Row row) => string.IsNullOrWhiteSpace(row.Query) ? Task.CompletedTask : RunAsync("Шукаю товар…", async () =>
+    private Task SearchRowAsync(Row row) => string.IsNullOrWhiteSpace(row.Query) ? Task.CompletedTask : RunAsync("Шукаю товар…", row, async () =>
     {
         row.Need = row.Need with { Rule = IngredientNeeds.WithQuery(row.Need.Rule, row.Query) };
         // A search alone does not choose what is already bought.
@@ -581,14 +728,9 @@
         }
     });
 
-    private Task AddToCartAsync() => RunAsync("Додаю в кошик…", async () =>
+    // The button only says that it is disabled, so that it keeps the focus: the press is refused here.
+    private Task AddToCartAsync(int turn, bool active) => !active || turn != _turn || !CanAdd ? Task.CompletedTask : RunAsync("Додаю в кошик…", Spot.Add, async () =>
     {
-        // The button is disabled for this too, but a queued click can arrive before that renders.
-        if (OverStock.Count > 0)
-        {
-            return;
-        }
-
         var additions = Additions;
         try
         {
@@ -614,7 +756,7 @@
         _rows.Clear();
     });
 
-    private async Task RunAsync(string message, Func<Task> action)
+    private async Task RunAsync(string message, object at, Func<Task> action)
     {
         if (IsBusy)
         {
@@ -623,6 +765,7 @@
 
         _busy = message;
         _error = "";
+        _at = at;
         StateHasChanged();
         try
         {
@@ -646,6 +789,7 @@
         finally
         {
             _busy = "";
+            _turn++;
         }
     }
 
