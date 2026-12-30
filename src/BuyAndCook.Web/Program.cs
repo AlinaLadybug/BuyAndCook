@@ -9,6 +9,7 @@ using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Services;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Identity;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -58,6 +59,10 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.Cookie.Name = "buyandcook-user";
     options.ExpireTimeSpan = TimeSpan.FromDays(90);
     options.LoginPath = "/login";
+    // The error page reads no data: with the database down, checking the account would break it too.
+    options.Events.OnValidatePrincipal = context => context.HttpContext.Features.Get<IExceptionHandlerFeature>() == null
+        ? SecurityStampValidator.ValidatePrincipalAsync(context)
+        : Task.CompletedTask;
 });
 builder.Services.AddAuthorization();
 builder.Services.AddCascadingAuthenticationState();

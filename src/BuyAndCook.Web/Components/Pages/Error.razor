@@ -1,36 +1,35 @@
-﻿@page "/Error"
+@page "/Error"
+@layout ShopLayout
+@attribute [ExcludeFromInteractiveRouting]
 @using System.Diagnostics
+@* No data access here: the page must render when the database is down. *@
 
-<PageTitle>Error</PageTitle>
+<PageTitle>Щось пішло не так · BuyAndCook</PageTitle>
 
-<h1 class="text-danger">Error.</h1>
-<h2 class="text-danger">An error occurred while processing your request.</h2>
+<div class="ui">
+    <header class="ui-header">
+        <a class="ui-wordmark" href="/">BuyAndCook</a>
+    </header>
 
-@if (ShowRequestId)
-{
-    <p>
-        <strong>Request ID:</strong> <code>@RequestId</code>
-    </p>
-}
+    <main class="ui-wrap ui-auth">
+        <h1 class="ui-display">Щось пішло не так</h1>
+        <p>Спробуй ще раз за хвилину.</p>
+        <a class="ui-link" href="/">До рецептів</a>
+        @if (!string.IsNullOrEmpty(requestId))
+        {
+            <p class="ui-muted">Номер запиту для підтримки: @requestId</p>
+        }
 
-<h3>Development Mode</h3>
-<p>
-    Swapping to <strong>Development</strong> environment will display more detailed information about the error that occurred.
-</p>
-<p>
-    <strong>The Development environment shouldn't be enabled for deployed applications.</strong>
-    It can result in displaying sensitive information from exceptions to end users.
-    For local debugging, enable the <strong>Development</strong> environment by setting the <strong>ASPNETCORE_ENVIRONMENT</strong> environment variable to <strong>Development</strong>
-    and restarting the app.
-</p>
+        <HelpFooter />
+    </main>
+</div>
 
-@code{
+@code {
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
 
-    private string? RequestId { get; set; }
-    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+    private string? requestId;
 
     protected override void OnInitialized() =>
-        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+        requestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
 }
