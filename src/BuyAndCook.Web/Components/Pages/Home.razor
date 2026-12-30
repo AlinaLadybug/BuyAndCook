@@ -358,14 +358,14 @@
                         <h3>Продукти</h3>
                         @if (_shoppingList.Count == 0)
                         {
-                            <p class="ui-muted">@NoIngredients</p>
+                            <p class="ui-muted">Для вибраних страв не вказано інгредієнтів.</p>
                         }
                         else
                         {
                             <ul class="ui-rows" data-testid="shopping-list">
                                 @foreach (var (item, dishes) in _listLines)
                                 {
-                                    <li>
+                                    <li @key="(item.Name, item.Unit)">
                                         <div class="ui-product">
                                             @item.Name
                                             @if (dishes.Count > 3)
@@ -387,7 +387,7 @@
                         }
                     }
 
-                    @if (MetroApiSettings.Enabled)
+                    @if (MetroApiSettings.Enabled && !_planFailed)
                     {
                         <section class="ui-metro" lang="en">
                             <h3>Send to Metro</h3>

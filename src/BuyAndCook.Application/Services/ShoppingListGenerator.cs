@@ -14,6 +14,8 @@ namespace BuyAndCook.Application.Services
             new[] { "щіпка", "щіпки", "щіпок", "щіпки" },
             new[] { "пучок", "пучки", "пучків", "пучка" },
             new[] { "банка", "банки", "банок", "банки" },
+            new[] { "головка", "головки", "головок", "головки" },
+            new[] { "пакетик", "пакетики", "пакетиків", "пакетика" },
         };
 
         public List<Ingredient> GenerateShoppingList(IEnumerable<Recipe> recipes) =>
@@ -29,7 +31,7 @@ namespace BuyAndCook.Application.Services
                 foreach (var ingredient in recipe.Ingredients)
                 {
                     var name = (ingredient.Name ?? string.Empty).Trim();
-                    var (unit, factor) = BaseUnit((ingredient.Unit ?? string.Empty).Trim());
+                    var (unit, factor) = BaseUnit((ingredient.Unit ?? string.Empty).Trim(), ingredient.Quantity > 0);
                     var key = (Normalize(name), Normalize(unit));
                     if (!lines.TryGetValue(key, out var line))
                     {
@@ -65,14 +67,15 @@ namespace BuyAndCook.Application.Services
             text.ToLowerInvariant().Replace('’', '\'').Replace('ʼ', '\'').Replace('‘', '\'').Replace('`', '\'');
 
         // The unit the amounts are summed in, and how many of it one of the given unit is.
-        private static (string Unit, decimal Factor) BaseUnit(string unit)
+        // An unknown amount keeps its unit: there is nothing to convert.
+        private static (string Unit, decimal Factor) BaseUnit(string unit, bool known)
         {
             var lower = unit.ToLowerInvariant();
             return lower switch
             {
                 "г" or "мл" => (lower, 1),
-                "кг" => ("г", 1000),
-                "л" => ("мл", 1000),
+                "кг" => known ? ("г", 1000) : (lower, 1),
+                "л" => known ? ("мл", 1000) : (lower, 1),
                 _ => (CountedUnits.FirstOrDefault(forms => forms.Contains(lower))?[0] ?? unit, 1)
             };
         }
@@ -98,7 +101,9 @@ namespace BuyAndCook.Application.Services
                 }
                 else if (quantity > 0 && CountedUnits.FirstOrDefault(forms => forms[0] == unit) is { } forms)
                 {
-                    unit = forms[quantity % 1 != 0 ? 3 : (quantity % 10, quantity % 100) switch
+                    // The form fits the number as it is shown: at most two decimals.
+                    var shown = Math.Round(quantity, 2, MidpointRounding.AwayFromZero);
+                    unit = forms[shown % 1 != 0 ? 3 : (shown % 10, shown % 100) switch
                     {
                         (1, not 11) => 0,
                         ( >= 2 and <= 4, < 12 or > 14) => 1,

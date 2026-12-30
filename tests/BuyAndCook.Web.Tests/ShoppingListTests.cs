@@ -36,6 +36,13 @@ public sealed class ShoppingListTests
     [InlineData(6, "пучків", 6, "пучок", 12, "пучків")]
     [InlineData(1, "банка", 1, "банки", 2, "банки")]
     [InlineData(1, "ст. л.", 2, " СТ. Л. ", 3, "ст. л.")]
+    [InlineData(1, "головка", 1, "головки", 2, "головки")]
+    [InlineData(2, "головки", 3, "головок", 5, "головок")]
+    [InlineData(1, "пакетик", 1, "пакетики", 2, "пакетики")]
+    [InlineData(4, "пакетиків", 1, "пакетик", 5, "пакетиків")]
+    [InlineData(0.333, "пучок", 0.666, "пучок", 0.999, "пучок")]
+    [InlineData(1, "пучок", 0.999, "пучка", 1.999, "пучки")]
+    [InlineData(1, "пучок", 0.005, "пучок", 1.005, "пучка")]
     public void Compatible_amounts_are_summed(double first, string firstUnit, double second, string secondUnit, double quantity, string unit) =>
         Assert.Equal((quantity, unit), Sum(first, firstUnit, second, secondUnit));
 
@@ -75,6 +82,28 @@ public sealed class ShoppingListTests
     {
         Assert.Equal("за смаком Сіль", Assert.Single(List(new("Сіль", 0, "за смаком"), new("сіль", 0, "За смаком"))).ToString());
         Assert.Equal("щіпка Сіль", Assert.Single(List(new("Сіль", 0, "щіпки"), new("Сіль", 0, "щіпка"))).ToString());
+    }
+
+    [Theory]
+    [InlineData("кг")]
+    [InlineData("л")]
+    public void An_unknown_amount_keeps_its_unit_and_is_covered_by_a_known_one(string unit)
+    {
+        Assert.Equal(unit, Assert.Single(List(new Ingredient("Мед", 0, unit))).Unit);
+
+        var line = Assert.Single(List(new("Мед", 0, unit), new("Мед", 1, unit)));
+
+        Assert.Equal((1.0, unit), (line.Quantity, line.Unit));
+    }
+
+    [Theory]
+    [InlineData("М‘ясо", "М'ясо")]
+    [InlineData("М'ясо", "М‘ясо")]
+    public void The_store_rule_is_found_whatever_the_apostrophe(string first, string second)
+    {
+        var need = Assert.Single(IngredientNeeds.Build(List(new(first, 200, "г"), new(second, 300, "г"))));
+
+        Assert.Equal(("М'ясо (свинина)", (decimal?)500), (need.Name, need.Amount));
     }
 
     [Fact]
