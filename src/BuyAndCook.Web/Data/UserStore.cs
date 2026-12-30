@@ -13,10 +13,23 @@ public sealed record ToBuy(IReadOnlyCollection<string> Plan, IReadOnlyList<Calen
     public IEnumerable<string> RecipeIds => Plan.Concat(Days.Select(entry => entry.RecipeId));
 
     /// <summary>Each recipe as often as it is bought, in the given order. One that left the dataset is skipped.</summary>
-    public List<Recipe> Of(IEnumerable<Recipe> recipes)
+    public List<Recipe> Of(IEnumerable<Recipe> recipes) => Dishes(recipes).Select(dish => dish.Recipe).ToList();
+
+    /// <summary>The same, each with the servings of its calendar day; none for a planned one. What the shopping list counts.</summary>
+    public List<(Recipe Recipe, int? Servings)> Dishes(IEnumerable<Recipe> recipes)
     {
-        var ids = RecipeIds.ToLookup(id => id);
-        return recipes.SelectMany(recipe => Enumerable.Repeat(recipe, ids[recipe.Id].Count())).ToList();
+        var chosen = Plan.Select(id => (Id: id, Servings: (int?)null))
+            .Concat(Days.Select(entry => (Id: entry.RecipeId, Servings: (int?)entry.Servings)))
+            .ToLookup(dish => dish.Id, dish => dish.Servings);
+        return recipes.SelectMany(recipe => chosen[recipe.Id], (recipe, servings) => (recipe, servings)).ToList();
+    }
+
+    /// <summary>What the list says when it counts a dish of a day whole, for want of the servings of its recipe; else empty.</summary>
+    public string WholeRecipesNote(IEnumerable<Recipe> recipes)
+    {
+        var names = Dishes(recipes).Where(dish => dish.Servings != null && dish.Recipe.Servings is not > 0)
+            .Select(dish => dish.Recipe.Name).Distinct().ToList();
+        return names.Count == 0 ? "" : $"Порції в рецепті не вказані, тому пораховано весь рецепт: {string.Join(", ", names)}.";
     }
 }
 
@@ -449,7 +462,7 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
             // Loaded here: with the catalogue alone, the ticks of own ingredients would be deleted.
             // Own recipes are read only when what is bought names one.
             var recipes = await library.GetAsync(stored.RecipeIds.Any(OwnRecipe.IsOwnId) ? userId : null);
-            var lines = new ShoppingListGenerator().GenerateShoppingList(stored.Of(recipes));
+            var lines = new ShoppingListGenerator().GenerateShoppingList(stored.Dishes(recipes));
             await RemoveStaleTicksAsync(userId, lines.Select(ShoppingListGenerator.KeyOf));
         }
         catch (Exception ex)

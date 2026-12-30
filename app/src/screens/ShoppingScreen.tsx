@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Client, Ingredient } from '../api';
 import { loadTicks, saveTicks } from '../storage';
-import { amount, plural } from '../text';
+import { listAmount } from '../servings';
+import { plural } from '../text';
 import { color, font } from '../theme';
 import { Button, Loading, Note, Title, useLoad } from '../ui';
 
@@ -57,7 +58,7 @@ export function ShoppingScreen({ client, onBrowse }: { client: Client; onBrowse:
                     {done ? <Text style={styles.check}>✓</Text> : null}
                   </View>
                   <Text style={[styles.name, done && styles.done]}>{item.name}</Text>
-                  <Text style={[styles.amount, done && styles.done]}>{amount(item.quantity, item.unit)}</Text>
+                  <Text style={[styles.amount, done && styles.done]}>{listAmount(item.quantity, item.unit)}</Text>
                 </Pressable>
               );
             })}

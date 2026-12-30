@@ -385,7 +385,7 @@
                                 </div>
                                 if (changed)
                                 {
-                                    <p class="ui-muted ui-noprint">У плані, календарі та списку покупок кількість лишається як у рецепті.</p>
+                                    <p class="ui-muted ui-noprint">Ці порції лише для перегляду рецепта. Порції для списку покупок задаються в календарі.</p>
                                 }
                                 <p class="ui-print-only">Порції: @chosen</p>
                             }
@@ -495,7 +495,7 @@
                         }
                         else
                         {
-                            <ProductList @ref="_products" UserId="@_userId" Lines="_listLines" Sources="Sources" Module="_module" />
+                            <ProductList @ref="_products" UserId="@_userId" Lines="_listLines" Note="@_wholeNote" Sources="Sources" Module="_module" />
                         }
                     }
 
@@ -618,6 +618,7 @@
     private readonly HashSet<string> _selectedIds = new();
     private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
     private List<Recipe> _toBuy = new(); // with repetitions
+    private string _wholeNote = "";
     private readonly HashSet<DateOnly> _removingDays = new();
     private readonly List<string> _writing = new(); // plan changes not yet stored
     private HashSet<string>? _toggled; // not null while the list is read again: what a stale answer must not undo
@@ -1347,8 +1348,10 @@
             return;
         }
 
-        _toBuy = new ToBuy(_selectedIds, _listDays).Of(_recipes);
-        _listLines = ShoppingListGenerator.GenerateWithSources(_toBuy);
+        var toBuy = new ToBuy(_selectedIds, _listDays);
+        _toBuy = toBuy.Of(_recipes);
+        _wholeNote = toBuy.WholeRecipesNote(_recipes);
+        _listLines = ShoppingListGenerator.GenerateWithSources(toBuy.Dishes(_recipes));
         _shoppingList = _listLines.Select(line => line.Item).ToList();
         _metroCart = null;
         _metroCartError = string.Empty;
@@ -1379,9 +1382,16 @@
     </text>;
 
     // 0 means the amount is unknown: show only the unit.
-    public static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
-        ? ingredient.Unit
-        : $"{ingredient.Quantity.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
+    public static string Amount(Ingredient ingredient)
+    {
+        if (ingredient.Quantity <= 0)
+        {
+            return ingredient.Unit;
+        }
+
+        var (mark, shown) = ServingsScale.Show((decimal)ingredient.Quantity);
+        return $"{mark}{shown.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
+    }
 
     private static string Plural(int count, string one, string few, string many)
     {

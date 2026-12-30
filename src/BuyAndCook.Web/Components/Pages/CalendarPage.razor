@@ -77,7 +77,7 @@
             }
             else
             {
-                <p class="ui-muted ui-note">Кількість продуктів поки не залежить від порцій.</p>
+                <p class="ui-muted ui-note">У списку покупок кількість рахується на ці порції. Якщо в рецепті порції не вказані, береться весь рецепт.</p>
                 @if (_entries.Count == 0)
                 {
                     <p>Тиждень поки порожній. Додай першу страву.</p>
@@ -847,7 +847,7 @@
     }
 
     private IEnumerable<(string, double, string)> ProductLines(ToBuy toBuy) =>
-        ShoppingListGenerator.GenerateShoppingList(toBuy.Of(_recipes.Values)).Select(item => (item.Name, item.Quantity, item.Unit));
+        ShoppingListGenerator.GenerateShoppingList(toBuy.Dishes(_recipes.Values)).Select(item => (item.Name, item.Quantity, item.Unit));
 
     private static string Products(int count) => $"{count} " + (count % 10, count % 100) switch
     {

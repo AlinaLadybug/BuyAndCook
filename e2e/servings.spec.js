@@ -5,7 +5,7 @@ const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json'
 const sample = (id) => recipes.find((recipe) => recipe.id === id);
 const mlynci = sample('mlynci-milk'); // 6 servings, 90 minutes
 const borscht = sample('borscht-ua'); // servings and time unknown
-const note = 'У плані, календарі та списку покупок кількість лишається як у рецепті.';
+const note = 'Ці порції лише для перегляду рецепта. Порції для списку покупок задаються в календарі.';
 
 const stepsNote = 'Кількість у кроках не перераховано: вона на 6 порцій, як у рецепті.';
 

@@ -1,6 +1,6 @@
 // Servings and cooking time, same rules as the website (ServingsScale.cs). Amounts are only recalculated
 // for the screen: always from the recipe as written, the unit is never converted.
-import { hundredths, plural } from './text.ts';
+import { amount, hundredths, plural } from './text.ts';
 
 /** The servings of a recipe; 0 when unknown (null, or an older server that does not send the field). */
 export const known = (value: number | null | undefined) => (value && value > 0 ? value : 0);
@@ -43,6 +43,17 @@ function unitFor(unit: string, shown: number) {
 export function scale(quantity: number, unit: string, written: number, chosen: number) {
   // 0 means the amount is unknown: there is nothing to recalculate.
   if (written === chosen || !(quantity > 0)) return { mark: '', quantity, unit };
+  return rounded(quantity, unit, written, chosen);
+}
+
+/** A line of the shopping list: the server sends it unrounded, the website shows it by the same rule. */
+export function listAmount(quantity: number, unit: string) {
+  if (!(quantity > 0)) return unit;
+  const line = rounded(quantity, unit, 1, 1);
+  return line.mark + amount(line.quantity, line.unit);
+}
+
+function rounded(quantity: number, unit: string, written: number, chosen: number) {
   const { value, exact } = hundredths(quantity, written, chosen);
   // A small amount never turns into nothing.
   const shown = value ? value / 100 : 0.01;
