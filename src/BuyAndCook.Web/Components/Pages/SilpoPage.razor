@@ -33,6 +33,10 @@
         {
             <div class="error" role="alert">@_error</div>
         }
+        @if (_ticksFailed && _needs.Count > 0 && _result == null)
+        {
+            <div class="error" role="alert">Не вдалося завантажити позначки «куплено»: перевір, чого не треба купувати.</div>
+        }
         @if (_busy != "")
         {
             <div class="loading" role="status">@_busy</div>
@@ -171,6 +175,10 @@
         {
             <section class="section">
                 <h2>Товари за рецептом</h2>
+                @if (_needs.All(need => need.Bought))
+                {
+                    <p>Усе зі списку вже куплено.</p>
+                }
                 <div class="silpo-product-list">
                     @foreach (var row in _rows)
                     {
@@ -178,7 +186,7 @@
                             <label class="silpo-row-head">
                                 <input type="checkbox" @bind="row.Include" disabled="@(row.Choice == null)" />
                                 <strong>@row.Need.Name</strong>
-                                <span class="meta">за рецептом @row.Need.AmountText@(row.Need.Rule.Pantry ? " · мабуть, є вдома" : "")</span>
+                                <span class="meta">за рецептом @row.Need.AmountText@(row.Need.Bought ? " · уже куплено" : row.Need.Rule.Pantry ? " · мабуть, є вдома" : "")</span>
                             </label>
                             @if (row.Choice is { } choice)
                             {
@@ -297,6 +305,7 @@
     private string _busy = "Завантажую…";
     private string _error = "";
     private string _recipeNames = "";
+    private bool _ticksFailed;
     private IReadOnlyList<IngredientNeed> _needs = Array.Empty<IngredientNeed>();
     private List<Row> _rows = new();
     private SilpoCart? _cart;
@@ -362,7 +371,9 @@
         var recipes = (await UserData.GetToBuyAsync(_accountId)).Of(await RecipeProvider.GetRecipesAsync());
         _recipeNames = string.Join(", ", recipes.Distinct().Select(recipe => recipe.Name));
         var saved = await UserData.GetSearchWordsAsync(_accountId, SavedQueriesProvider);
-        _needs = IngredientNeeds.Build(ShoppingListGenerator.GenerateShoppingList(recipes), saved);
+        var ticks = await ReadTicksAsync();
+        var lines = ShoppingListGenerator.GenerateShoppingList(recipes).ToLookup(line => UserStore.IsTicked(ticks, line));
+        _needs = IngredientNeeds.Build(lines[false], lines[true], saved);
 
         var connected = Settings.UseStub ? Tokens.IsStubConnected(_accountId) : Tokens.GetTokens(_accountId) != null;
         _userId = connected ? _accountId : null;
@@ -376,6 +387,21 @@
                 _cart = await Shop.GetCartAsync(_userId);
                 await ContinueAsync();
             });
+        }
+    }
+
+    // Without the ticks the page still works: it only says that nothing is left out.
+    private async Task<IReadOnlyDictionary<(string Product, string Unit), double>> ReadTicksAsync()
+    {
+        try
+        {
+            return await UserData.GetTicksAsync(_accountId);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("List ticks loading failed: {Type}", ex.GetType().Name);
+            _ticksFailed = true;
+            return new Dictionary<(string Product, string Unit), double>();
         }
     }
 
@@ -487,7 +513,7 @@
         _rows = _needs.Select((need, index) =>
         {
             var row = new Row { Need = need, Query = need.Rule.Query };
-            row.Show(choices[index], !need.Rule.Pantry);
+            row.Show(choices[index], !need.Rule.Pantry && !need.Bought);
             return row;
         }).ToList();
     }
@@ -495,7 +521,8 @@
     private Task SearchRowAsync(Row row) => string.IsNullOrWhiteSpace(row.Query) ? Task.CompletedTask : RunAsync("Шукаю товар…", async () =>
     {
         row.Need = row.Need with { Rule = IngredientNeeds.WithQuery(row.Need.Rule, row.Query) };
-        row.Show((await Shop.FindProductsAsync(_userId!, _cart!, new[] { row.Need }))[0], true);
+        // A search alone does not choose what is already bought.
+        row.Show((await Shop.FindProductsAsync(_userId!, _cart!, new[] { row.Need }))[0], row.Include || !row.Need.Bought);
         if (row.Choice != null)
         {
             // Only the guest's own words are remembered; Silpo's terms forbid storing product data.

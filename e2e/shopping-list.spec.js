@@ -89,8 +89,14 @@ test('collapses the dishes of a product used by more than three', async ({ page 
   await expect(dishes).toHaveCount(4);
   const box = await dishes.first().getByRole('button', { name: /^Прибрати: / }).boundingBox();
   const point = [box.x + box.width / 2, box.y + box.height / 2];
+  const underPoint = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? '', point);
+  const first = await underPoint();
   await page.mouse.click(...point);
-  await page.waitForTimeout(150);
+  // Only once the next row has moved up does the second press test anything.
+  await expect.poll(async () => {
+    const label = await underPoint();
+    return label.startsWith('Прибрати: ') && label !== first;
+  }).toBe(true);
   // Down and up alone: mouse.click with a clickCount of 2 would press twice more.
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
