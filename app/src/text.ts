@@ -1,4 +1,4 @@
-import { ApiError } from './api';
+import { ApiError } from './api.ts';
 
 /** "2 ст. л.", "0,5 кг", "за смаком". Quantity 0 is unknown, so only the unit shows. */
 export function amount(quantity: number, unit: string) {
