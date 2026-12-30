@@ -125,6 +125,65 @@ public sealed class OwnRecipeStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task The_same_submission_is_one_recipe_with_the_latest_content()
+    {
+        var submission = Guid.NewGuid().ToString("N");
+        var first = await _store.AddOwnRecipeAsync("a", new("Суп"), submission);
+        var created = await CreatedAsync("a");
+
+        var second = await _store.AddOwnRecipeAsync("a", new("Борщ", [new("Буряк", 1, "шт")]), submission);
+
+        Assert.Equal($"own-{submission}", first.Id);
+        Assert.Equal(first, second);
+        var recipe = Assert.Single(await _store.GetOwnRecipesAsync("a"));
+        Assert.Equal(("Борщ", "Буряк"), (recipe.Name, recipe.Ingredients.Single().Name));
+        Assert.Equal(created, await CreatedAsync("a"));
+
+        // Another person's row with the same id is neither found nor changed.
+        Assert.Null((await _store.AddOwnRecipeAsync("b", new("Чуже"), submission)).Error);
+        Assert.Equal("Борщ", Assert.Single(await _store.GetOwnRecipesAsync("a")).Name);
+        Assert.Equal("Чуже", Assert.Single(await _store.GetOwnRecipesAsync("b")).Name);
+    }
+
+    [Fact]
+    public async Task Two_saves_of_one_submission_at_once_make_one_recipe()
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            var submission = Guid.NewGuid().ToString("N");
+
+            var results = await Task.WhenAll(Enumerable.Range(0, 2)
+                .Select(_ => Task.Run(() => _store.AddOwnRecipeAsync("a", new("x"), submission))));
+
+            Assert.All(results, result => Assert.Equal($"own-{submission}", result.Id));
+        }
+
+        Assert.Equal(10, (await _store.GetOwnRecipesAsync("a")).Count);
+    }
+
+    [Fact]
+    public async Task A_repeated_save_takes_no_new_place_and_a_bad_id_is_replaced()
+    {
+        var submission = Guid.NewGuid().ToString("N");
+        await _store.AddOwnRecipeAsync("a", new("x"), submission);
+        for (var i = 1; i < 200; i++)
+        {
+            await AddAsync("a", $"r{i}");
+        }
+
+        Assert.Null((await _store.AddOwnRecipeAsync("a", new("y"), submission)).Error);
+        Assert.Equal(OwnRecipeError.TooManyRecipes, (await _store.AddOwnRecipeAsync("a", new("z"), "../x")).Error);
+        Assert.StartsWith("own-", (await _store.AddOwnRecipeAsync("b", new("z"), "../x")).Id);
+        Assert.DoesNotContain("..", (await _store.GetOwnRecipesAsync("b")).Single().Id);
+    }
+
+    private async Task<DateTime> CreatedAsync(string user)
+    {
+        await using var db = _database.CreateDbContext();
+        return (await db.OwnRecipes.SingleAsync(own => own.UserId == user)).CreatedAt;
+    }
+
+    [Fact]
     public async Task Deleting_leaves_no_rows_and_no_empty_list_day()
     {
         var id = await AddAsync("a");

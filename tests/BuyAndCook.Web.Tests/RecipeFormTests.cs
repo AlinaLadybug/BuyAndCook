@@ -73,6 +73,61 @@ public sealed class RecipeFormTests
     }
 
     [Fact]
+    public void Each_line_of_a_step_is_a_step()
+    {
+        var model = new RecipeFormModel { Name = "Суп" };
+        model.Steps[0].Text = "Наріж.\r\n\n Звари. \nПодай.";
+
+        Assert.Equal(["Наріж.", "Звари.", "Подай."], model.Check().Draft!.Steps);
+    }
+
+    [Fact]
+    public void The_limits_of_steps_apply_to_the_lines()
+    {
+        var model = new RecipeFormModel { Name = "Суп" };
+        model.Steps[0].Text = new string('а', 1500) + "\n" + new string('б', 1500);
+        Assert.Empty(model.Check().Errors);
+
+        model.Steps[0].Text = "крок\n" + new string('а', 2001);
+        Assert.Equal("step-2", Assert.Single(model.Check().Errors).Key);
+
+        model.Steps[0].Text = string.Join("\n", Enumerable.Repeat("крок", 61));
+        Assert.Equal("steps", Assert.Single(model.Check().Errors).Key);
+    }
+
+    [Theory]
+    [InlineData("0,0004")]
+    [InlineData("1/5000")]
+    public void An_amount_too_small_to_keep_is_an_error(string amount)
+    {
+        var model = new RecipeFormModel { Name = "Суп" };
+        (model.Ingredients[0].Name, model.Ingredients[0].Amount, model.Ingredients[0].Unit) = ("Шафран", amount, "кг");
+
+        var (key, text) = Assert.Single(model.Check().Errors);
+
+        Assert.Equal("ing-1-amount", key);
+        Assert.Contains("меншу одиницю", text);
+    }
+
+    [Fact]
+    public void Another_unit_must_be_written()
+    {
+        var model = new RecipeFormModel { Name = "Суп" };
+        (model.Ingredients[0].Name, model.Ingredients[0].Amount, model.Ingredients[0].Unit) = ("Кріп", "1", RecipeFormModel.OtherUnit);
+
+        Assert.Equal("ing-1-unit", Assert.Single(model.Check().Errors).Key);
+    }
+
+    [Fact]
+    public void A_unit_without_an_amount_is_to_taste()
+    {
+        var model = new RecipeFormModel { Name = "Суп" };
+        (model.Ingredients[0].Name, model.Ingredients[0].Unit) = ("Борошно", "г");
+
+        Assert.Equal("за смаком", model.Check().Draft!.Ingredients!.Single()!.Unit);
+    }
+
+    [Fact]
     public void Every_limit_of_the_store_has_its_own_words()
     {
         var texts = Enum.GetValues<OwnRecipeError>().Select(RecipeFormModel.Explain).ToList();

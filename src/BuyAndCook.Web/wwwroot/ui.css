@@ -167,6 +167,8 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-form { max-width: 720px; }
 .ui .ui-lead { margin: 16px 0 0; }
 .ui-form fieldset { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
+.ui-form fieldset fieldset { align-self: stretch; margin: 0; }
+.ui .ui-form .ui-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 .ui-form fieldset > :is(.ui-label, .ui-ingredient, .ui-step, .ui-pair, .ui-error) { align-self: stretch; }
 .ui .ui-form h2 { margin: 24px 0 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
 .ui .ui-form p { margin: 0; }

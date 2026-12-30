@@ -27,3 +27,18 @@ export function clearDraft(key) {
 export function focus(id) {
     document.getElementById(id)?.focus();
 }
+
+// A field's text goes to the server twice in one message: a paste too big for it is refused here,
+// before it is in the field. Nothing is cut.
+export function limitPaste(form, component, max) {
+    const check = (event, data, replaces) => {
+        const field = event.target;
+        if (!field.matches?.('input, textarea')) return;
+        const selected = replaces ? (field.selectionEnd ?? 0) - (field.selectionStart ?? 0) : 0;
+        if (field.value.length - selected + (data?.getData('text') ?? '').length <= max) return;
+        event.preventDefault();
+        component.invokeMethodAsync('RefusePaste', field.dataset.key);
+    };
+    form.addEventListener('paste', event => check(event, event.clipboardData, true));
+    form.addEventListener('drop', event => check(event, event.dataTransfer, false));
+}

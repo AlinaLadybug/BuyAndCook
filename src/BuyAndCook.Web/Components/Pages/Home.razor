@@ -450,6 +450,11 @@
                         }
                         @if (active.IsOwn)
                         {
+                            @* Next to the button: the top of a long recipe is out of view. *@
+                            @if (_deleteError.Length > 0)
+                            {
+                                <div class="ui-error ui-noprint" role="alert">@_deleteError</div>
+                            }
                             <div class="ui-actions">
                                 <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="() => DeleteRecipeAsync(active)">Видалити рецепт</button>
                             </div>
@@ -672,6 +677,7 @@
     private string _added = string.Empty; // said in the panel of a new recipe
     private string _deleted = string.Empty;
     private bool _deleting;
+    private string _deleteError = string.Empty;
     private ElementReference _grid;
     private int? _focusCard; // the first card added by "Показати ще"
     private ProductList? _products;
@@ -1163,7 +1169,7 @@
         _activeRecipe = recipe;
         _servings = null;
         _recipeId = recipe.Id;
-        _added = _deleted = string.Empty;
+        _added = _deleted = _deleteError = string.Empty;
         // The content must be on the page before the dialog opens and takes the focus.
         StateHasChanged();
         await _module!.InvokeVoidAsync("open", _recipeDialog);
@@ -1179,6 +1185,7 @@
         }
 
         _deleting = true;
+        _deleteError = string.Empty;
         try
         {
             var question = $"Видалити «{recipe.Name}»? Рецепт зникне також із плану, календаря та збережених. Повернути його не вийде.";
@@ -1195,7 +1202,7 @@
             catch (Exception ex)
             {
                 Logger.LogError(ex, "Own recipe deleting failed");
-                _mealPlanError = "Не вдалося видалити рецепт. Спробуй ще раз.";
+                _deleteError = "Не вдалося видалити рецепт. Спробуй ще раз.";
                 return;
             }
 

@@ -186,7 +186,8 @@ for (const width of [360, 1440]) {
       try {
         await save(page).dblclick();
         await page.waitForTimeout(1500);
-        await save(page).click();
+        // It reads "Зберігаю…" by now.
+        await page.locator('.ui-form .ui-btn-lime').click({ force: true });
       } finally {
         lock.exec('COMMIT');
         lock.close();
@@ -256,6 +257,275 @@ test('a guest signs in and comes back, and a failed list of own recipes says so'
     await page.goto('/saved');
     await expect(page.getByRole('alert')).toHaveText('Не вдалося завантажити твої рецепти.');
     await expect(page.getByText('Тут поки порожньо.')).toBeVisible();
+  } finally {
+    run('ALTER TABLE OwnRecipesAway RENAME TO OwnRecipes');
+  }
+});
+
+const draft = (page) => page.evaluate(() => {
+  const key = Object.keys(sessionStorage).find((name) => name.startsWith('own-recipe:'));
+  return key ? JSON.parse(sessionStorage.getItem(key)) : null;
+});
+const rows = (page) => page.getByRole('group', { name: /^Інгредієнт \d/ });
+const count = (name) => {
+  const db = open();
+  try {
+    return db.prepare('SELECT COUNT(*) AS n FROM OwnRecipes WHERE Name = ?').get(name).n;
+  } finally {
+    db.close();
+  }
+};
+
+// Another writer: a save waits until it lets go.
+async function whileLocked(action) {
+  const lock = open();
+  lock.exec('BEGIN IMMEDIATE');
+  try {
+    await action();
+  } finally {
+    lock.exec('COMMIT');
+    lock.close();
+  }
+}
+
+// A double click as a person makes it: the page has redrawn before the second press lands on the same spot.
+async function slowDoubleClick(page, button, redrawn) {
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await redrawn();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(300);
+}
+
+// Serves the form's module with another clearDraft. The list says whether that was done: it must not be empty.
+async function replaceClearDraft(page, code) {
+  const patched = [];
+  // The served name carries a fingerprint: RecipeForm.<hash>.razor.js.
+  await page.route(/\/Components\/RecipeForm[^/]*\.js/, async (route) => {
+    const response = await route.fetch();
+    const original = await response.text();
+    const body = original.replace('export function clearDraft(key) {', code);
+    if (body !== original) patched.push(route.request().url());
+    await route.fulfill({ response, body });
+  });
+  return patched;
+}
+
+async function newForm(page) {
+  page.setDefaultTimeout(10000);
+  await register(page);
+  await openForm(page);
+}
+
+test('a reload keeps the text of a field that was not left', async ({ page }) => {
+  await newForm(page);
+  page.on('dialog', (dialog) => dialog.accept());
+  await field(page, 'Крок 1').click();
+  await page.keyboard.type('Не виходячи з поля');
+  await expect.poll(async () => (await draft(page))?.Steps[0].Text).toBe('Не виходячи з поля');
+  await expect(field(page, 'Крок 1')).toBeFocused();
+
+  await page.reload();
+  await expect(field(page, 'Крок 1')).toHaveValue('Не виходячи з поля');
+});
+
+test('a reload during a save and a second save make one recipe', async ({ page }) => {
+  await newForm(page);
+  page.on('dialog', (dialog) => dialog.accept());
+  const name = `Двічі ${Date.now()}`;
+  await nameField(page).fill(name);
+
+  await whileLocked(async () => {
+    await save(page).click();
+    await expect(page.getByRole('button', { name: 'Зберігаю…' })).toBeVisible();
+    await page.reload();
+    await expect(nameField(page)).toHaveValue(name);
+    await nameField(page).fill(`${name} змінений`);
+    await save(page).click();
+    await expect(page.getByRole('button', { name: 'Зберігаю…' })).toBeVisible();
+  });
+
+  await expect(page.getByRole('dialog', { name: `${name} змінений` })).toBeVisible();
+  await expect.poll(() => count(name) + count(`${name} змінений`)).toBe(1);
+});
+
+test('an old draft gets an id before the first write, and an emptied form a new one', async ({ page }) => {
+  await newForm(page);
+  await nameField(page).fill('Перший');
+  await expect.poll(async () => (await draft(page))?.Name).toBe('Перший');
+  const first = (await draft(page)).SubmissionId;
+  await nameField(page).fill('');
+  await nameField(page).fill('Другий');
+  await expect.poll(async () => (await draft(page))?.Name).toBe('Другий');
+  expect((await draft(page)).SubmissionId).not.toBe(first);
+
+  for (const id of [undefined, 'не guid']) {
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.evaluate((value) => {
+      const key = Object.keys(sessionStorage).find((name) => name.startsWith('own-recipe:'));
+      // Stored as the page is left, so that nothing of the page writes over it.
+      addEventListener('pagehide', () => sessionStorage.setItem(key, JSON.stringify({ Name: 'Старий', SubmissionId: value, Ingredients: [], Steps: [] })));
+    }, id);
+    await page.reload();
+    await expect(nameField(page)).toHaveValue('Старий');
+    if (id === undefined) continue;
+    await whileLocked(async () => {
+      await save(page).click();
+      await expect.poll(async () => (await draft(page)).SubmissionId).toMatch(/^[0-9a-f]{32}$/);
+    });
+  }
+
+  await expect(page.getByRole('dialog', { name: 'Старий' })).toBeVisible();
+});
+
+test('the fields wait for a slow save and come back after a failed one', async ({ page }) => {
+  await newForm(page);
+  await nameField(page).fill(`Повільно ${Date.now()}`);
+  const busy = page.getByRole('button', { name: 'Зберігаю…' });
+
+  run('ALTER TABLE OwnRecipes RENAME TO OwnRecipesAway');
+  try {
+    await save(page).click();
+    await expect(page.getByRole('alert')).toContainText('Не вдалося зберегти');
+    await expect(nameField(page)).toBeEnabled();
+  } finally {
+    run('ALTER TABLE OwnRecipesAway RENAME TO OwnRecipes');
+  }
+
+  await whileLocked(async () => {
+    await save(page).click();
+    await expect(busy).toHaveAttribute('aria-disabled', 'true');
+    await expect(busy).toHaveCSS('opacity', '0.5');
+    await expect(nameField(page)).toBeDisabled();
+    await expect(field(page, 'Крок 1')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Додати крок' })).toBeDisabled();
+    // The button is not disabled: the keyboard focus stays on it.
+    await expect(busy).toHaveJSProperty('disabled', false);
+    await expect(busy).toBeFocused();
+  });
+  await expect(page.getByRole('dialog')).toContainText('Рецепт збережено');
+});
+
+test('a long step is not lost, and a paste too big for a field is refused', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await newForm(page);
+  const name = `Довгий ${Date.now()}`;
+  const long = 'я'.repeat(10000);
+  await nameField(page).fill(name);
+  await field(page, 'Крок 1').fill(long);
+  await save(page).click();
+  await expect(field(page, 'Крок 1')).toHaveAccessibleDescription(/Крок задовгий/);
+  await expect(field(page, 'Крок 1')).toHaveValue(long);
+  expect(count(name)).toBe(0);
+
+  await field(page, 'Автор').fill('Галя');
+  await page.evaluate(() => navigator.clipboard.writeText('б'.repeat(40000)));
+  await page.keyboard.press('ControlOrMeta+V');
+  await expect(field(page, 'Автор')).toHaveAccessibleDescription(/Текст задовгий: .* Нічого не вставлено/);
+  await expect(field(page, 'Автор')).toHaveValue('Галя');
+
+  await field(page, 'Крок 1').fill('Звари.');
+  await save(page).click();
+  await expect(page.getByRole('dialog', { name })).toContainText('Звари.');
+  await expect(page.getByRole('dialog', { name })).toContainText('Галя');
+});
+
+test('a double click removes one row and one step', async ({ page }) => {
+  await newForm(page);
+  await page.getByRole('textbox', { name: /^Вставити списком/ }).fill('Сіль\nЦукор\nПерець');
+  await page.getByRole('button', { name: 'Додати з тексту' }).click();
+  await expect(rows(page)).toHaveCount(3);
+  await slowDoubleClick(page, page.getByRole('button', { name: 'Інгредієнт 1: прибрати' }), () => expect(rows(page)).toHaveCount(2));
+  await expect(rows(page)).toHaveCount(2);
+
+  await field(page, 'Крок 1').fill('Раз');
+  for (const [n, text] of [[2, 'Два'], [3, 'Три']]) {
+    await page.getByRole('button', { name: 'Додати крок' }).click();
+    await field(page, `Крок ${n}`).fill(text);
+  }
+  const steps = page.getByRole('textbox', { name: /^Крок \d/ });
+  await slowDoubleClick(page, page.getByRole('button', { name: 'Крок 1: прибрати' }), () => expect(steps).toHaveCount(2));
+  await expect(steps).toHaveCount(2);
+
+  // A keyboard press still works.
+  await page.getByRole('button', { name: 'Крок 1: прибрати' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: /^Крок \d/ })).toHaveCount(1);
+});
+
+test('a corrected field loses its error at once, and no new error appears', async ({ page }) => {
+  await newForm(page);
+  await ingredient(page, 1).fill('Кріп');
+  await page.getByRole('combobox', { name: 'Інгредієнт 1: одиниця' }).selectOption('інша');
+  await save(page).click();
+  const other = field(page, 'Інгредієнт 1: своя одиниця');
+  await expect(page.getByRole('alert')).toContainText('помилок: 2');
+  await expect(other).toHaveAttribute('aria-invalid', /.*/);
+  await expect(other).toHaveAccessibleDescription('Напиши свою одиницю або вибери іншу зі списку.');
+
+  await nameField(page).fill('Суп');
+  await expect(nameField(page)).not.toHaveAttribute('aria-invalid', /.*/);
+  await expect(page.getByRole('alert')).toContainText('помилок: 1. Напиши свою одиницю');
+  await field(page, 'Порції').fill('0');
+  await other.fill('пучок');
+  await expect(other).not.toHaveAttribute('aria-invalid', /.*/);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(field(page, 'Порції')).not.toHaveAttribute('aria-invalid', /.*/);
+});
+
+test('a saved or left recipe leaves no draft, even when typed just before', async ({ page }) => {
+  // A clearing that takes longer than the pause before a store.
+  const patched = await replaceClearDraft(page,
+    'export async function clearDraft(key) { sessionStorage.removeItem(key); await new Promise(done => setTimeout(done, 600)); return;');
+  await newForm(page);
+  await nameField(page).pressSequentially('Швидко');
+  await save(page).click();
+  await expect(page.getByRole('dialog', { name: 'Швидко' })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await draft(page)).toBeNull();
+
+  await openForm(page);
+  page.once('dialog', (dialog) => dialog.accept());
+  await nameField(page).pressSequentially('Йду');
+  // Like the browser's "back": the field keeps the focus, so its store still waits for its turn.
+  await page.evaluate(() => Blazor.navigateTo('/'));
+  await expect(page).toHaveURL((url) => url.pathname === '/');
+  await page.waitForTimeout(500);
+  expect(await draft(page)).toBeNull();
+  expect(patched).not.toEqual([]);
+});
+
+test('a draft that cannot be cleared does not keep the person on the form', async ({ page }) => {
+  const patched = await replaceClearDraft(page, 'export function clearDraft(key) { throw new Error("full");');
+  await newForm(page);
+  await nameField(page).fill('Попри все');
+  await save(page).click();
+  await expect(page.getByRole('dialog', { name: 'Попри все' })).toBeVisible();
+  expect(patched).not.toEqual([]);
+});
+
+test('a failed delete of a long recipe says so next to the button, once', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await newForm(page);
+  await nameField(page).fill('Дуже довгий рецепт');
+  await page.getByRole('textbox', { name: /^Вставити списком/ }).fill(Array.from({ length: 60 }, (_, i) => `Продукт ${i} - 1 кг`).join('\n'));
+  await page.getByRole('button', { name: 'Додати з тексту' }).click();
+  await save(page).click();
+  const panel = page.getByRole('dialog', { name: 'Дуже довгий рецепт' });
+  const remove = panel.getByRole('button', { name: 'Видалити рецепт' });
+  await remove.scrollIntoViewIfNeeded();
+  page.once('dialog', (dialog) => dialog.accept());
+
+  run('ALTER TABLE OwnRecipes RENAME TO OwnRecipesAway');
+  try {
+    await remove.click();
+    const error = page.getByRole('alert');
+    await expect(error).toHaveText('Не вдалося видалити рецепт. Спробуй ще раз.');
+    await expect(error).toHaveCount(1);
+    await expect(error).toBeInViewport({ ratio: 1 });
   } finally {
     run('ALTER TABLE OwnRecipesAway RENAME TO OwnRecipes');
   }

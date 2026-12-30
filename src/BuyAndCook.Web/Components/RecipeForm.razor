@@ -8,8 +8,10 @@
 
 <NavigationLock ConfirmExternalNavigation="_dirty" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
 
-<form class="ui-form" novalidate @onsubmit:preventDefault @onsubmit="() => { }" @oninput="() => _dirty = true">
+<form class="ui-form" novalidate @ref="_form" @onsubmit:preventDefault @onsubmit="() => { }" @onfocusout="StoreDueAsync">
     <fieldset disabled="@(!_ready)">
+    @* The fields wait while they are stored; the button stays, so that it keeps the keyboard focus. *@
+    <fieldset disabled="@_saving">
         @if (_restored)
         {
             <p class="ui-muted" role="status">Повернули те, що було набрано раніше.</p>
@@ -17,8 +19,8 @@
 
         <label class="ui-label">
             Назва рецепта
-            <input class="ui-input" id="f-name" required autocomplete="off" aria-invalid="@Invalid("name")" aria-describedby="@Described("name")"
-                   @bind="Model.Name" @bind:after="ChangedAsync" />
+            <input class="ui-input" id="f-name" data-key="name" required autocomplete="off" aria-invalid="@Invalid("name")" aria-describedby="@Described("name")"
+                   @bind="Model.Name" @bind:event="oninput" @bind:after="Typed" />
         </label>
         @ErrorText("name")
 
@@ -30,13 +32,13 @@
             <div class="ui-ingredient" role="group" aria-label="@label" @key="row.Id">
                 <label class="ui-label ui-ingredient-name">
                     Назва
-                    <input class="ui-input" id="f-@(key)name" list="ingredient-names" autocomplete="off" aria-label="@label: назва"
-                           aria-invalid="@Invalid(key + "name")" aria-describedby="@Described(key + "name")" @bind="row.Name" @bind:after="ChangedAsync" />
+                    <input class="ui-input" id="f-@(key)name" data-key="@(key)name" list="ingredient-names" autocomplete="off" aria-label="@label: назва"
+                           aria-invalid="@Invalid(key + "name")" aria-describedby="@Described(key + "name")" @bind="row.Name" @bind:event="oninput" @bind:after="Typed" />
                 </label>
                 <label class="ui-label">
                     Кількість
-                    <input class="ui-input" id="f-@(key)amount" inputmode="decimal" autocomplete="off" aria-label="@label: кількість"
-                           aria-invalid="@Invalid(key + "amount")" aria-describedby="@Described(key + "amount")" @bind="row.Amount" @bind:after="ChangedAsync" />
+                    <input class="ui-input" id="f-@(key)amount" data-key="@(key)amount" inputmode="decimal" autocomplete="off" aria-label="@label: кількість"
+                           aria-invalid="@Invalid(key + "amount")" aria-describedby="@Described(key + "amount")" @bind="row.Amount" @bind:event="oninput" @bind:after="Typed" />
                 </label>
                 <label class="ui-label">
                     Одиниця
@@ -50,14 +52,15 @@
                         <option value="@RecipeFormModel.OtherUnit">інша одиниця</option>
                     </select>
                 </label>
-                <button type="button" class="ui-icon-btn" aria-label="@label: прибрати" @onclick="() => RemoveRowAsync(row)">
+                <button type="button" class="ui-icon-btn" aria-label="@label: прибрати" @onclick="press => press.Detail > 1 ? Task.CompletedTask : RemoveRowAsync(row)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                 </button>
                 @if (row.Unit == RecipeFormModel.OtherUnit)
                 {
                     <label class="ui-label ui-ingredient-wide">
                         Своя одиниця
-                        <input class="ui-input" autocomplete="off" aria-label="@label: своя одиниця" @bind="row.Other" @bind:after="ChangedAsync" />
+                        <input class="ui-input" data-key="@(key)unit" autocomplete="off" aria-label="@label: своя одиниця"
+                               aria-invalid="@Invalid(key + "unit")" aria-describedby="@Described(key + "unit")" @bind="row.Other" @bind:event="oninput" @bind:after="Typed" />
                     </label>
                 }
                 @if (row.Unrecognised && row.Amount.Length == 0)
@@ -82,8 +85,8 @@
 
         <label class="ui-label">
             Вставити списком: кожен інгредієнт з нового рядка
-            <textarea class="ui-input" id="f-paste" rows="4" maxlength="@RecipeFormModel.MaxPasteLength" aria-invalid="@Invalid("paste")"
-                      aria-describedby="@Described("paste")" @bind="Model.Paste" @bind:after="ChangedAsync"></textarea>
+            <textarea class="ui-input" id="f-paste" data-key="paste" rows="4" aria-invalid="@Invalid("paste")"
+                      aria-describedby="@Described("paste")" @bind="Model.Paste" @bind:event="oninput" @bind:after="Typed"></textarea>
         </label>
         @ErrorText("paste")
         <button type="button" class="ui-btn ui-btn-outline" @onclick="AddPastedAsync">Додати з тексту</button>
@@ -96,11 +99,11 @@
             <div class="ui-step" @key="step.Id">
                 <label class="ui-label">
                     Крок @(index + 1)
-                    @* Far above the limit of a step, so that a long paste is told, not cut; and under the size of one message. *@
-                    <textarea class="ui-input" id="f-@key" rows="3" maxlength="@RecipeFormModel.MaxPasteLength" aria-invalid="@Invalid(key)"
-                              aria-describedby="@Described(key)" @bind="step.Text" @bind:after="ChangedAsync"></textarea>
+                    @* No maxlength, which cuts silently: RecipeForm.razor.js refuses a paste too big to send. *@
+                    <textarea class="ui-input" id="f-@key" data-key="@key" rows="3" aria-invalid="@Invalid(key)"
+                              aria-describedby="@Described(key)" @bind="step.Text" @bind:event="oninput" @bind:after="Typed"></textarea>
                 </label>
-                <button type="button" class="ui-icon-btn" aria-label="Крок @(index + 1): прибрати" @onclick="() => RemoveStepAsync(step)">
+                <button type="button" class="ui-icon-btn" aria-label="Крок @(index + 1): прибрати" @onclick="press => press.Detail > 1 ? Task.CompletedTask : RemoveStepAsync(step)">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                 </button>
             </div>
@@ -112,41 +115,43 @@
         <h2>Додатково, якщо хочеш</h2>
         <label class="ui-label">
             Порції
-            <input class="ui-input" id="f-servings" inputmode="numeric" autocomplete="off" aria-invalid="@Invalid("servings")"
-                   aria-describedby="@Described("servings")" @bind="Model.Servings" @bind:after="ChangedAsync" />
+            <input class="ui-input" id="f-servings" data-key="servings" inputmode="numeric" autocomplete="off" aria-invalid="@Invalid("servings")"
+                   aria-describedby="@Described("servings")" @bind="Model.Servings" @bind:event="oninput" @bind:after="Typed" />
         </label>
         @ErrorText("servings")
         <div class="ui-pair" role="group" aria-label="Час приготування">
             <label class="ui-label">
                 Час: години
-                <input class="ui-input" id="f-time" inputmode="numeric" autocomplete="off" aria-invalid="@Invalid("time")"
-                       aria-describedby="@Described("time")" @bind="Model.Hours" @bind:after="ChangedAsync" />
+                <input class="ui-input" id="f-time" data-key="time" inputmode="numeric" autocomplete="off" aria-invalid="@Invalid("time")"
+                       aria-describedby="@Described("time")" @bind="Model.Hours" @bind:event="oninput" @bind:after="Typed" />
             </label>
             <label class="ui-label">
                 Час: хвилини
-                <input class="ui-input" inputmode="numeric" autocomplete="off" aria-invalid="@Invalid("time")"
-                       aria-describedby="@Described("time")" @bind="Model.Minutes" @bind:after="ChangedAsync" />
+                <input class="ui-input" data-key="time" inputmode="numeric" autocomplete="off" aria-invalid="@Invalid("time")"
+                       aria-describedby="@Described("time")" @bind="Model.Minutes" @bind:event="oninput" @bind:after="Typed" />
             </label>
         </div>
         @ErrorText("time")
         <label class="ui-label">
             Посилання на джерело
-            <input class="ui-input" id="f-source" type="url" autocomplete="off" aria-invalid="@Invalid("source")"
-                   aria-describedby="@Described("source")" @bind="Model.SourceUrl" @bind:after="ChangedAsync" />
+            <input class="ui-input" id="f-source" data-key="source" type="url" autocomplete="off" aria-invalid="@Invalid("source")"
+                   aria-describedby="@Described("source")" @bind="Model.SourceUrl" @bind:event="oninput" @bind:after="Typed" />
         </label>
         @ErrorText("source")
         <label class="ui-label">
             Автор
-            <input class="ui-input" autocomplete="off" @bind="Model.Author" @bind:after="ChangedAsync" />
+            <input class="ui-input" data-key="author" autocomplete="off" aria-invalid="@Invalid("author")" aria-describedby="@Described("author")"
+                   @bind="Model.Author" @bind:event="oninput" @bind:after="Typed" />
         </label>
+        @ErrorText("author")
+    </fieldset>
 
         @if (_summary.Length > 0)
         {
             @* A new element for each press, so the same words are announced again. *@
             <p class="ui-error" role="alert" @key="@($"summary-{_attempt}")">@_summary</p>
         }
-        @* Not disabled while saving: that would drop the keyboard focus. *@
-        <button type="button" class="ui-btn ui-btn-lime" aria-disabled="@(_saving ? "true" : null)" @onclick="SaveAsync">Зберегти рецепт</button>
+        <button type="button" class="ui-btn ui-btn-lime" aria-disabled="@(_saving ? "true" : null)" @onclick="SaveAsync">@(_saving ? "Зберігаю…" : "Зберегти рецепт")</button>
     </fieldset>
 </form>
 
@@ -157,7 +162,7 @@
     /// <summary>Where the typed text is kept in the tab; one for each account.</summary>
     [Parameter, EditorRequired] public string DraftKey { get; set; } = default!;
 
-    [Parameter, EditorRequired] public Func<OwnRecipeDraft, Task<OwnRecipeAdded>> Save { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<OwnRecipeDraft, string, Task<OwnRecipeAdded>> Save { get; set; } = default!;
 
     /// <summary>The id of the stored recipe.</summary>
     [Parameter] public EventCallback<string> Saved { get; set; }
@@ -172,7 +177,13 @@
     private bool _restored;
     private bool _dirty;
     private bool _saving;
+    private bool _storeDue; // typed text waits for its turn to be stored
+    private bool _done; // saved or left: nothing is stored any more
+    private bool _summaryOfCheck;
+    private string? _refused; // the field whose paste was too big
+    private ElementReference _form;
     private IJSObjectReference? _module;
+    private DotNetObjectReference<RecipeForm>? _self;
 
     protected override async Task OnInitializedAsync()
     {
@@ -195,6 +206,8 @@
         {
             _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/RecipeForm.razor.js");
             await RestoreAsync();
+            _self = DotNetObjectReference.Create(this);
+            await _module.InvokeVoidAsync("limitPaste", _form, _self, RecipeFormModel.MaxFieldLength);
             _ready = true;
             StateHasChanged();
         }
@@ -220,6 +233,12 @@
             var json = await reader.ReadToEndAsync();
             if (json.Length > 0 && JsonSerializer.Deserialize<RecipeFormModel>(json) is { } draft && !draft.IsEmpty())
             {
+                // The browser's storage can be edited: the id is taken only when it is one.
+                if (!Guid.TryParseExact(draft.SubmissionId, "N", out _))
+                {
+                    draft.SubmissionId = RecipeFormModel.NewSubmissionId();
+                }
+
                 Model = draft;
                 _dirty = _restored = true;
             }
@@ -230,11 +249,89 @@
         }
     }
 
-    private async Task ChangedAsync()
+    // A choice or a button: stored at once.
+    private Task ChangedAsync()
+    {
+        Changed();
+        return StoreAsync();
+    }
+
+    // Typing: stored at most every 300 ms, so that a long recipe is not sent on each key.
+    private void Typed()
+    {
+        Changed();
+        if (!_storeDue)
+        {
+            _storeDue = true;
+            _ = StoreLaterAsync();
+        }
+    }
+
+    private async Task StoreLaterAsync()
+    {
+        await Task.Delay(300);
+        if (_storeDue)
+        {
+            await StoreAsync();
+        }
+    }
+
+    // A field was left: what was typed there does not wait.
+    private Task StoreDueAsync() => _storeDue ? StoreAsync() : Task.CompletedTask;
+
+    private async Task StoreAsync()
+    {
+        _storeDue = false;
+        if (_done)
+        {
+            return;
+        }
+
+        try
+        {
+            await _module!.InvokeVoidAsync("saveDraft", DraftKey, JsonSerializer.Serialize(Model));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Recipe draft could not be stored");
+        }
+    }
+
+    private void Changed()
     {
         _dirty = !Model.IsEmpty();
         _restored = false;
-        await _module!.InvokeVoidAsync("saveDraft", DraftKey, JsonSerializer.Serialize(Model));
+        _refused = null;
+        // An emptied form is a new recipe.
+        if (!_dirty)
+        {
+            Model.SubmissionId = RecipeFormModel.NewSubmissionId();
+        }
+
+        if (_errors.Count > 0)
+        {
+            Recheck();
+        }
+    }
+
+    // Corrected fields lose their errors; new ones are shown only by the next save.
+    private void Recheck()
+    {
+        var left = Model.Check().Errors.Where(error => _errors.ContainsKey(error.Key)).ToList();
+        _errors = left.ToDictionary(error => error.Key, error => error.Text);
+        if (_summaryOfCheck)
+        {
+            _summary = left.Count > 0 ? Summary(left) : "";
+        }
+    }
+
+    private static string Summary(List<(string Key, string Text)> errors) => $"Перевір форму, помилок: {errors.Count}. {errors[0].Text}";
+
+    [JSInvokable]
+    public void RefusePaste(string key)
+    {
+        _refused = key;
+        StateHasChanged();
     }
 
     private Task AddRowAsync()
@@ -305,20 +402,25 @@
         _saving = true;
         _attempt++;
         _summary = "";
+        _refused = null;
+        _summaryOfCheck = false;
         var (draft, errors) = Model.Check();
         _errors = errors.ToDictionary(error => error.Key, error => error.Text);
         if (draft == null)
         {
-            _summary = $"Перевір форму, помилок: {errors.Count}. {errors[0].Text}";
+            _summary = Summary(errors);
+            _summaryOfCheck = true;
             _focus = errors[0].Key;
             _saving = false;
             return;
         }
 
         OwnRecipeAdded added;
+        // The id is in the browser before the first write: after a reload the same save does not add a second recipe.
+        await StoreAsync();
         try
         {
-            added = await Save(draft);
+            added = await Save(draft, Model.SubmissionId);
         }
         catch (Exception ex)
         {
@@ -343,7 +445,7 @@
 
         // Stays "saving": the page is on its way out.
         _dirty = false;
-        await _module!.InvokeVoidAsync("clearDraft", DraftKey);
+        await ForgetAsync();
         await Saved.InvokeAsync(added.Id);
     }
 
@@ -358,7 +460,7 @@
         if (await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, ["Покинути сторінку? Набраний рецепт не збережеться."]))
         {
             _dirty = false;
-            await _module!.InvokeVoidAsync("clearDraft", DraftKey);
+            await ForgetAsync();
         }
         else
         {
@@ -366,13 +468,33 @@
         }
     }
 
-    private string? Invalid(string key) => _errors.ContainsKey(key) ? "true" : null;
+    private async Task ForgetAsync()
+    {
+        // Before the call: a store that waits for its turn must not bring the draft back.
+        _done = true;
+        try
+        {
+            await _module!.InvokeVoidAsync("clearDraft", DraftKey);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Recipe draft could not be cleared");
+        }
+    }
 
-    private string? Described(string key) => _errors.ContainsKey(key) ? $"e-{key}" : null;
+    private bool HasError(string key) => _refused == key || _errors.ContainsKey(key);
+
+    private string? Invalid(string key) => HasError(key) ? "true" : null;
+
+    private string? Described(string key) => HasError(key) ? $"e-{key}" : null;
 
     private RenderFragment ErrorText(string key) => __builder =>
     {
-        if (_errors.TryGetValue(key, out var text))
+        if (_refused == key)
+        {
+            <p class="ui-field-error" id="e-@key" role="alert">Текст задовгий: у це поле вміщується до @RecipeFormModel.MaxFieldLength.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("uk-UA")) знаків. Нічого не вставлено.</p>
+        }
+        else if (_errors.TryGetValue(key, out var text))
         {
             <p class="ui-field-error" id="e-@key">@text</p>
         }
@@ -380,6 +502,8 @@
 
     public async ValueTask DisposeAsync()
     {
+        _done = true;
+        _self?.Dispose();
         if (_module != null)
         {
             try

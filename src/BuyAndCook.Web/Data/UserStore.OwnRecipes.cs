@@ -42,7 +42,11 @@ public sealed partial class UserStore
     // Cyrillic stays as it is: escaped, it would count three times against the size limit.
     private static readonly JsonSerializerOptions Stored = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public async Task<OwnRecipeAdded> AddOwnRecipeAsync(string userId, OwnRecipeDraft draft)
+    /// <summary>
+    /// A <paramref name="submissionId"/> (a Guid in the "N" form) names the recipe: sent again, it updates that
+    /// recipe of this person instead of adding a second one.
+    /// </summary>
+    public async Task<OwnRecipeAdded> AddOwnRecipeAsync(string userId, OwnRecipeDraft draft, string? submissionId = null)
     {
         var name = Clean(draft.Name);
         if (name.Length is 0 or > MaxNameLength)
@@ -101,7 +105,7 @@ public sealed partial class UserStore
         var row = new OwnRecipe
         {
             UserId = userId,
-            Id = OwnRecipe.NewId(),
+            Id = Guid.TryParseExact(submissionId, "N", out var submitted) ? OwnRecipe.IdOf(submitted) : OwnRecipe.NewId(),
             Name = name,
             SourceUrl = source.Length > 0 ? source : null,
             Author = author.Length > 0 ? author : null,
@@ -120,6 +124,16 @@ public sealed partial class UserStore
         // Serializable: two adds at once must not both take the last place.
         return await SerializableAsync(async db =>
         {
+            // Always this person's row: the key holds the user. Sent again, maybe after an edit, it takes no new place.
+            if (await db.OwnRecipes.FindAsync(userId, row.Id) is { } stored)
+            {
+                var created = stored.CreatedAt;
+                db.Entry(stored).CurrentValues.SetValues(row);
+                stored.CreatedAt = created;
+                await db.SaveChangesAsync();
+                return new OwnRecipeAdded(row.Id);
+            }
+
             if (await db.OwnRecipes.CountAsync(own => own.UserId == userId) >= MaxOwnRecipes)
             {
                 return new OwnRecipeAdded(null, OwnRecipeError.TooManyRecipes);
@@ -128,7 +142,7 @@ public sealed partial class UserStore
             db.OwnRecipes.Add(row);
             await db.SaveChangesAsync();
             return new OwnRecipeAdded(row.Id);
-        });
+        }, retryTaken: true);
     }
 
     /// <summary>Oldest first.</summary>

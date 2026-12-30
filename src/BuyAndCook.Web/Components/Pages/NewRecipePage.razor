@@ -36,7 +36,7 @@
             </div>
             <p class="ui-muted ui-lead">Його бачиш лише ти.</p>
             <RecipeForm Model="_model" DraftKey="@($"own-recipe:{_userId}")"
-                        Save="draft => UserData.AddOwnRecipeAsync(_userId, draft)"
+                        Save="(draft, id) => UserData.AddOwnRecipeAsync(_userId, draft, id)"
                         Saved="ShowSaved" />
             <HelpFooter />
         </div>

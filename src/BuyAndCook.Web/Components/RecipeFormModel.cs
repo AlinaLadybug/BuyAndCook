@@ -11,7 +11,7 @@ public sealed class RecipeFormModel
 {
     public const string ToTaste = "за смаком";
     public const string OtherUnit = "інша";
-    public const int MaxPasteLength = 10_000;
+    public const int MaxFieldLength = 20_000; // of a paste: two copies of it fit into one message
     public static readonly string[] Units =
         ["г", "кг", "мл", "л", "ч. л.", "ст. л.", "шт", "зубчик", "щіпка", "пучок", "банка", "головка", "пакетик", "склянка", "мг", ToTaste];
 
@@ -43,6 +43,11 @@ public sealed class RecipeFormModel
     public string SourceUrl { get; set; } = "";
     public string Author { get; set; } = "";
     public int LastId { get; set; } = 2;
+
+    // Sent with every save of this form, so that a repeated one does not add a second recipe.
+    public string SubmissionId { get; set; } = NewSubmissionId();
+
+    public static string NewSubmissionId() => Guid.NewGuid().ToString("N");
 
     public bool IsEmpty() => string.IsNullOrWhiteSpace(Name + Paste + Servings + Hours + Minutes + SourceUrl + Author)
         && Ingredients.All(row => row.IsEmpty()) && Steps.All(step => string.IsNullOrWhiteSpace(step.Text));
@@ -121,7 +126,8 @@ public sealed class RecipeFormModel
             return null;
         }
 
-        return double.IsFinite(value) ? Math.Round(value, 3) : null;
+        // An amount too small to keep stays as it is: rounded to 0 it would read as unknown.
+        return !double.IsFinite(value) ? null : value > 0 && Math.Round(value, 3) == 0 ? value : Math.Round(value, 3);
 
         static double Number(string digits) => double.Parse(digits, CultureInfo.InvariantCulture);
     }
@@ -164,6 +170,10 @@ public sealed class RecipeFormModel
             {
                 errors.Add((key + "amount", "Напиши кількість числом, наприклад 1,5 або 1/2, чи лиши поле порожнім."));
             }
+            else if (amount > 0 && Math.Round(amount.Value, 3) == 0)
+            {
+                errors.Add((key + "amount", "Кількість замала: вибери меншу одиницю, наприклад г замість кг."));
+            }
             else if (amount > UserStore.MaxQuantity)
             {
                 errors.Add((key + "amount", "Кількість завелика: не більше 1 000 000."));
@@ -173,12 +183,16 @@ public sealed class RecipeFormModel
                 errors.Add((key + "amount", "Для «за смаком» кількість не потрібна: прибери число або вибери іншу одиницю."));
             }
 
-            if (unit.Length > UserStore.MaxUnitLength)
+            if (row.Unit == OtherUnit && unit.Length == 0)
+            {
+                errors.Add((key + "unit", "Напиши свою одиницю або вибери іншу зі списку."));
+            }
+            else if (unit.Length > UserStore.MaxUnitLength)
             {
                 errors.Add((key + "unit", $"Одиниця задовга: не більше {UserStore.MaxUnitLength} знаків."));
             }
 
-            ingredients.Add(new Ingredient(name, amount ?? 0, unit.Length > 0 ? unit : amount > 0 ? "шт" : ToTaste));
+            ingredients.Add(new Ingredient(name, amount ?? 0, amount > 0 ? (unit.Length > 0 ? unit : "шт") : ToTaste));
         }
 
         if (ingredients.Count > UserStore.MaxIngredients)
@@ -192,12 +206,19 @@ public sealed class RecipeFormModel
             errors.Add(("paste", "Натисни «Додати з тексту» або очисти це поле."));
         }
 
-        foreach (var step in Steps.Where(step => step.Text.Trim().Length > UserStore.MaxStepLength))
+        // The store keeps no line breaks inside a step: each line is a step of its own.
+        var steps = new List<string?>();
+        foreach (var step in Steps)
         {
-            Fail($"step-{step.Id}", OwnRecipeError.StepTooLong);
+            var lines = step.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (lines.Any(line => line.Length > UserStore.MaxStepLength))
+            {
+                Fail($"step-{step.Id}", OwnRecipeError.StepTooLong);
+            }
+
+            steps.AddRange(lines);
         }
 
-        var steps = Steps.Select(step => (string?)step.Text).Where(text => !string.IsNullOrWhiteSpace(text)).ToList();
         if (steps.Count > UserStore.MaxSteps)
         {
             Fail("steps", OwnRecipeError.TooManySteps);
