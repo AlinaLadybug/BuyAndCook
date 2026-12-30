@@ -95,12 +95,12 @@
 
         <div class="ui-wrap">
             <div class="ui-finder" @ref="_finder">
-                <h1 class="ui-display">Що готуємо цього тижня?</h1>
+                <h1 class="ui-display" tabindex="-1" @ref="_heading">Що готуємо цього тижня?</h1>
                 <div class="ui-search">
                     <label for="ui-search">Страва або продукт</label>
                     <div class="ui-field">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
-                        <input id="ui-search" @ref="_search" type="search" autocomplete="off" enterkeyhint="search" disabled="@(!_isInteractive)"
+                        <input id="ui-search" type="search" autocomplete="off" enterkeyhint="search" disabled="@(!_isInteractive)"
                                @bind="_query" @bind:event="oninput" @bind:after="OnQueryChanged" />
                         @if (_query.Length > 0)
                         {
@@ -588,21 +588,20 @@
 @code {
     private const int PageSize = 24;
     private static readonly int[] TimeLimits = { 30, 60, 120 }; // minutes
-    private const string ListLoginUrl = "/login?returnUrl=%2F%3Flist%3D1";
     private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
     private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
 
-    private sealed record Category(string Name, Func<Recipe, bool> Matches);
+    private sealed record Category(string? Key, string Name, Func<Recipe, bool> Matches); // Key: in the address
 
-    private static readonly Category AllCategory = new("Усі", _ => true);
+    private static readonly Category AllCategory = new(null, "Усі", _ => true);
 
     private static readonly Category[] CategoryTable =
     {
         AllCategory,
-        new("Супи", r => Has(r.Name, "борщ", "капусняк", "куліш", "суп", "бограч")),
-        new("Тісто", r => Has(r.Name, "вареник", "пампуш", "налисник", "млинц", "пиріг", "пиріж", "корж", "галушк", "тісто", "хліб", "паляниц")),
-        new("Картопля", r => Has(r.Name, "картопл") || r.Ingredients.Any(i => Has(i.Name, "картопл"))),
-        new("Овочі", r => Has(r.Name, "салат", "меживо", "капустян", "голубц", "ікра", "буряк")),
+        new("soups", "Супи", r => Has(r.Name, "борщ", "капусняк", "куліш", "суп", "бограч")),
+        new("dough", "Тісто", r => Has(r.Name, "вареник", "пампуш", "налисник", "млинц", "пиріг", "пиріж", "корж", "галушк", "тісто", "хліб", "паляниц")),
+        new("potato", "Картопля", r => Has(r.Name, "картопл") || r.Ingredients.Any(i => Has(i.Name, "картопл"))),
+        new("vegetables", "Овочі", r => Has(r.Name, "салат", "меживо", "капустян", "голубц", "ікра", "буряк")),
     };
 
     private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
@@ -618,10 +617,10 @@
     private string? _timeParameter; // the "time" parameter as it came in the address
     private bool _hasTimes; // some recipe states its time
     private string? _author; // the "author" parameter of the address
-    private Category? _beforeAuthor; // the category left by following an author
+    private string? _categoryParameter; // the "category" parameter as it came in the address
     private ElementReference _authorTitle;
     private ElementReference _allAuthors;
-    private ElementReference _search;
+    private ElementReference _heading;
     private ElementReference _timeSelect;
     private ElementReference _anyTime;
     private int _shown = PageSize;
@@ -707,6 +706,10 @@
         _openList = parameters.ContainsKey("list");
         _timeParameter = parameters.TryGetValue("time", out var time) ? time.ToString() : null;
         _time = ParseTime(_timeParameter);
+        _categoryParameter = parameters.TryGetValue("category", out var key) ? key.ToString() : null;
+        // Until the recipes are loaded, any known category may turn out to have some.
+        _category = (_recipes == null ? CategoryTable : (IEnumerable<Category>)_categories)
+            .FirstOrDefault(category => category.Key == _categoryParameter) ?? AllCategory;
         _author = parameters.TryGetValue("author", out var author) && author.ToString().Trim() is { Length: > 0 } name ? name : null;
     }
 
@@ -716,21 +719,11 @@
     // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
-        var hadAuthor = _author != null;
         ReadAddress(e.Location);
-        // The category is not in the address: a followed author starts with all of them, and the way back
-        // to the recipe it was followed from brings the chosen one again. (Back counts as intercepted too.)
-        if (_author != null && _recipeId == null && (_activeRecipe != null || !hadAuthor))
+        // An author followed from the panel: the results are shown from their heading, not kept at the search field.
+        if (_activeRecipe != null && _recipeId == null && _author != null)
         {
-            _beforeAuthor = _category;
-            _category = AllCategory;
-            // The results are shown from the author's heading, not kept at the search field.
             _heroWasShown = ShowHero;
-        }
-        else if (_recipeId != null && _beforeAuthor is { } before)
-        {
-            _category = before;
-            _beforeAuthor = null;
         }
 
         ResetShown();
@@ -761,6 +754,7 @@
             ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
             ["recipe"] = _recipeId,
             ["time"] = TimeLimit,
+            ["category"] = _category.Key,
             ["author"] = _author,
             ["list"] = null
         });
@@ -840,6 +834,11 @@
         }
 
         _categories = CategoryTable.Where(category => recipes.Any(category.Matches)).ToList();
+        if (!_categories.Contains(_category))
+        {
+            _category = AllCategory;
+        }
+
         _dish = DishOfTheDay(catalogue);
         _hasTimes = recipes.Any(recipe => recipe.TotalMinutes is > 0);
         _recipes = recipes;
@@ -952,10 +951,12 @@
             await WriteAddressAsync();
         }
 
-        // An unknown limit leaves the address.
-        if (_timeParameter != null && _timeParameter != TimeLimit?.ToString())
+        // An unknown limit or category leaves the address.
+        if ((_timeParameter != null && _timeParameter != TimeLimit?.ToString())
+            || (_categoryParameter != null && _categoryParameter != _category.Key))
         {
             _timeParameter = null;
+            _categoryParameter = null;
             await WriteAddressAsync();
         }
 
@@ -1131,7 +1132,7 @@
         _author = null;
         ResetShown();
         // The pressed button goes away.
-        await _module!.InvokeVoidAsync("focusInstead", _allAuthors, _search);
+        await _module!.InvokeVoidAsync("focusInstead", _allAuthors, _heading);
         await WriteAddressAsync();
     }
 
@@ -1168,10 +1169,11 @@
         return OnQueryChanged();
     }
 
-    private void SelectCategory(Category category)
+    private Task SelectCategory(Category category)
     {
         _category = category;
         ResetShown();
+        return WriteAddressAsync();
     }
 
     private async Task OpenRecipeAsync(Recipe recipe)
@@ -1207,14 +1209,16 @@
     private string? StepsPrintClass(Recipe recipe) => _userId == null && recipe.Steps.Count > 0 ? "ui-noprint" : null;
 
     // The login page with the way back: built from the state, as NavigationManager.Uri misses replaceState.
-    private string LoginUrl(string? recipeId = null, bool add = false, bool save = false)
+    private string LoginUrl(string? recipeId = null, bool add = false, bool save = false, bool list = false)
     {
         var back = QueryHelpers.AddQueryString("/", new Dictionary<string, string?>
         {
             ["recipe"] = recipeId,
             ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
             ["time"] = TimeLimit?.ToString(),
-            ["author"] = _author
+            ["category"] = _category.Key,
+            ["author"] = _author,
+            ["list"] = list ? "1" : null
         });
         return QueryHelpers.AddQueryString("/login", new Dictionary<string, string?>
         {
@@ -1228,7 +1232,7 @@
     {
         if (_userId == null)
         {
-            NavigationManager.NavigateTo(ListLoginUrl, forceLoad: true);
+            NavigationManager.NavigateTo(LoginUrl(list: true), forceLoad: true);
             return;
         }
 

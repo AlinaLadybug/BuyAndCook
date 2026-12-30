@@ -4,7 +4,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { tabKey } = require('./account');
+const { tabKey, signUp } = require('./account');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const borscht = recipes.find((recipe) => recipe.id === 'borscht-ua');
@@ -110,7 +110,7 @@ for (const width of [360, 1440]) {
       await allAuthors(page).focus();
       await page.keyboard.press('Enter');
       await expect(heading(page)).toHaveCount(0);
-      await expect(search(page)).toBeFocused();
+      await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
       await expect.poll(parameter(page, 'author')).toBeNull();
       await expect(cardNames(page)).toHaveCount(recipes.length);
     });
@@ -132,25 +132,21 @@ for (const width of [360, 1440]) {
       expect(parameter(page, 'author')()).toBeNull();
     });
 
-    test('the second click of a double click does not press what was behind the panel', async ({ page }) => {
+    test('Enter twice on the author adds one step to Back', async ({ page }) => {
+      await page.routeWebSocket(/\/_blazor/, (socket) => {
+        const app = socket.connectToServer();
+        socket.onMessage((message) => setTimeout(() => app.send(message), 300));
+        app.onMessage((message) => setTimeout(() => socket.send(message), 300));
+      });
       await open(page, `/?recipe=${borscht.id}`);
-      await authorLink(page).click();
+      await authorLink(page).focus();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
       await expect(panel(page)).toBeHidden();
-      await expect(heading(page)).toBeFocused();
 
-      // As the browser counts it when it comes after the panel has gone.
-      const card = page.locator('.ui-card-open').first();
-      await card.scrollIntoViewIfNeeded();
-      const box = await card.boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + 20);
-      await page.mouse.down({ clickCount: 2 });
-      await page.mouse.up({ clickCount: 2 });
-      await page.waitForTimeout(500);
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-
-      // The next press works as usual.
-      await card.click();
+      await page.goBack();
       await expect(panel(page)).toBeVisible();
+      expect(parameter(page, 'author')()).toBeNull();
     });
 
     test('an unknown author finds nothing and has a way out', async ({ page }) => {
@@ -161,6 +157,39 @@ for (const width of [360, 1440]) {
 
       await allAuthors(page).click();
       await expect(cardNames(page)).toHaveCount(recipes.length);
+    });
+  });
+}
+
+// The panel is gone before the second press: it lands on what was behind.
+for (const way of ['mouse', 'touch']) {
+  test.describe(`a double ${way} press`, () => {
+    test.use({ viewport: { width: 390, height: 664 }, hasTouch: true });
+
+    test('on the author does not press what was behind the panel', async ({ page }) => {
+      await open(page, `/?recipe=${borscht.id}`);
+      // The sheet slides in: measured once it stands still.
+      let box;
+      await expect.poll(async () => {
+        const before = box?.y;
+        box = await authorLink(page).boundingBox();
+        return box.y === before;
+      }, { intervals: [200] }).toBe(true);
+      const point = [box.x + box.width / 2, box.y + box.height / 2];
+      const press = () => (way === 'mouse' ? page.mouse : page.touchscreen)[way === 'mouse' ? 'click' : 'tap'](...point);
+
+      await press();
+      await page.waitForFunction(() => document.activeElement?.matches('.ui-author h2'));
+      // Something to press is there now.
+      expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('.ui-card, button, a'), point)).toBe(true);
+      await press();
+      await page.waitForTimeout(700);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      expect(parameter(page, 'recipe')()).toBeNull();
+
+      // A later press works as usual.
+      await page.locator('.ui-card-open').first().click();
+      await expect(panel(page)).toBeVisible();
     });
   });
 }
@@ -251,6 +280,62 @@ test.describe('a name with signs of an address', () => {
     await expect(cardNames(page)).toHaveText([dish]);
   });
 
+  test('a soup, the author, their pie, Back and Forward show all of them', async ({ page }) => {
+    await open(page, url);
+    await page.getByRole('button', { name: 'Супи', exact: true }).click();
+    await expect.poll(parameter(page, 'category')).toBe('soups');
+    await page.getByRole('button', { name: dish, exact: true }).click();
+    await page.getByRole('dialog').getByRole('link', { name: `${name}, усі рецепти автора` }).click();
+    await page.getByRole('button', { name: second, exact: true }).click();
+    await expect.poll(parameter(page, 'recipe')).toBe(second);
+
+    await page.goBack();
+    await expect(page.getByRole('dialog', { name: dish })).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole('dialog', { name: second })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Усі', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(cardNames(page)).toHaveText([dish, second]);
+  });
+
+  test('the category stays in the address: a direct link, a reload, an unknown value', async ({ page }) => {
+    const category = (label) => page.getByRole('button', { name: label, exact: true });
+    await open(page, `${url}/?category=soups&time=30&q=суп&author=${encodeURIComponent(name)}`);
+    for (let i = 0; i < 2; i++) {
+      await expect(category('Супи')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('combobox', { name: 'Час' })).toHaveValue('30');
+      await expect(search(page)).toHaveValue('суп');
+      await expect(cardNames(page)).toHaveText([dish]);
+      await page.reload();
+      await ready(page);
+    }
+    await category('Усі').click();
+    await expect.poll(parameter(page, 'category')).toBeNull();
+
+    await open(page, `${url}/?category=nothing&q=суп`);
+    await expect(category('Усі')).toHaveAttribute('aria-pressed', 'true');
+    await expect(cardNames(page)).toHaveText([dish]);
+    await expect.poll(parameter(page, 'category')).toBeNull();
+  });
+
+  for (const way of ['Увійти', 'Список']) {
+    test(`signing in through «${way}» keeps the filters`, async ({ page }) => {
+      await open(page, `${url}/?category=soups&time=30&q=суп&author=${encodeURIComponent(name)}`);
+      const control = way === 'Увійти' ? page.getByRole('link', { name: way }) : page.getByRole('button', { name: way }).filter({ visible: true });
+      await control.click();
+      await signUp(page);
+      if (way === 'Список') {
+        await expect(page.getByRole('dialog', { name: 'Список покупок' })).toBeVisible();
+        await page.keyboard.press('Escape');
+      }
+      await expect(page.getByRole('button', { name: 'Супи', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('combobox', { name: 'Час' })).toHaveValue('30');
+      await expect(search(page)).toHaveValue('суп');
+      await expect(cardNames(page)).toHaveText([dish]);
+      expect(parameter(page, 'author')()).toBe(name);
+    });
+  }
+
   test('the link shows all of them whatever was chosen; Back brings the choice back', async ({ page }) => {
     const time = page.getByRole('combobox', { name: 'Час' });
     const category = (label) => page.getByRole('button', { name: label, exact: true });
@@ -273,6 +358,8 @@ test.describe('a name with signs of an address', () => {
     await category('Тісто').click();
     await expect(cardNames(page)).toHaveText([second]);
 
+    await expect.poll(parameter(page, 'category')).toBe('dough');
+
     await page.goBack();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -280,8 +367,10 @@ test.describe('a name with signs of an address', () => {
     await expect(time).toHaveValue('30');
     await expect(search(page)).toHaveValue('суп');
     await expect(cardNames(page)).toHaveText([dish]);
+    expect(parameter(page, 'category')()).toBe('soups');
 
     await page.goForward();
-    await expect(cardNames(page)).toHaveText([dish, second]);
+    await expect(category('Тісто')).toHaveAttribute('aria-pressed', 'true');
+    await expect(cardNames(page)).toHaveText([second]);
   });
 });

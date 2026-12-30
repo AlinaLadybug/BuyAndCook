@@ -11,7 +11,7 @@ export function open(dialog) {
         dialog.addEventListener('click', event => {
             const link = event.target.closest('.ui-author-link');
             if (link?.href === location.href) event.preventDefault();
-            else if (link) dropSecondClick();
+            else if (link && event.detail > 0) dropRepeat(event);
         });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
@@ -25,17 +25,18 @@ export function open(dialog) {
     dialog.querySelector('.ui-panel-scroll').scrollTop = 0;
 }
 
-// The panel closes under a double click: its second click must not press what was behind.
-function dropSecondClick() {
+// The panel closes under a double press: one repeat near the same point must not reach what was behind.
+// A second tap has detail 1, so time and distance tell. A key press (detail 0) is never such a repeat.
+function dropRepeat(first) {
     const drop = event => {
-        if (event.detail > 1) {
-            event.preventDefault();
-            event.stopPropagation();
-        } else {
-            window.removeEventListener('click', drop, true);
-        }
+        if (event.detail === 0 || Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) > 30) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stop();
     };
+    const stop = () => window.removeEventListener('click', drop, true);
     window.addEventListener('click', drop, true);
+    setTimeout(stop, 500);
 }
 
 async function share(button) {
@@ -130,7 +131,8 @@ export function focusCard(grid, index) {
 // The call may come late: whoever has moved on from the pressed button keeps the focus.
 export function focusInstead(button, target) {
     const active = document.activeElement;
-    if (active === button || active === document.body) target?.focus();
+    // A heading above the results takes the focus without pulling the page up to it.
+    if (active === button || active === document.body) target?.focus({ preventScroll: target.tagName === 'H1' });
 }
 
 // An empty select here is the older answer: put the newer choice back.
