@@ -24,6 +24,10 @@ class Blocked(RuntimeError):
     pass
 
 
+class Gone(Blocked):
+    """The page no longer exists; the site did answer."""
+
+
 def allowed(url):
     parts = urlsplit(url)
     path = parts.path + (f"?{parts.query}" if parts.query else "")
@@ -57,6 +61,8 @@ class Fetcher:
         page = self.session.fetch(url)
         self.last = time.monotonic()
         html = page.html_content
+        if page.status in (404, 410):
+            raise Gone(f"status {page.status} at {url}")
         if page.status != 200 or re.search(r"g-recaptcha|h-captcha|cf-turnstile|px-captcha|Client Challenge", html):
             title = page.css("title::text").get()
             raise Blocked(f"status {page.status}, title {title!r} at {url}")

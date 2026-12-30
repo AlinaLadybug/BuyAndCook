@@ -1,0 +1,26 @@
+@using BuyAndCook.Application.Abstractions
+@inject IMenuProvider Menus
+@inject ILogger<MenusLink> Logger
+
+@if (_any)
+{
+    @* target="_top": the menu pages are static, so the browser loads them in full. *@
+    <a class="ui-link ui-menus-link" href="/menus" target="_top">Готові меню</a>
+}
+
+@code {
+    private bool _any;
+
+    // Never breaks the page that shows it.
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _any = (await Menus.GetMenusAsync()).Count > 0;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Menu loading failed");
+        }
+    }
+}
