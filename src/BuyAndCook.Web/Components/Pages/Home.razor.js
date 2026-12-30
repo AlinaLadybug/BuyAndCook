@@ -12,6 +12,21 @@ export function open(dialog) {
     dialog.querySelector('.ui-panel-scroll').scrollTop = 0;
 }
 
+// The dialog is gone when the address left the page.
+export function close(dialog) {
+    dialog?.close();
+}
+
+export function isOpen(dialog) {
+    return dialog?.open === true;
+}
+
+// Checked here, at the moment of writing: a queued write must not rewrite the address of another page.
+export function replaceAddress(address) {
+    if (location.pathname !== new URL(address, location.origin).pathname) return;
+    history.replaceState(null, '', address);
+}
+
 // When the hero appears or disappears, the search field must not jump out of view.
 export function keepInView(element) {
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView({ block: 'start' });

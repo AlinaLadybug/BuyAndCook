@@ -9,6 +9,7 @@
 @using BuyAndCook.Web.Silpo
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Routing
+@using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
 @using System.Globalization
 @using System.Linq
@@ -19,6 +20,7 @@
 @inject IClipboardService ClipboardService
 @inject UserStore UserData
 @inject AuthenticationStateProvider Authentication
+@inject IServiceScopeFactory Scopes
 @inject IMetroCartService MetroCartService
 @inject MetroApiSettings MetroApiSettings
 @inject NavigationManager NavigationManager
@@ -97,7 +99,7 @@
                                @bind="_query" @bind:event="oninput" @bind:after="OnQueryChanged" />
                         @if (_query.Length > 0)
                         {
-                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" @onclick="ClearQuery">
+                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" disabled="@(!_isInteractive)" @onclick="ClearQuery">
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                             </button>
                         }
@@ -139,7 +141,7 @@
                         @if (noMatch)
                         {
                             <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
-                            <p class="ui-muted">Перевір написання або спробуй інший продукт.</p>
+                            <p class="ui-muted">@(_category == AllCategory ? "Перевір написання або спробуй інший продукт." : "Спробуй категорію «Усі» або інший продукт.")</p>
                         }
                     </div>
                     @if (noMatch)
@@ -234,7 +236,7 @@
         </button>
     </nav>
 
-    <dialog class="ui-panel" @ref="_recipeDialog" aria-labelledby="ui-recipe-title">
+    <dialog class="ui-panel" @ref="_recipeDialog" aria-labelledby="ui-recipe-title" @onclose="OnRecipeClosedAsync">
         <div class="ui-panel-box">
             @CloseForm
             <div class="ui-panel-scroll" tabindex="-1">
@@ -246,6 +248,10 @@
                     }
                     <div class="ui-panel-body">
                         <h2 id="ui-recipe-title" class="ui-panel-title @(string.IsNullOrWhiteSpace(active.ImageUrl) ? "ui-clear-close" : "")">@active.Name</h2>
+                        @if (!string.IsNullOrWhiteSpace(active.Author))
+                        {
+                            <p class="ui-muted">Автор: @active.Author</p>
+                        }
                         <button type="button" class="ui-btn @(IsSelected(active) ? "ui-btn-outline" : "ui-btn-lime")" @onclick="() => ToggleRecipeAsync(active.Id)">
                             @(IsSelected(active) ? "Прибрати з плану" : "Додати в план")
                         </button>
@@ -261,7 +267,11 @@
                             }
                         </ul>
                         <h3>Приготування</h3>
-                        @if (_userId == null)
+                        @if (active.Steps.Count == 0)
+                        {
+                            <p class="ui-muted">@(IsWebUrl(active.SourceUrl) ? "Кроки приготування дивись в оригіналі." : "Кроків приготування немає.")</p>
+                        }
+                        else if (_userId == null)
                         {
                             <p class="ui-muted">Кроки приготування видно після входу.</p>
                             <a class="ui-link" href="@LoginUrl" target="_top">Увійти</a>
@@ -423,9 +433,11 @@
     private Category _category = AllCategory;
     private Recipe? _dish;
     private Recipe? _activeRecipe;
+    private string? _recipeId; // the "recipe" parameter of the address
     private string _query = string.Empty;
     private int _shown = PageSize;
     private bool _heroWasShown = true;
+    private int _opening; // counts the recipes opened in the panel
     private readonly HashSet<string> _selectedIds = new();
     private List<Ingredient> _shoppingList = new();
     private GroceryExport? _metroExport;
@@ -448,36 +460,89 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _query = QueryFrom(NavigationManager.Uri);
+        ReadAddress(NavigationManager.Uri);
         NavigationManager.LocationChanged += OnLocationChanged;
-        _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User);
+        _userId = await ExistingUserIdAsync();
         await LoadAsync();
         _heroWasShown = ShowHero;
     }
 
-    private static string QueryFrom(string uri) =>
-        QueryHelpers.ParseQuery(new Uri(uri).Query).TryGetValue("q", out var q) ? q.ToString() : string.Empty;
+    // The cookie of a deleted account still authenticates for a while: such a visitor is a guest.
+    private async Task<string?> ExistingUserIdAsync()
+    {
+        var principal = (await Authentication.GetAuthenticationStateAsync()).User;
+        try
+        {
+            // A scope of its own: the circuit's one would keep the database context for hours.
+            await using var scope = Scopes.CreateAsyncScope();
+            return (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().GetUserAsync(principal))?.Id;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Account check failed");
+            _mealPlanError = "Не вдалося завантажити план.";
+            return null;
+        }
+    }
+
+    private void ReadAddress(string uri)
+    {
+        var parameters = QueryHelpers.ParseQuery(new Uri(uri).Query);
+        _query = parameters.TryGetValue("q", out var q) ? q.ToString() : string.Empty;
+        _recipeId = parameters.TryGetValue("recipe", out var recipe) ? recipe.ToString() : null;
+    }
 
     // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
-        _query = QueryFrom(e.Location);
+        ReadAddress(e.Location);
         ResetShown();
         StateHasChanged();
+        _ = InvokeAsync(ShowRecipeFromAddressAsync);
+
+        // A late write from before this navigation may have put old parameters back.
+        // Never on the way to another page.
+        if (NavigationManager.ToBaseRelativePath(e.Location).Split('?', '#')[0].Length == 0)
+        {
+            _ = InvokeAsync(WriteAddressAsync);
+        }
     }
 
     // The address is changed by the browser alone: a Blazor navigation would echo an older
     // query back while the user is still typing, and could move the focus or the scroll.
-    private async Task WriteQueryToAddressAsync()
+    // NavigationManager.Uri does not see these changes, so both parameters come from the state.
+    private async Task WriteAddressAsync()
     {
-        var url = NavigationManager.GetUriWithQueryParameter("q", string.IsNullOrWhiteSpace(_query) ? null : _query);
-        await JS.InvokeVoidAsync("history.replaceState", null, "", url);
+        // Not loaded yet: nothing has written to the address, so there is nothing to correct.
+        if (_module == null)
+        {
+            return;
+        }
+
+        var url = NavigationManager.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
+            ["recipe"] = _recipeId
+        });
+        try
+        {
+            // Without the origin: behind a TLS proxy the scheme may differ, and the browser would refuse.
+            await _module.InvokeVoidAsync("replaceAddress", new Uri(url).PathAndQuery);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The page was left meanwhile.
+        }
+        catch (JSException)
+        {
+            // WebKit and Firefox throw when it is called too often; a stale address is better than a dead page.
+        }
     }
 
     private Task OnQueryChanged()
     {
         ResetShown();
-        return WriteQueryToAddressAsync();
+        return WriteAddressAsync();
     }
 
     private async Task LoadAsync()
@@ -513,6 +578,49 @@
         _dish = DishOfTheDay(recipes);
         _recipes = recipes;
         GenerateShoppingList();
+        await ShowRecipeFromAddressAsync();
+    }
+
+    // Opens or closes the recipe panel to match the address; an unknown id leaves the address.
+    private async Task ShowRecipeFromAddressAsync()
+    {
+        // Not ready yet: the first render or the end of loading calls this again.
+        if (_module == null || _recipes == null)
+        {
+            return;
+        }
+
+        if (_recipes.Find(recipe => recipe.Id == _recipeId) is { } found)
+        {
+            await OpenRecipeAsync(found);
+            return;
+        }
+
+        // The state changes before any await: the next address may arrive meanwhile.
+        var unknown = _recipeId != null;
+        _activeRecipe = null;
+        _recipeId = null;
+        await _module.InvokeVoidAsync("close", _recipeDialog);
+        if (unknown)
+        {
+            await WriteAddressAsync();
+        }
+    }
+
+    private async Task OnRecipeClosedAsync()
+    {
+        // The event can be late, after a newer recipe was opened. The browser runs calls in order,
+        // so it knows of every "open" sent so far; the counter covers one sent while we wait.
+        var opening = _opening;
+        // Already cleared when the address closed the panel.
+        if (_activeRecipe == null || await _module!.InvokeAsync<bool>("isOpen", _recipeDialog) || opening != _opening)
+        {
+            return;
+        }
+
+        _activeRecipe = null;
+        _recipeId = null;
+        await WriteAddressAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -522,6 +630,7 @@
             _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
             _isInteractive = true;
             StateHasChanged();
+            await ShowRecipeFromAddressAsync();
         }
         else if (_module != null && _recipes != null && ShowHero != _heroWasShown)
         {
@@ -592,10 +701,13 @@
 
     private async Task OpenRecipeAsync(Recipe recipe)
     {
+        _opening++;
         _activeRecipe = recipe;
+        _recipeId = recipe.Id;
         // The content must be on the page before the dialog opens and takes the focus.
         StateHasChanged();
         await _module!.InvokeVoidAsync("open", _recipeDialog);
+        await WriteAddressAsync();
     }
 
     private async Task OpenListAsync()

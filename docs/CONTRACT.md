@@ -8,6 +8,7 @@ Path: `artifacts/recipes.json` (gitignored; the repo is public, never commit rec
   "ingredients": [ { "name": "Олія", "quantity": 2, "unit": "ст. л." } ], "steps": ["…"] } ] }
 ```
 - `id`: from the source's own id, never the array index.
+- `author`: optional string (may be absent or null), here and in the API response.
 - `quantity`: number. `½` = 0.5; a range takes the upper bound; unknown amount = 0.
 - `unit`: `г кг мл л ч. л. ст. л. шт зубчик щіпка`, `за смаком`, or a passthrough (`пучок`, `банка`). `склянка` = 250 `мл` for liquids, grams for dry goods.
 - `name`: nominative, capitalised, no preparation notes ("Олія", not "олії").
