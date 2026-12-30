@@ -258,6 +258,19 @@ public sealed class MenuCalendarPageTests : IDisposable
     }
 
     [Fact]
+    public async Task A_change_to_a_week_that_has_the_whole_menu_focuses_why_there_is_nothing_to_add()
+    {
+        var client = await SignedInAsync();
+        await PostAsync(client, Add);
+
+        var done = await PostAsync(client, Add, extra: new() { ["shownServings"] = "2" });
+
+        var page = await PageAsync(client, done.Headers.Location!.OriginalString);
+        Assert.DoesNotContain("Тиждень або порції змінилися", page);
+        Assert.Matches("<p id=\"menu-nothing\" tabindex=\"-1\" autofocus[^>]*>Додавати нічого", page);
+    }
+
+    [Fact]
     public async Task The_show_button_and_so_enter_only_previews()
     {
         var client = await SignedInAsync();

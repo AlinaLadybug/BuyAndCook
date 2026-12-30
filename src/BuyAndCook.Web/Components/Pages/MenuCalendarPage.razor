@@ -71,7 +71,7 @@
                 <input type="hidden" name="shownWeek" value="@_week" />
                 <input type="hidden" name="shownServings" value="@_servings" />
                 <div class="ui-menu-add">
-                    @if (Changed != null)
+                    @if (Changed != null && _added.Count > 0)
                     {
                         <p class="ui-error" role="alert" tabindex="-1" autofocus>Тиждень або порції змінилися, тому ще нічого не додано. Перевір і натисни «Додати в календар» ще раз.</p>
                     }
@@ -148,7 +148,7 @@
                     <p class="ui-muted">Продукти рахуємо на весь рецепт, незалежно від порцій.</p>
                     @if (_added.Count == 0)
                     {
-                        <p id="menu-nothing">@(_there.Count > 0 ? "Додавати нічого: усі доступні страви меню вже є в цьому тижні." : "Додавати нічого: у меню немає доступних страв.")</p>
+                        <p id="menu-nothing" tabindex="@(Changed != null ? "-1" : null)" autofocus="@(Changed != null)">@(_there.Count > 0 ? "Додавати нічого: усі доступні страви меню вже є в цьому тижні." : "Додавати нічого: у меню немає доступних страв.")</p>
                     }
                     <button class="ui-btn ui-btn-lime" disabled="@(_added.Count == 0)" aria-describedby="@(_added.Count == 0 ? "menu-nothing" : null)">Додати в календар</button>
                 </div>
