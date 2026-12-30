@@ -100,10 +100,28 @@ for (const who of ['a guest', 'a signed-in person']) {
   });
 }
 
-test('an open page is loaded again, once, after a password reset', async ({ page, browser, baseURL }) => {
+test('an open page is loaded again, once, after a password reset', async ({ page, context: own, browser, baseURL }) => {
   // The server checks open pages once a minute.
   test.setTimeout(180 * 1000);
   const account = await register(page);
+
+  // A second tab that loses its connection before the reset. It is opened first, so the server checks it first.
+  const away = await own.newPage();
+  let socket;
+  let cut = false;
+  await away.routeWebSocket(/_blazor/, (ws) => {
+    if (cut) return ws.close();
+    socket = ws;
+    ws.connectToServer();
+  });
+  await away.route(/_blazor(\/negotiate|\?)/, (route) => (cut ? route.abort() : route.fallback()));
+  await away.goto('/');
+  await ready(away);
+  let awayLoads = 0;
+  away.on('load', () => awayLoads++);
+  cut = true;
+  await socket.close();
+
   await page.goto('/');
   await ready(page);
   await expect(page.locator('.ui-header').getByRole('button', { name: 'Вийти' })).toBeVisible();
@@ -124,6 +142,15 @@ test('an open page is loaded again, once, after a password reset', async ({ page
   await expect(page.locator('.ui-header').getByRole('link', { name: 'Увійти' })).toBeVisible({ timeout: 120 * 1000 });
   await page.waitForTimeout(3000);
   expect(loads).toBe(1);
+
+  // Its page was taken away and the request to reload was lost with the connection: the reconnect asks again.
+  expect(awayLoads).toBe(0);
+  cut = false;
+  // Not to wait for the next automatic attempt. The page may reload while this is still running.
+  await away.evaluate(() => void Blazor.reconnect());
+  await expect(away.locator('.ui-header').getByRole('link', { name: 'Увійти' })).toBeVisible({ timeout: 45 * 1000 });
+  await away.waitForTimeout(3000);
+  expect(awayLoads).toBe(1);
 });
 
 async function openResetForm(page) {

@@ -34,13 +34,13 @@
     }
 
     // The page's account stopped being valid. The server drops the page itself first, then asks for a full load,
-    // which starts again as a guest. A reconnect raises
-    // this event too, so a page that had no account to lose stays as it is.
+    // which starts again as a guest. A reconnect raises this event too: a page that had no account to lose stays
+    // as it is, and a revoked one asks again, because a request made while the connection was down is lost.
     private async void OnAuthenticationChanged(Task<AuthenticationState> state)
     {
         try
         {
-            if (_signedIn && (await state).User.Identity?.IsAuthenticated != true)
+            if (_revoked || (_signedIn && (await state).User.Identity?.IsAuthenticated != true))
             {
                 _signedIn = false;
                 Circuit.Revoke();
