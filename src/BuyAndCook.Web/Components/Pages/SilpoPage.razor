@@ -18,12 +18,18 @@
 @inject SilpoMcpSettings Settings
 @inject ILogger<SilpoPage> Logger
 @inject IJSRuntime JS
+@implements IAsyncDisposable
 
 <PageTitle>Кошик Сільпо</PageTitle>
 
 <HeadContent>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 </HeadContent>
+
+@{
+    // A press that writes counts only for the state it was made on: the handler keeps the number it was rendered with.
+    var turn = _turn;
+}
 
 <div class="ui" lang="uk">
     <header class="ui-header">
@@ -108,7 +114,7 @@
                                         <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
                                         <p class="ui-muted">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
                                     </div>
-                                    <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="ChangeSlotAsync" />
+                                    <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
                                     @Message(Spot.CurrentSlot)
                                 }
                                 <div>
@@ -158,14 +164,14 @@
                                         }
                                         @if (_option != null && (_option.Type != "SelfPickup" || _pickup != null))
                                         {
-                                            <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="SaveDeliveryAsync" />
+                                            <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="slot => SaveDeliveryAsync(slot, turn)" />
                                             @Message(Spot.NewSlot)
                                         }
                                     </div>
                                 }
                                 @if (_cart is { IsReady: true })
                                 {
-                                    <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="() => { if (!IsBusy) _editingDelivery = false; }">Скасувати</button>
+                                    <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="CancelEditing">Скасувати</button>
                                 }
                             </div>
                         }
@@ -241,8 +247,8 @@
                                                 <input class="ui-input" aria-label="@($"Пошук: {row.Need.Name}")" @bind="row.Query" />
                                                 <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy">Шукати</button>
                                             </form>
-                                            @Message(row)
                                         </details>
+                                        @Message(row)
                                         @if (row.Choice is { } chosen)
                                         {
                                             @if (chosen.SubstituteName != null)
@@ -285,7 +291,7 @@
                                 {
                                     <p class="ui-error" role="alert">У магазині стільки немає: @string.Join(", ", OverStock). Зменш кількість.</p>
                                 }
-                                <button class="ui-btn ui-btn-lime" aria-disabled="@(IsBusy || !CanAdd ? "true" : null)" @onclick="AddToCartAsync">Додати в кошик</button>
+                                <button class="ui-btn ui-btn-lime" aria-disabled="@(IsBusy || !CanAdd ? "true" : null)" @onclick="() => AddToCartAsync(turn)">Додати в кошик</button>
                                 @Message(Spot.Add)
                             </div>
                         </section>
@@ -368,6 +374,7 @@
     private string _error = "";
     private object _at = Spot.Page;
     private string _shownMessage = "";
+    private int _turn; // finished actions
     private IJSObjectReference? _module; // SilpoPage.razor.js
     private string _recipeNames = "";
     private bool _ticksFailed;
@@ -415,16 +422,19 @@
                 Spot.Options => editing && _address != null,
                 Spot.CurrentSlot => editing && _cart != null && _cart.BranchId != "" && _address == null,
                 Spot.NewSlot => editing && _address != null,
-                SilpoAddress address => editing && _addresses.Contains(address),
-                SilpoBranchInfo branch => editing && _address != null && _option?.Type == "SelfPickup" && _branches.Contains(branch),
+                SilpoAddress address => editing && _addresses.Any(item => ReferenceEquals(item, address)),
+                SilpoBranchInfo branch => editing && _address != null && _option?.Type == "SelfPickup" && _branches.Any(item => ReferenceEquals(item, branch)),
                 _ => false
             };
             return there ? _at : Spot.Delivery;
         }
     }
 
+    // Rows, addresses and branches by reference: two equal addresses are still two places.
+    private bool IsMessageSpot(object spot) => spot is Spot ? spot.Equals(MessageSpot) : ReferenceEquals(spot, MessageSpot);
+
     private RenderFragment Message(object spot) => @<text>
-        @if ((_error != "" || _busy != "") && Equals(spot, MessageSpot))
+        @if ((_error != "" || _busy != "") && IsMessageSpot(spot))
         {
             <div class="ui-silpo-message" data-testid="silpo-message" aria-hidden="true">
                 @if (_error != "")
@@ -469,20 +479,69 @@
     {
         if (firstRender)
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/SilpoPage.razor.js");
+            await StartScriptAsync();
             await LoadAsync();
             StateHasChanged();
         }
 
         // A new message near the bottom edge can fall under the tab bar or off the screen.
-        var message = _error + _busy;
+        // Once when the progress appears, and once for an error; a new step of the same work does not scroll.
+        var message = _error != "" ? _error : _busy != "" ? "busy" : "";
         if (_module != null && message != _shownMessage)
         {
             _shownMessage = message;
             if (message != "")
             {
-                await _module.InvokeVoidAsync("show");
+                try
+                {
+                    await _module.InvokeVoidAsync("show");
+                }
+                catch (JSDisconnectedException)
+                {
+                    // The person has left the page.
+                }
             }
+        }
+    }
+
+    // The page works without the script: the server refuses a late press by itself.
+    private async Task StartScriptAsync()
+    {
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/SilpoPage.razor.js");
+            await _module.InvokeVoidAsync("start");
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException)
+        {
+            Logger.LogWarning("Silpo page script failed: {Type}", ex.GetType().Name);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _module.InvokeVoidAsync("stop");
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser is gone, and the listener with it.
+        }
+    }
+
+    private void CancelEditing()
+    {
+        if (!IsBusy)
+        {
+            _editingDelivery = false;
+            _error = "";
         }
     }
 
@@ -610,13 +669,13 @@
         _slots = await Shop.GetSlotsAsync(_userId!, branch.Id, _option!.Type);
     });
 
-    private Task SaveDeliveryAsync(SilpoSlot slot) => RunAsync("Зберігаю доставку й підбираю товари…", Spot.NewSlot, async () =>
+    private Task SaveDeliveryAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю доставку й підбираю товари…", Spot.NewSlot, async () =>
     {
         _cart = await Shop.SetDeliveryAsync(_userId!, _cart, _address!, _option!.Type, _pickup, _pickup?.Id ?? _option.BranchId!, slot);
         await AfterDeliveryChangeAsync();
     });
 
-    private Task ChangeSlotAsync(SilpoSlot slot) => RunAsync("Зберігаю час і підбираю товари…", Spot.CurrentSlot, async () =>
+    private Task ChangeSlotAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю час і підбираю товари…", Spot.CurrentSlot, async () =>
     {
         _cart = await Shop.SetSlotAsync(_userId!, _cart!, slot);
         await AfterDeliveryChangeAsync();
@@ -659,7 +718,7 @@
     });
 
     // The button only says that it is disabled, so that it keeps the focus: the press is refused here.
-    private Task AddToCartAsync() => !CanAdd ? Task.CompletedTask : RunAsync("Додаю в кошик…", Spot.Add, async () =>
+    private Task AddToCartAsync(int turn) => turn != _turn || !CanAdd ? Task.CompletedTask : RunAsync("Додаю в кошик…", Spot.Add, async () =>
     {
         var additions = Additions;
         try
@@ -719,6 +778,7 @@
         finally
         {
             _busy = "";
+            _turn++;
         }
     }
 

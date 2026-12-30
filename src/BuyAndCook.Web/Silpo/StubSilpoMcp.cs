@@ -36,11 +36,17 @@ public sealed class StubSilpoMcp : ISilpoMcp
     };
 
     private readonly ConcurrentDictionary<string, JsonObject> _carts = new();
+    private readonly ConcurrentDictionary<string, bool> _slow = new(); // accounts whose answers take a while
 
     public async Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
     {
         // Like the real server, never answer in the same turn: the page renders its progress meanwhile.
         await Task.Yield();
+        if (_slow.ContainsKey(userId))
+        {
+            await Task.Delay(400, cancellationToken);
+        }
+
         var input = JsonSerializer.SerializeToNode(arguments, JsonSerializerOptions.Web)!.AsObject();
         lock (_carts)
         {
@@ -60,6 +66,12 @@ public sealed class StubSilpoMcp : ISilpoMcp
             case "silpo_get_my_delivery_addresses":
                 return new JsonObject { ["success"] = true, ["addresses"] = new JsonArray() };
             case "silpo_find_address":
+                // A test asks for slow answers with this word in the address.
+                if (input["address"]!.GetValue<string>().Contains("повільно"))
+                {
+                    _slow[userId] = true;
+                }
+
                 return new JsonObject
                 {
                     ["success"] = true,
