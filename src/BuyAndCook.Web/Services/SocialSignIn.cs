@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Identity;
 
 namespace BuyAndCook.Web.Services;
@@ -32,15 +33,17 @@ public static class SocialSignIn
         }
     }
 
-    private static void Configure(RemoteAuthenticationOptions options)
+    private static void Configure(OAuthOptions options)
     {
         options.SignInScheme = IdentityConstants.ExternalScheme;
         // Cancelling on the provider's page is not a server error.
         options.Events.OnRemoteFailure = context =>
         {
+            // A failure after a valid return (the provider's token or user request) leaves Properties empty.
+            var properties = context.Properties ?? options.StateDataFormat.Unprotect(context.Request.Query["state"]);
             context.Response.Redirect(AccountEndpoints.LoginAddress("external",
-                context.Properties?.GetString("returnUrl"),
-                context.Properties?.GetString("add")));
+                properties?.GetString("returnUrl"),
+                GuestAction.From(properties)));
             context.HandleResponse();
             return Task.CompletedTask;
         };

@@ -24,6 +24,10 @@
         {
             <p>Після входу додамо «@recipe.Name» у план.</p>
         }
+        @if (saved != null)
+        {
+            <p>Після входу збережемо «@saved.Name».</p>
+        }
         <a class="ui-link" href="@AccountEndpoints.GuestAddress(ReturnUrl)" target="_top">Переглянути рецепти без входу</a>
         @if (errorForm == null)
         {
@@ -42,7 +46,8 @@
                 <form class="ui-auth-form" method="post" action="@action" data-enhance="false">
                     <AntiforgeryToken />
                     <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-                    <input type="hidden" name="add" value="@recipe?.Id" />
+                    <input type="hidden" name="add" value="@addId" />
+                    <input type="hidden" name="save" value="@saveId" />
                     <label class="ui-label">Email
                         <input class="ui-input" type="email" name="email" autocomplete="email" required value="@(keptForm == action ? keptEmail : null)" />
                     </label>
@@ -60,7 +65,8 @@
                     <form class="ui-auth-form" method="post" action="/account/external" data-enhance="false">
                         <AntiforgeryToken />
                         <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-                        <input type="hidden" name="add" value="@recipe?.Id" />
+                        <input type="hidden" name="add" value="@addId" />
+                        <input type="hidden" name="save" value="@saveId" />
                         <p class="ui-muted">Без пароля</p>
                         @if (errorForm == "/account/external")
                         {
@@ -87,6 +93,7 @@
     [SupplyParameterFromQuery] private string? Error { get; set; }
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
     [SupplyParameterFromQuery] private string? Add { get; set; }
+    [SupplyParameterFromQuery] private string? Save { get; set; }
 
     [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
 
@@ -95,6 +102,9 @@
 
     private string? errorForm;
     private Recipe? recipe;
+    private Recipe? saved;
+    private string? addId; // what the forms carry
+    private string? saveId;
     private IReadOnlyList<Microsoft.AspNetCore.Authentication.AuthenticationScheme> providers = [];
 
     private RenderFragment? Alert => Message is { } message
@@ -130,18 +140,23 @@
             errorForm = null;
         }
 
-        if (string.IsNullOrEmpty(Add))
+        if (string.IsNullOrEmpty(Add) && string.IsNullOrEmpty(Save))
         {
             return;
         }
 
         try
         {
-            recipe = (await Recipes.GetRecipesAsync()).FirstOrDefault(item => item.Id == Add);
+            var recipes = await Recipes.GetRecipesAsync();
+            recipe = recipes.FirstOrDefault(item => item.Id == Add);
+            saved = recipes.FirstOrDefault(item => item.Id == Save);
+            (addId, saveId) = (recipe?.Id, saved?.Id);
         }
         catch (Exception exception)
         {
-            Logger.LogError(exception, "Could not load the recipe to add after sign-in.");
+            Logger.LogError(exception, "Could not load the recipe for after sign-in.");
+            // Unchecked ids are kept: the server checks them after sign-in.
+            (addId, saveId) = (Add, Save);
         }
     }
 }

@@ -479,7 +479,9 @@
     private readonly List<string> _metroCartSkipped = new();
     private string _metroCartError = string.Empty;
     private string _metroCartStatus = string.Empty;
+    private const string PlanLoadFailed = "Не вдалося завантажити план.";
     private string _mealPlanError = string.Empty;
+    private bool _planFailed; // the shown plan lacks what is stored
     private bool _isInteractive;
     private MetroCart? _metroCart;
     private string? _userId; // null for a guest
@@ -516,7 +518,7 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Account check failed");
-            _mealPlanError = "Не вдалося завантажити план.";
+            _mealPlanError = PlanLoadFailed;
             return null;
         }
     }
@@ -608,7 +610,8 @@
             catch (Exception ex)
             {
                 Logger.LogError(ex, "Meal plan loading failed");
-                _mealPlanError = "Не вдалося завантажити план.";
+                _planFailed = true;
+                _mealPlanError = PlanLoadFailed;
             }
 
             try
@@ -746,7 +749,7 @@
     // No aria-pressed at all while the state is unknown.
     private string? SavedPressed(Recipe recipe) => SavedUnknown ? null : IsSaved(recipe) ? "true" : "false";
 
-    private string SaveLabel(Recipe recipe) => IsSaved(recipe) ? $"Прибрати зі збережених: {recipe.Name}" : $"Зберегти: {recipe.Name}";
+    private string SaveLabel(Recipe recipe) => IsSaved(recipe) ? $"Збережено: {recipe.Name}" : $"Зберегти: {recipe.Name}";
 
     private Task ClearQuery()
     {
@@ -818,7 +821,7 @@
         }
 
         GenerateShoppingList();
-        _mealPlanError = string.Empty;
+        _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
         try
         {
             await (add ? UserData.AddToPlanAsync(_userId, id) : UserData.RemoveFromPlanAsync(_userId, id));
@@ -846,7 +849,7 @@
         }
 
         var save = !_savedIds.Contains(id);
-        _mealPlanError = string.Empty;
+        _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
         try
         {
             if (save)
@@ -866,7 +869,14 @@
             _mealPlanError = save ? "Не вдалося зберегти рецепт." : "Не вдалося прибрати рецепт зі збережених.";
             try
             {
-                _savedIds = (await UserData.GetSavedAsync(_userId)).ToHashSet();
+                if ((await UserData.GetSavedAsync(_userId)).Contains(id))
+                {
+                    _savedIds.Add(id);
+                }
+                else
+                {
+                    _savedIds.Remove(id);
+                }
             }
             catch (Exception reload)
             {

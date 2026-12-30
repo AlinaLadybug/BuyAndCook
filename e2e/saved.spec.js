@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { signUp } = require('./account');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const [first, second] = recipes;
@@ -22,7 +23,7 @@ async function expectUiRules(page) {
 }
 
 const saveButton = (page, recipe) => page.getByTestId('recipe-card').getByRole('button', { name: `Зберегти: ${recipe.name}`, exact: true });
-const savedButton = (page, recipe) => page.getByTestId('recipe-card').getByRole('button', { name: `Прибрати зі збережених: ${recipe.name}`, exact: true });
+const savedButton = (page, recipe) => page.getByTestId('recipe-card').getByRole('button', { name: `Збережено: ${recipe.name}`, exact: true });
 const openPanel = async (page, recipe) => {
   await page.getByTestId('recipe-card').getByRole('button', { name: recipe.name, exact: true }).click();
   const panel = page.getByRole('dialog', { name: recipe.name });
@@ -36,7 +37,7 @@ const tabTops = (page) => page.locator('.ui-tabbar > *').evaluateAll((items) => 
 async function saveFromTheCatalogue(page) {
   const rows = page.getByRole('main').getByRole('listitem');
 
-  await page.getByRole('dialog').getByRole('button', { name: `Прибрати зі збережених: ${second.name}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: `Збережено: ${second.name}` }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: `Зберегти: ${second.name}` })).toBeVisible();
   await page.keyboard.press('Escape');
 
@@ -50,14 +51,14 @@ async function saveFromTheCatalogue(page) {
   const inPanel = panel.getByRole('button', { name: `Зберегти: ${second.name}`, exact: true });
   await expect(inPanel).toHaveText('Зберегти');
   await inPanel.click();
-  const pressed = panel.getByRole('button', { name: `Прибрати зі збережених: ${second.name}`, exact: true });
+  const pressed = panel.getByRole('button', { name: `Збережено: ${second.name}`, exact: true });
   await expect(pressed).toHaveText('Збережено');
   await expect(pressed).toHaveAttribute('aria-pressed', 'true');
 
   await page.reload();
   await ready(page);
   panel = page.getByRole('dialog', { name: second.name });
-  await expect(panel.getByRole('button', { name: `Прибрати зі збережених: ${second.name}` })).toHaveText('Збережено');
+  await expect(panel.getByRole('button', { name: `Збережено: ${second.name}` })).toHaveText('Збережено');
   await page.keyboard.press('Escape');
   await expect(savedButton(page, first)).toBeVisible();
   await expect(savedButton(page, second)).toBeVisible();
@@ -97,7 +98,7 @@ async function saveFromTheCatalogue(page) {
 
   await rows.getByRole('link', { name: second.name }).click();
   panel = page.getByRole('dialog', { name: second.name });
-  await panel.getByRole('button', { name: `Прибрати зі збережених: ${second.name}` }).click();
+  await panel.getByRole('button', { name: `Збережено: ${second.name}` }).click();
   await expect(panel.getByRole('button', { name: `Зберегти: ${second.name}` })).toHaveText('Зберегти');
   await page.keyboard.press('Escape');
   await savedLink(page).click();
@@ -111,22 +112,34 @@ async function saveFromTheCatalogue(page) {
 
 // One account for the whole story: sign-in attempts are limited per minute.
 test('a guest signs in and manages the saved recipes', async ({ page, request }) => {
-  const email = `e2e-saved-${Date.now()}@example.com`;
   await page.goto('/saved');
   await expect(page).toHaveURL(/\/login\?ReturnUrl=%2Fsaved$/);
-  const form = page.locator('form[action="/account/register"]');
-  await form.getByLabel('Email').fill(email);
-  await form.getByLabel('Пароль').fill(password);
-  await form.getByRole('button', { name: 'Зареєструватися' }).click();
-  await expect(page).toHaveURL((url) => url.pathname === '/saved');
+  await expect(page.locator('form[action="/account/register"] input[name="returnUrl"]')).toHaveValue('/saved');
+
+  // Registers as a guest who saves from a card.
+  await page.goto('/');
+  await ready(page);
+  await saveButton(page, first).click();
+  await expect(page.getByText(`Після входу збережемо «${first.name}».`)).toBeVisible();
+  const { email } = await signUp(page);
+  await expect(page).toHaveURL((url) => url.pathname + url.search === `/?recipe=${first.id}`);
+  await expect(page.getByRole('dialog', { name: first.name })
+    .getByRole('button', { name: `Збережено: ${first.name}`, exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.goto('/saved');
+  await ready(page);
+  await expect(page.getByRole('main').getByRole('listitem')).toHaveText([new RegExp(first.name)]);
+
+  const login = await request.post('/api/auth/login', { data: { email, password } });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  expect((await request.delete(`/api/saved/${first.id}`, { headers })).status()).toBe(204);
+  await page.reload();
   await ready(page);
   await expect(page.getByRole('heading', { name: 'Збережені рецепти' })).toBeVisible();
   await expect(page.getByText('Тут поки порожньо.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Знайти рецепт' })).toHaveAttribute('href', '/');
   await expectUiRules(page);
 
-  const login = await request.post('/api/auth/login', { data: { email, password } });
-  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
   for (const recipe of [first, second]) {
     expect((await request.put(`/api/saved/${recipe.id}`, { headers })).status()).toBe(204);
   }
@@ -139,13 +152,16 @@ test('a guest signs in and manages the saved recipes', async ({ page, request })
   await expectUiRules(page);
 
   const saved = async () => (await (await request.get('/api/saved', { headers })).json()).recipeIds;
-  await row.getByRole('button', { name: `Прибрати: ${first.name}` }).click();
+  // Keyboard only: the focus stays on the button, so Enter again undoes.
+  await row.getByRole('button', { name: `Прибрати: ${first.name}` }).focus();
+  await page.keyboard.press('Enter');
   await expect(row).toContainText('Прибрано');
   await expect(rows).toHaveCount(2);
   await expect.poll(saved).toEqual([second.id]);
+  await expect(row.getByRole('button', { name: `Повернути: ${first.name}` })).toBeFocused();
   await expectUiRules(page);
 
-  await row.getByRole('button', { name: `Повернути: ${first.name}` }).click();
+  await page.keyboard.press('Enter');
   await expect(row).not.toContainText('Прибрано');
   await expect.poll(async () => (await saved()).sort()).toEqual([first.id, second.id].sort());
 
