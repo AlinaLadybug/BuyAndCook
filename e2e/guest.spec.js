@@ -102,30 +102,75 @@ test('a browser that refuses to change the address keeps the page alive', async 
   await expect(page.locator('#blazor-error-ui')).toBeHidden();
 });
 
-test('a late address write does not bring the old search back', async ({ page }) => {
-  // Holds what the server sends, so the address write for the query arrives after the navigation.
+// Holds what the server sends until release(). Call before the page is opened.
+async function holdServer(page) {
   let held = null;
-  let release;
+  let socket;
   await page.routeWebSocket(/_blazor/, (ws) => {
+    socket = ws;
     const server = ws.connectToServer();
     server.onMessage((message) => (held ? held.push(message) : ws.send(message)));
-    release = () => {
-      held.forEach((message) => ws.send(message));
-      held = null;
-    };
   });
+  return {
+    hold: () => (held = []),
+    count: () => held.length,
+    release: () => {
+      held.forEach((message) => socket.send(message));
+      held = null;
+    }
+  };
+}
+
+test('a late address write does not bring the old search back', async ({ page }) => {
+  // The address write for the query arrives after the navigation.
+  const server = await holdServer(page);
   await openHome(page);
   const search = page.getByLabel('Страва або продукт');
 
-  held = [];
+  server.hold();
   await search.fill('ананас');
   await page.getByRole('link', { name: 'Рецепти', exact: true }).filter({ visible: true }).click();
-  await expect.poll(() => held.length).toBeGreaterThan(1);
-  release();
+  await expect.poll(() => server.count()).toBeGreaterThan(1);
+  server.release();
 
   await expect(search).toHaveValue('');
   await expect(page.getByTestId('recipe-card')).toHaveCount(recipes.length);
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(null);
+});
+
+test('a late address write does not overwrite the address of another page', async ({ page }) => {
+  const server = await holdServer(page);
+  await openHome(page);
+
+  server.hold();
+  await page.getByLabel('Страва або продукт').fill('ананас');
+  await page.evaluate(() => Blazor.navigateTo('/counter'));
+  await expect.poll(() => server.count()).toBeGreaterThan(1);
+  server.release();
+
+  // The write was sent before the page, so it has run by now.
+  await expect(page.getByRole('heading', { name: 'Counter' })).toBeVisible();
+  expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/counter');
+});
+
+test('the late close of one recipe does not clear the next one', async ({ page }) => {
+  const salad = recipes.find((recipe) => recipe.id !== plov.id);
+  const server = await holdServer(page);
+  await openHome(page);
+  await openRecipe(page);
+  await address(page, 'recipe', plov.id);
+
+  // The server handles both addresses before the browser closes the first dialog and reports it.
+  server.hold();
+  await page.evaluate(() => Blazor.navigateTo('/'));
+  await page.evaluate((id) => Blazor.navigateTo(`/?recipe=${id}`), salad.id);
+  await page.waitForTimeout(1000);
+  server.release();
+
+  // Time for the close event to make its round trip.
+  await page.waitForTimeout(1000);
+  await expect(page.getByRole('dialog', { name: salad.name })).toBeVisible();
+  expect(param(page, 'recipe')).toBe(salad.id);
 });
 
 for (const width of [360, 1440]) {
@@ -250,6 +295,21 @@ test('a signed-in user gets the steps through a recipe address', async ({ page }
   await ready(page);
   const panel = page.getByRole('dialog', { name: plov.name });
   await expect(panel.getByRole('listitem').filter({ hasText: plov.steps[0] })).toBeVisible();
+});
+
+test('the cookie of a deleted account gets no steps', async ({ page, request }) => {
+  const data = await register(page);
+  const { accessToken } = await (await request.post('/api/auth/login', { data })).json();
+  const deleted = await request.delete('/api/account', { headers: { Authorization: `Bearer ${accessToken}` } });
+  expect(deleted.status()).toBe(204);
+
+  await page.goto(`/?recipe=${plov.id}`);
+  await ready(page);
+  const panel = page.getByRole('dialog', { name: plov.name });
+  await expect(panel).toContainText('Кроки приготування видно після входу.');
+  await expect(panel.getByRole('listitem').filter({ hasText: plov.steps[0] })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('link', { name: 'Увійти' })).toBeVisible();
 });
 
 for (const [name, locate] of [
