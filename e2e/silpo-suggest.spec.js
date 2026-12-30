@@ -159,6 +159,16 @@ test('short text, Escape and leaving the field close the list', async ({ page })
   await expect(list(page)).toBeHidden();
 });
 
+test('shown addresses stay while a continued query is slow', async ({ page }) => {
+  await openEditor(page);
+  await field(page).fill('Київ, Тестова');
+  const address = option(page, 'Київ, вулиця Тестова');
+  await expect(address).toBeVisible();
+  await field(page).fill('Київ, Тестова дуже довго');
+  await page.waitForTimeout(1000); // past the 400 ms delay, before the answer 1.5 s later
+  expect(await address.isVisible()).toBe(true); // no retry: it must not have vanished
+});
+
 test('a slow older answer does not replace a newer one or come back after a search', async ({ page }) => {
   await openEditor(page);
   await field(page).fill('Нава дуже довго');

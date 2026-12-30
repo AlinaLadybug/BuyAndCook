@@ -139,6 +139,7 @@ public class SilpoShopTests
     [Theory]
     [InlineData("Міс", "")]
     [InlineData("Міс 7", "7")]
+    [InlineData("вулиця 8 Березня", "")]
     public async Task Without_the_match_flag_a_house_needs_a_typed_number(string text, string house)
     {
         var shop = new SilpoShop(new Answering(new

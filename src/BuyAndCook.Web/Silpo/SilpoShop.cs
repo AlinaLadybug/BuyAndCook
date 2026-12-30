@@ -100,8 +100,8 @@ public sealed class SilpoShop(ISilpoMcp mcp)
         return Items(response, "addresses")
             .Where(item => Number(item, "latitude") != null && Number(item, "longitude") != null
                 && (Text(item, "city") != "" || Text(item, "street") != ""))
-            .Select(item => ToAddress(item, // Without the flag a number counts only when one was typed.
-                (Find(item, "houseNumberMatched") is { } matched ? matched.ValueKind != JsonValueKind.False : text.Any(char.IsDigit)) ? Text(item, "houseNumber") : "", ""))
+            .Select(item => ToAddress(item, // Without the flag a house number counts only when it was typed.
+                (Find(item, "houseNumberMatched") is { } matched ? matched.ValueKind != JsonValueKind.False : text.Contains(Text(item, "houseNumber"), StringComparison.OrdinalIgnoreCase)) ? Text(item, "houseNumber") : "", ""))
             .DistinctBy(address => address.Text)
             .Take(5)
             .ToList();

@@ -772,15 +772,14 @@
             _ = found.ContinueWith(task => task.Exception, TaskScheduler.Default);
             stores = await storeList;
 
-            // With the arrows in use the shown list stays.
-            if (asked != _asked || _active >= 0)
+            // An address chosen with the arrows must not turn into another one.
+            if (asked != _asked || _active >= _stores.Count)
             {
                 return;
             }
 
             // Stores first: addresses may take much longer.
             _stores = SilpoShop.MatchBranches(stores ?? Array.Empty<SilpoBranchInfo>(), text);
-            _places = Array.Empty<SilpoAddress>();
             (_suggestNote, _reveal) = ("", true);
             StateHasChanged();
             places = await found;
@@ -913,6 +912,8 @@
         _address = address;
         _option = null;
         _pickup = null;
+        _options = Array.Empty<SilpoDeliveryOption>();
+        _slots = Array.Empty<SilpoSlot>();
         _options = await Shop.GetDeliveryOptionsAsync(_userId!, address);
         if (_options.Count == 0)
         {
