@@ -480,6 +480,7 @@
     private sealed record WeekPreview(DateOnly To, List<CalendarEntry> Moving, List<CalendarEntry> Staying, bool FromListedDay, List<DateOnly> Unlisted);
 
     private IJSObjectReference? _module;
+    private IJSObjectReference? _returnsModule;
     private IJSObjectReference? _returns; // tells when the person is back at the tab
     private DotNetObjectReference<CalendarPage>? _self;
     private bool _left; // the page was left
@@ -550,12 +551,38 @@
     {
         if (firstRender)
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
+            // The page may be left during each await: what arrives late is let go at once.
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
+            if (_left)
+            {
+                await UnlessLeftAsync(() => module.DisposeAsync());
+                return;
+            }
+
+            _module = module;
             _isInteractive = true;
             StateHasChanged();
+            var returnsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/CalendarPage.razor.js");
+            if (_left)
+            {
+                await UnlessLeftAsync(() => returnsModule.DisposeAsync());
+                return;
+            }
+
+            _returnsModule = returnsModule;
             _self = DotNetObjectReference.Create(this);
-            var returns = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/CalendarPage.razor.js");
-            _returns = await returns.InvokeAsync<IJSObjectReference>("watch", _self);
+            var returns = await returnsModule.InvokeAsync<IJSObjectReference>("watch", _self);
+            if (_left)
+            {
+                await UnlessLeftAsync(async () =>
+                {
+                    await returns.InvokeVoidAsync("stop");
+                    await returns.DisposeAsync();
+                });
+                return;
+            }
+
+            _returns = returns;
         }
     }
 
@@ -569,6 +596,11 @@
             {
                 await _returns.InvokeVoidAsync("stop");
                 await _returns.DisposeAsync();
+            }
+
+            if (_returnsModule != null)
+            {
+                await _returnsModule.DisposeAsync();
             }
 
             if (_module != null)
@@ -1276,6 +1308,9 @@
         {
         }
         catch (JSException) when (_left)
+        {
+        }
+        catch (JSDisconnectedException)
         {
         }
     }

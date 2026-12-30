@@ -296,7 +296,7 @@ public sealed class UserDataTests : IDisposable
     {
         await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
         await _store.AddListDayAsync("a", Day);
-        var conflict = new ConflictOnce();
+        var conflict = new ConflictOnce("40001");
         _database.Interceptors = [conflict];
 
         if (removal)
@@ -313,7 +313,25 @@ public sealed class UserDataTests : IDisposable
         Assert.Equal(removal ? [] : new[] { "01-01 Lunch plov 2" }, await CalendarAsync("a", Day, Day.AddDays(1)));
     }
 
-    private sealed class ConflictOnce : DbTransactionInterceptor
+    // A lost connection counts as transient too, but the reply may be all that was lost: a second run would not find
+    // the dish it has already moved.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_lost_connection_is_not_tried_again(bool removal)
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        var lost = new ConflictOnce(null);
+        _database.Interceptors = [lost];
+
+        await Assert.ThrowsAnyAsync<DbException>(() => removal
+            ? _store.RemoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov")
+            : _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day.AddDays(1), Meal.Lunch));
+
+        Assert.Single(lost.Levels);
+    }
+
+    private sealed class ConflictOnce(string? state) : DbTransactionInterceptor
     {
         public List<System.Data.IsolationLevel> Levels { get; } = [];
 
@@ -321,13 +339,14 @@ public sealed class UserDataTests : IDisposable
             TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
             Levels.Add(transaction.IsolationLevel);
-            return Levels.Count == 1 ? throw new Conflict() : ValueTask.FromResult(result);
+            return Levels.Count == 1 ? throw new Conflict(state) : ValueTask.FromResult(result);
         }
     }
 
-    private sealed class Conflict : DbException
+    private sealed class Conflict(string? state) : DbException
     {
         public override bool IsTransient => true;
+        public override string? SqlState => state;
     }
 
     [Fact]

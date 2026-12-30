@@ -228,10 +228,20 @@ test('tells the page that the person is back at the tab, and nothing while it is
   await page.goto('/calendar');
   await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
   const returns = () => sent.filter((frame) => frame.includes('Returned')).length;
-  await page.waitForTimeout(500);
-  const idle = returns();
+  const told = async (fire) => {
+    const before = returns();
+    await page.evaluate(fire);
+    await expect.poll(returns, { timeout: 1000 }).toBeGreaterThan(before);
+  };
 
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  // The listeners come a moment after the page is ready.
+  await expect(() => told(() => document.dispatchEvent(new Event('visibilitychange')))).toPass();
 
-  await expect.poll(returns).toBe(idle + 1);
+  const before = returns();
+  await page.waitForTimeout(1000);
+  expect(returns()).toBe(before);
+
+  // The connection came back after the person did: the reconnect dialog says so.
+  await told(() => document.getElementById('components-reconnect-modal')
+    .dispatchEvent(new CustomEvent('components-reconnect-state-changed', { detail: { state: 'hide' } })));
 });

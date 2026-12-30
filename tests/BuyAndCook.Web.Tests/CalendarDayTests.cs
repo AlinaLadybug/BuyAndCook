@@ -37,18 +37,7 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
     [InlineData("2027-01-03T21:59Z", "2027-01-03T22:01Z", "day-6", null)] // Sunday to Monday: today left the shown week
     public async Task The_new_day_shows_when_the_person_returns_and_nothing_is_read(string before, string after, string marked, string? then)
     {
-        var services = new ServiceCollection()
-            .AddSingleton<TimeProvider>(_clock)
-            .AddSingleton(new UserStore(this))
-            .AddSingleton<ShoppingListGenerator>()
-            .AddSingleton<IRecipeProvider, NoRecipes>()
-            .AddSingleton<IMenuProvider, NoMenus>()
-            .AddSingleton<AuthenticationStateProvider, SignedIn>()
-            .AddSingleton<AntiforgeryStateProvider, NoAntiforgery>()
-            .AddSingleton<NavigationManager, Address>()
-            .AddSingleton<IJSRuntime, NoScript>()
-            .AddLogging()
-            .BuildServiceProvider();
+        using var services = Services(new Script());
         using var renderer = new Renderer_(services);
         _clock.Now = DateTimeOffset.Parse(before);
 
@@ -74,6 +63,43 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
             }
         });
     }
+
+    [Theory]
+    [InlineData("Home.razor.js")]
+    [InlineData("CalendarPage.razor.js")]
+    [InlineData("watch")]
+    public async Task Leaving_while_the_scripts_load_leaves_nothing_behind(string slow)
+    {
+        _clock.Now = DateTimeOffset.Parse("2026-12-30T12:00Z");
+        var script = new Script { Slow = slow };
+        using var services = Services(script);
+        using var renderer = new Renderer_(services);
+
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            await renderer.ShowAsync();
+            await renderer.Page.DisposeAsync();
+            script.Answer.SetResult();
+            await Task.Yield();
+        });
+
+        Assert.Equal(script.Calls("import"), script.Calls("dispose").Where(name => name != "watcher"));
+        Assert.Equal(script.Calls("watch"), script.Calls("stop").Select(_ => "CalendarPage.razor.js"));
+        Assert.Equal(script.Calls("watch").Count(), script.Calls("dispose").Count(name => name == "watcher"));
+    }
+
+    private ServiceProvider Services(Script script) => new ServiceCollection()
+        .AddSingleton<TimeProvider>(_clock)
+        .AddSingleton(new UserStore(this))
+        .AddSingleton<ShoppingListGenerator>()
+        .AddSingleton<IRecipeProvider, NoRecipes>()
+        .AddSingleton<IMenuProvider, NoMenus>()
+        .AddSingleton<AuthenticationStateProvider, SignedIn>()
+        .AddSingleton<AntiforgeryStateProvider, NoAntiforgery>()
+        .AddSingleton<NavigationManager, Address>()
+        .AddSingleton<IJSRuntime>(script)
+        .AddLogging()
+        .BuildServiceProvider();
 
     private static Task CallAsync(CalendarPage page, string method) =>
         (Task)typeof(CalendarPage).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
@@ -155,14 +181,48 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
         public Address() => Initialize("http://localhost/", "http://localhost/calendar");
     }
 
-    private sealed class NoScript : IJSRuntime, IJSObjectReference
+    /// <summary>The browser's side: records what was loaded and let go. The answer named in Slow waits.</summary>
+    private sealed class Script : IJSRuntime
     {
+        private readonly List<(string Call, string Name)> _log = [];
+
+        public string? Slow { get; init; }
+
+        public TaskCompletionSource Answer { get; } = new();
+
+        public IEnumerable<string> Calls(string call) => _log.Where(entry => entry.Call == call).Select(entry => entry.Name).Order();
+
         public ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args) =>
-            ValueTask.FromResult(typeof(T) == typeof(IJSObjectReference) ? (T)(object)this : default!);
+            RunAsync<T>(identifier, identifier == "import" ? Path.GetFileName((string)args![0]!) : "");
 
         public ValueTask<T> InvokeAsync<T>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
             InvokeAsync<T>(identifier, args);
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        private async ValueTask<T> RunAsync<T>(string call, string name)
+        {
+            _log.Add((call, name));
+            if (Slow == (call == "import" ? name : call))
+            {
+                await Answer.Task;
+            }
+
+            return typeof(T) == typeof(IJSObjectReference)
+                ? (T)(object)new Reference(this, call == "import" ? name : "watcher")
+                : default!;
+        }
+
+        private sealed class Reference(Script script, string name) : IJSObjectReference
+        {
+            public ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args) => script.RunAsync<T>(identifier, name);
+
+            public ValueTask<T> InvokeAsync<T>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
+                InvokeAsync<T>(identifier, args);
+
+            public ValueTask DisposeAsync()
+            {
+                script._log.Add(("dispose", name));
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }

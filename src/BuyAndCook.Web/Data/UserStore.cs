@@ -198,7 +198,7 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
     /// Runs a write in a serializable transaction: two writes at once must not both leave the day they emptied
     /// on the shopping list.
     /// </summary>
-    private async Task<T> SerializableAsync<T>(Func<AppDbContext, Task<T>> write, bool retryTaken = false)
+    internal async Task<T> SerializableAsync<T>(Func<AppDbContext, Task<T>> write, bool retryTaken = false)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -212,8 +212,9 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
             }
             // Another write got in the way: PostgreSQL could not serialize the two, or a place was taken meanwhile.
             // The next try sees what the other one did. The random pause keeps the two from meeting again.
-            catch (Exception ex) when (attempt < 10 && (DatabaseError(ex) is { IsTransient: true }
-                || retryTaken && DatabaseError(ex) is { SqlState: "23505" }))
+            // Only these: a lost connection is not retried, its reply may be all that was lost.
+            catch (Exception ex) when (attempt < 10 && DatabaseError(ex)?.SqlState is { } state
+                && (state is "40001" or "40P01" || retryTaken && state is "23505"))
             {
                 await Task.Delay(Random.Shared.Next(10 * attempt));
             }
