@@ -201,6 +201,9 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 
 .ui-tabbar { display: none; }
 
+/* The fixed bars must not cover what the keyboard scrolls into view. */
+html:has(.ui-has-plan) { scroll-padding-bottom: 96px; }
+
 /* Panels: right side on a desktop, bottom sheet on a phone */
 .ui dialog.ui-panel { position: fixed; inset: 0 0 0 auto; width: 560px; max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; border-radius: 24px 0 0 24px; background: var(--cream); color: var(--ink); overflow: hidden; box-shadow: var(--shadow); }
 .ui dialog.ui-panel[open] { display: flex; flex-direction: column; animation: ui-from-right 220ms ease-out; }
@@ -280,7 +283,7 @@ details.ui-sources { display: block; }
 .ui-silpo-choice span { min-width: 0; overflow-wrap: anywhere; }
 .ui-silpo-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .ui-silpo-form > .ui-label, .ui-silpo-form > .ui-input { flex: 1 1 200px; }
-.ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; color: var(--ink); }
+.ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; font-size: 16px; color: var(--ink); }
 .ui-silpo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0 4px; border-bottom: 1px solid rgba(14, 21, 14, .12); overflow-wrap: anywhere; }
 .ui-silpo-row > * { flex: 0 0 100%; min-width: 0; }
 .ui .ui-silpo-row > select.ui-input { min-height: 44px; padding: 0 8px; }
@@ -361,6 +364,9 @@ details.ui-sources { display: block; }
     .ui-planbar .ui-thumb + .ui-thumb { margin-left: -18px; }
     .ui-toast { bottom: calc(92px + var(--tabbar)); }
 
+    /* The tab bar is 64px; the plan bar stands 12px above it and is about 70px high. */
+    html:has(.ui-tabbar) { scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+    html:has(.ui-has-plan) { scroll-padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
     .ui-tabbar { position: fixed; z-index: 11; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); height: var(--tabbar); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid rgba(14, 21, 14, .12); background: var(--cream); }
     .ui .ui-tabbar > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: none; }
     .ui .ui-tabbar > [aria-current] { color: var(--forest); font-weight: 600; }

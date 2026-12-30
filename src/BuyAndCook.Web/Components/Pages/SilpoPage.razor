@@ -271,7 +271,7 @@
                             </div>
                             <div class="ui-silpo-block ui-silpo-panel">
                                 <div>
-                                    <h3>Разом приблизно @Money(Additions.Sum(item => item.Quantity * item.Product.Price))</h3>
+                                    <h3>Разом приблизно <span class="ui-silpo-price">@Money(Additions.Sum(item => item.Quantity * item.Product.Price))</span></h3>
                                     <p class="ui-muted">Позицій: @Additions.Count. Доставка й знижки рахуються в Сільпо.</p>
                                 </div>
                                 @if (OverStock.Count > 0)
