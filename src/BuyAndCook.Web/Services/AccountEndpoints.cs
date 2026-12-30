@@ -1,9 +1,11 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Web.Api;
 using BuyAndCook.Web.Data;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
@@ -13,6 +15,9 @@ namespace BuyAndCook.Web.Services;
 /// <summary>Form posts behind the login page: a Blazor circuit cannot set the sign-in cookie itself.</summary>
 public static class AccountEndpoints
 {
+    private const string EmailCookie = "login-email";
+    private static readonly TimeSpan EmailLifetime = TimeSpan.FromMinutes(5);
+
     public static void MapAccount(this WebApplication app)
     {
         var limited = app.MapGroup("/account").RequireRateLimiting(ApiSetup.AuthLimit);
@@ -22,9 +27,11 @@ public static class AccountEndpoints
             var result = await signIn.PasswordSignInAsync(email, password, isPersistent: true, lockoutOnFailure: true);
             if (!result.Succeeded)
             {
+                KeepEmail(context, "/account/login", email);
                 return Results.LocalRedirect(LoginAddress("login", returnUrl, add));
             }
 
+            ForgetEmail(context);
             await AddToPlanAsync(context, (await users.FindByNameAsync(email))!, add);
             return Results.LocalRedirect(Local(returnUrl));
         });
@@ -36,11 +43,15 @@ public static class AccountEndpoints
             var result = await users.CreateAsync(user, password);
             if (!result.Succeeded)
             {
-                var error = result.Errors.Any(error => error.Code.StartsWith("Duplicate")) ? "exists" : "register";
+                var error = result.Errors.Any(error => error.Code.StartsWith("Duplicate")) ? "exists"
+                    : result.Errors.Any(error => error.Code is "InvalidUserName" or "InvalidEmail") ? "email"
+                    : "register";
+                KeepEmail(context, "/account/register", email);
                 return Results.LocalRedirect(LoginAddress(error, returnUrl, add));
             }
 
             await signIn.SignInAsync(user, isPersistent: true);
+            ForgetEmail(context);
             await AddToPlanAsync(context, user, add);
             return Results.LocalRedirect(Local(returnUrl));
         });
@@ -73,6 +84,7 @@ public static class AccountEndpoints
             var known = await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true);
             if (known.Succeeded)
             {
+                ForgetEmail(context);
                 await AddToPlanAsync(context, (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey))!, add);
                 return Results.LocalRedirect(Local(returnUrl));
             }
@@ -87,6 +99,7 @@ public static class AccountEndpoints
 
             await users.AddLoginAsync(user, info);
             await signIn.SignInAsync(user, isPersistent: true);
+            ForgetEmail(context);
             await AddToPlanAsync(context, user, add);
             return Results.LocalRedirect(Local(returnUrl));
         });
@@ -114,6 +127,51 @@ public static class AccountEndpoints
 
         return string.IsNullOrEmpty(add) ? path : QueryHelpers.AddQueryString(path, "add", add);
     }
+
+    // A failed form gets its email back through a short-lived cookie: an address would reach logs and history.
+    internal static void KeepEmail(HttpContext context, string form, string? email)
+    {
+        if (!string.IsNullOrEmpty(email))
+        {
+            context.Response.Cookies.Append(EmailCookie,
+                EmailProtector(context).Protect($"{form}\n{email}", EmailLifetime), EmailCookieOptions(context));
+        }
+    }
+
+    /// <summary>The kept email and the form it was typed into. Reading erases it.</summary>
+    internal static (string? Form, string? Email) TakeEmail(HttpContext context)
+    {
+        if (context.Request.Cookies[EmailCookie] is not { } cookie)
+        {
+            return default;
+        }
+
+        ForgetEmail(context);
+        try
+        {
+            var parts = EmailProtector(context).Unprotect(cookie).Split('\n', 2);
+            return (parts[0], parts[1]);
+        }
+        catch (CryptographicException)
+        {
+            return default;
+        }
+    }
+
+    private static void ForgetEmail(HttpContext context) =>
+        context.Response.Cookies.Delete(EmailCookie, EmailCookieOptions(context));
+
+    private static ITimeLimitedDataProtector EmailProtector(HttpContext context) => context.RequestServices
+        .GetRequiredService<IDataProtectionProvider>().CreateProtector("BuyAndCook.Login.Email.v1").ToTimeLimitedDataProtector();
+
+    private static CookieOptions EmailCookieOptions(HttpContext context) => new()
+    {
+        HttpOnly = true,
+        Secure = context.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        Path = "/login",
+        MaxAge = EmailLifetime
+    };
 
     // Where "browse without signing in" leads: back to the catalogue, never to a page that needs an account.
     internal static string GuestAddress(string? returnUrl) =>

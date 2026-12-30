@@ -187,7 +187,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 
 @media (min-width: 1000px) {
     .ui .ui-hero h2 { max-width: 680px; }
-    .ui .ui-finder h1 { max-width: none; font-size: 56px; }
+    .ui .ui-finder h1, .ui .ui-auth h1 { max-width: none; font-size: 56px; }
 }
 
 @media (max-width: 999px) {
@@ -245,3 +245,13 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 @media (max-width: 379px) {
     .ui-planbar .ui-thumb:nth-child(n + 2) { display: none; }
 }
+
+/* Login page */
+.ui a.ui-wordmark { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+.ui .ui-auth { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; max-width: 528px; padding-top: 32px; }
+.ui-auth p { margin: 0; }
+.ui-auth > .ui-error { align-self: stretch; }
+.ui-auth-zone, .ui-auth-form { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 16px; }
+.ui-auth-zone { margin-top: 24px; }
+.ui-label { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.ui .ui-input { min-width: 0; min-height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 16px; }

@@ -37,6 +37,7 @@ public static class ApiSetup
                 {
                     var request = context.HttpContext.Request;
                     var form = request.HasFormContentType ? await request.ReadFormAsync(cancellationToken) : FormCollection.Empty;
+                    AccountEndpoints.KeepEmail(context.HttpContext, request.Path, form["email"]);
                     context.HttpContext.Response.Redirect(AccountEndpoints.LoginAddress("limit", form["returnUrl"], form["add"]));
                 }
             };

@@ -1,4 +1,5 @@
 @page "/login"
+@layout ShopLayout
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Domain.Models
 @using BuyAndCook.Web.Services
@@ -9,74 +10,74 @@
 
 <PageTitle>Вхід</PageTitle>
 
-<div class="app" lang="uk">
-    <section class="section">
-        <h1>Вхід у BuyAndCook</h1>
-        @if (Error == "login")
-        {
-            <div class="error" role="alert">Невірний email або пароль. Після кількох невдалих спроб вхід блокується на 5 хвилин.</div>
-        }
-        else if (Error == "limit")
-        {
-            <div class="error" role="alert">Забагато спроб. Спробуй за хвилину.</div>
-        }
-        else if (Error == "exists")
-        {
-            <div class="error" role="alert">Такий email уже зареєстрований. Увійди тим способом, яким реєструвався.</div>
-        }
-        else if (Error == "register")
-        {
-            <div class="error" role="alert">Не вдалося зареєструватися. Пароль має містити щонайменше 8 символів.</div>
-        }
-        else if (Error == "external")
-        {
-            <div class="error" role="alert">Вхід не вдався: провайдер не підтвердив доступ або не передав email.</div>
-        }
+<div class="ui" lang="uk">
+    <header class="ui-header">
+        @* target="_top" makes the browser load the catalogue instead of the interactive router. *@
+        <a class="ui-wordmark" href="/" target="_top">BuyAndCook</a>
+    </header>
+
+    @if (RendererInfo.IsInteractive)
+    {
+        <div data-testid="login-ready" hidden></div>
+    }
+
+    <main class="ui-wrap ui-auth">
+        <h1 class="ui-display">Вхід у BuyAndCook</h1>
         @if (recipe != null)
         {
             <p>Після входу додамо «@recipe.Name» у план.</p>
         }
-        <p><a class="btn outline silpo-button-link" href="@AccountEndpoints.GuestAddress(ReturnUrl)" target="_top">Переглянути рецепти без входу</a></p>
-    </section>
+        <a class="ui-link" href="@AccountEndpoints.GuestAddress(ReturnUrl)" target="_top">Переглянути рецепти без входу</a>
+        @if (errorForm == null)
+        {
+            @Alert
+        }
 
-    @if (providers.Count > 0)
-    {
-        <section class="silpo-card">
-            <h2>Без пароля</h2>
-            <form class="silpo-form" method="post" action="/account/external" data-enhance="false">
-                <AntiforgeryToken />
-                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-                <input type="hidden" name="add" value="@recipe?.Id" />
-                @foreach (var provider in providers)
+        @foreach (var (action, title, button, autocomplete) in Forms)
+        {
+            var register = action == "/account/register";
+            <section class="ui-auth-zone">
+                <h2 class="ui-panel-title">@title</h2>
+                @if (errorForm == action)
                 {
-                    <button class="btn primary" name="provider" value="@provider.Name">Увійти через @provider.DisplayName</button>
+                    @Alert
                 }
-            </form>
-        </section>
-    }
-
-    @foreach (var (action, title, button, autocomplete) in Forms)
-    {
-        <section class="silpo-card">
-            <h2>@title</h2>
-            <form class="silpo-form" method="post" action="@action" data-enhance="false">
-                <AntiforgeryToken />
-                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-                <input type="hidden" name="add" value="@recipe?.Id" />
-                <label class="silpo-field">Email
-                    <input class="input" type="email" name="email" autocomplete="email" required />
-                </label>
-                <label class="silpo-field">Пароль
-                    <input class="input" type="password" name="password" autocomplete="@autocomplete" minlength="@(action == "/account/register" ? 8 : null)" required />
-                </label>
-                <button class="btn primary">@button</button>
-            </form>
-            @if (action == "/account/register")
-            {
-                <p class="meta">Щонайменше 8 символів.</p>
-            }
-        </section>
-    }
+                <form class="ui-auth-form" method="post" action="@action" data-enhance="false">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                    <input type="hidden" name="add" value="@recipe?.Id" />
+                    <label class="ui-label">Email
+                        <input class="ui-input" type="email" name="email" autocomplete="email" required value="@(KeptForm == action ? KeptEmail : null)" />
+                    </label>
+                    <label class="ui-label">Пароль
+                        <input class="ui-input" type="password" name="password" autocomplete="@autocomplete" minlength="@(register ? 8 : null)" aria-describedby="@(register ? "password-hint" : null)" required />
+                    </label>
+                    @if (register)
+                    {
+                        <p class="ui-muted" id="password-hint">Щонайменше 8 символів.</p>
+                    }
+                    <button class="ui-btn ui-btn-lime">@button</button>
+                </form>
+                @if (!register && providers.Count > 0)
+                {
+                    <form class="ui-auth-form" method="post" action="/account/external" data-enhance="false">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                        <input type="hidden" name="add" value="@recipe?.Id" />
+                        <p class="ui-muted">Без пароля</p>
+                        @if (errorForm == "/account/external")
+                        {
+                            @Alert
+                        }
+                        @foreach (var provider in providers)
+                        {
+                            <button class="ui-btn ui-btn-outline" name="provider" value="@provider.Name">Увійти через @provider.DisplayName</button>
+                        }
+                    </form>
+                }
+            </section>
+        }
+    </main>
 </div>
 
 @code {
@@ -90,12 +91,52 @@
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
     [SupplyParameterFromQuery] private string? Add { get; set; }
 
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    // Read from the cookie while prerendering, then carried over to the interactive render.
+    [PersistentState] public string? KeptForm { get; set; }
+    [PersistentState] public string? KeptEmail { get; set; }
+
+    private string? errorForm;
     private Recipe? recipe;
     private IReadOnlyList<Microsoft.AspNetCore.Authentication.AuthenticationScheme> providers = [];
 
+    private RenderFragment? Alert => Message is { } message
+        ? @<p class="ui-error" role="alert">@message</p>
+        : null;
+
+    private string? Message => Error switch
+    {
+        "login" => "Невірний email або пароль. Після кількох невдалих спроб вхід блокується на 5 хвилин.",
+        "limit" => "Забагато спроб. Спробуй за хвилину.",
+        "exists" => "Такий email уже зареєстрований. Увійди тим способом, яким реєструвався.",
+        "register" => "Не вдалося зареєструватися. Пароль має містити щонайменше 8 символів.",
+        "email" => "Ця адреса email не підходить. Перевір її або спробуй іншу.",
+        "external" => "Вхід не вдався: провайдер не підтвердив доступ або не передав email.",
+        _ => null
+    };
+
     protected override async Task OnInitializedAsync()
     {
+        if (HttpContext != null)
+        {
+            (KeptForm, KeptEmail) = AccountEndpoints.TakeEmail(HttpContext);
+        }
+
         providers = [.. await SignIn.GetExternalAuthenticationSchemesAsync()];
+        // The form the error belongs to; without one it goes above both.
+        errorForm = KeptForm ?? Error switch
+        {
+            "login" => "/account/login",
+            "register" or "email" => "/account/register",
+            "external" or "exists" => "/account/external",
+            _ => null
+        };
+        if (errorForm == "/account/external" && providers.Count == 0)
+        {
+            errorForm = null;
+        }
+
         if (string.IsNullOrEmpty(Add))
         {
             return;
