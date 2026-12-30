@@ -66,7 +66,7 @@ Creating a two-factor key through `/api/auth/manage/2fa` changes the account's s
 | DELETE /api/list-days/{date} | yes | | 204; 400 bad date |
 | GET /api/shopping-list | yes | | 200 {items:[{name,quantity,unit}]} |
 
-Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` or `dinner`; `from`..`to` is inclusive, at most 31 days; entries are ordered by date, meal, recipe. `servings` is 1..20 and is only stored: amounts are not scaled. PUT adds the recipe to the meal or replaces its servings. Recipes no longer in the dataset are left out. The calendar is separate from the plan. Move changes the date and meal of an entry and keeps its servings; an entry is never lost or doubled; an old day left without dishes leaves the list days, the new day is not added to them. Moving to the same place is 204.
+Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` or `dinner`; `from`..`to` is inclusive, at most 31 days; entries are ordered by date, meal, recipe. `servings` is 1..20; it scales the amounts of the shopping list (see List days). PUT adds the recipe to the meal or replaces its servings. Recipes no longer in the dataset are left out. The calendar is separate from the plan. Move changes the date and meal of an entry and keeps its servings; an entry is never lost or doubled; an old day left without dishes leaves the list days, the new day is not added to them. Moving to the same place is 204.
 
 Both GET recipes routes always answer with `Cache-Control: no-store`.
 
@@ -74,7 +74,7 @@ Own recipes: a person's own, seen by no one else; for others the id is unknown. 
 
 Week move: both `date`s are any day of their week (Monday to Sunday). Every dish of the source week goes to the same weekday and meal of the target week and keeps its servings; one whose recipe is already there stays. All or nothing. `moved` has the new dates, `stayed` what is still in the source week, entries shaped as in GET. List days follow the rule of a single move.
 
-List days: the calendar days whose dishes are on the shopping list, `yyyy-MM-dd`, ordered. The shopping list is every planned recipe once plus every calendar entry of every listed day, each occurrence counted; servings do not scale amounts. Dishes are not copied: a later change of the day changes the list. PUT and DELETE are idempotent; a day whose last dish is removed leaves the list; past days stay until removed.
+List days: the calendar days whose dishes are on the shopping list, `yyyy-MM-dd`, ordered. The shopping list is every planned recipe once plus every calendar entry of every listed day, each occurrence counted. A calendar entry of a listed day counts its amounts × entry `servings` / recipe `servings`; a recipe without `servings`, and a planned recipe, counts whole. Amounts are summed per occurrence and are not rounded in the response: clients round what they show. Dishes are not copied: a later change of the day changes the list. PUT and DELETE are idempotent; a day whose last dish is removed leaves the list; past days stay until removed.
 
 Errors: 400 `{errors:{Code:[..]}}` on registration, the calendar, list days and own recipes (the same body with 409 `EmptyDay`, `Occupied` and `TooManyRecipes`), 401, 429 on rate limit. `/api` never returns HTML.
 Client: on 401 refresh once and retry, then show login. The app keeps ticked items on the device; the website keeps its own per account, there is no API for them.

@@ -351,7 +351,10 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsync("/api/list-days/2027-01-01", null)).StatusCode);
         Assert.Equal(new[] { "2027-01-01" }, await DatesAsync(first));
         Assert.Empty(await DatesAsync(second));
-        Assert.Equal("6", await TomatoesAsync(first));
+        // The planned salad whole (3), the one of the day for 2 of its 4 servings.
+        Assert.Equal("4.5", await TomatoesAsync(first));
+        await first.PutAsJsonAsync("/api/calendar/2027-01-01/lunch/greek-salad", new { servings = 6 });
+        Assert.Equal("7.5", await TomatoesAsync(first));
 
         Assert.Equal(HttpStatusCode.NoContent, (await second.DeleteAsync("/api/list-days/2027-01-01")).StatusCode);
         Assert.Single(await DatesAsync(first));
