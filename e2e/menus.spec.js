@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, tabKey } = require('./account');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const borscht = recipes.find((recipe) => recipe.id === 'borscht-ua');
@@ -103,9 +103,9 @@ for (const width of [360, 1440]) {
 test('the keyboard searches and opens a menu and a recipe', async ({ page }) => {
   await page.goto('/menus');
   // The header's links and the button come first.
-  for (let i = 0; i < 12 && !(await search(page).evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+  for (let i = 0; i < 12 && !(await search(page).evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press(tabKey(page));
   await page.keyboard.type('вихідні');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(tabKey(page));
   await expect(page.getByRole('button', { name: 'Шукати' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(cards(page)).toHaveCount(1);

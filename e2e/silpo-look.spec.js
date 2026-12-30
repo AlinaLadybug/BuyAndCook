@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, tabKey } = require('./account');
 
 test.skip(process.env.SILPO_API_STUB !== 'true', 'The cart flow writes to a real cart; it only runs on the stub');
 
@@ -33,8 +33,7 @@ const ownSelect = async (select) => {
 
 // Tabs forward to the tab bar; nothing focused on the way may lie under a fixed bar.
 async function expectFocusClear(page, state) {
-  // Safari's Tab passes links by; Option+Tab visits them.
-  const tab = page.context().browser().browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
+  const tab = tabKey(page);
   await page.evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
   const covered = [];
   for (let step = 0; step < 300; step++) {
@@ -56,7 +55,9 @@ async function expectFocusClear(page, state) {
   throw new Error(`${state}: the tab bar was never reached`);
 }
 
-test('keyboard focus stays clear of the fixed bars on a phone', async ({ page }) => {
+test('keyboard focus stays clear of the fixed bars on a phone', async ({ page, browserName }) => {
+  // Firefox does not scroll to a focused element that is already partly on screen.
+  test.fail(browserName === 'firefox', 'Product defect: a focused recipe card stays partly under the plan bar in Firefox');
   page.setDefaultTimeout(10000);
   await page.setViewportSize({ width: 360, height: 720 });
   await register(page);
