@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { register } = require('./account');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const plov = recipes.find((recipe) => recipe.id === 'plov-pork');

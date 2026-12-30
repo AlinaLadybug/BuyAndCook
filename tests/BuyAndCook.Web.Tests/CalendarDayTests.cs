@@ -42,6 +42,7 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
             .AddSingleton(new UserStore(this))
             .AddSingleton<ShoppingListGenerator>()
             .AddSingleton<IRecipeProvider, NoRecipes>()
+            .AddSingleton<IMenuProvider, NoMenus>()
             .AddSingleton<AuthenticationStateProvider, SignedIn>()
             .AddSingleton<AntiforgeryStateProvider, NoAntiforgery>()
             .AddSingleton<NavigationManager, Address>()
@@ -125,6 +126,11 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
     private sealed class NoRecipes : IRecipeProvider
     {
         public Task<IReadOnlyList<Recipe>> GetRecipesAsync() => Task.FromResult<IReadOnlyList<Recipe>>([]);
+    }
+
+    private sealed class NoMenus : IMenuProvider
+    {
+        public Task<IReadOnlyList<Menu>> GetMenusAsync() => Task.FromResult<IReadOnlyList<Menu>>([]);
     }
 
     private sealed class SignedIn : AuthenticationStateProvider
