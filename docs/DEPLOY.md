@@ -27,6 +27,24 @@ A button shows only when both values of its provider are set. Locally use `dotne
 
 `<site>` is `http://localhost:5165` locally, `https://<service>.onrender.com` on Render.
 
+## Password reset letters (Brevo)
+Free plan: 300 letters a day. The app uses Brevo's HTTP API (SMTP is blocked on Render free).
+
+1. Create a free account at https://www.brevo.com.
+2. Add the sender address under **Senders, domains & dedicated IPs → Senders** and confirm it with the code Brevo mails to it. A free address such as Gmail may land in spam or be replaced by a Brevo address; a domain of your own, authenticated in Brevo, delivers better.
+3. Create a key under **SMTP & API → API keys** (not an SMTP key). If Brevo blocks calls from unknown IP addresses, turn that off under **Security → Authorised IPs**: Render free has no fixed address.
+4. Turn on anonymous tracking in the account settings. Brevo may still route the link in a letter through its own click-tracking address, and the API cannot turn that off for one letter: check the link in the first letter.
+5. Set both variables, on Render in **Environment**, locally with `dotnet user-secrets`. Never commit them.
+
+| Variable | Value |
+|---|---|
+| `Email__BrevoApiKey` | the API key |
+| `Email__From` | the verified sender address |
+
+The feature is on only when both are set and `SilpoMcp__PublicUrl` is an `https://` address: the links in letters are built from it alone. Otherwise the login page has no link and `/forgot-password` answers 404. The app sends at most one letter per account in 5 minutes, 5 per account and 250 in total per day (counted in memory).
+
+In Development, `Email__UseStub=true` keeps letters in memory instead: read them at `/dev/letters?to=<email>`. It does nothing elsewhere.
+
 ## recipes.json
 - Never commit it: the repository is public.
 - Render limit: all secret files of a service together must be under **1 MB**. Check with `wc -c artifacts/recipes.json` (limit about 1000000). To shrink: `jq -c . artifacts/recipes.json > artifacts/recipes.min.json`.

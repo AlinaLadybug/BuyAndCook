@@ -1,13 +1,64 @@
 ﻿@using Microsoft.AspNetCore.Components.Authorization
 @inject NavigationManager Navigation
+@inject AuthenticationStateProvider Authentication
+@inject ILogger<Routes> Logger
+@inject BuyAndCook.Web.Services.CircuitRevocation Circuit
+@implements IDisposable
 
-<Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
-    <Found Context="routeData">
-        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
-            <NotAuthorized>
-                @{ Navigation.NavigateTo("/login", forceLoad: true); }
-            </NotAuthorized>
-        </AuthorizeRouteView>
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
-    </Found>
-</Router>
+@if (!_revoked)
+{
+    <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+        <Found Context="routeData">
+            <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+                <NotAuthorized>
+                    @{ Navigation.NavigateTo("/login", forceLoad: true); }
+                </NotAuthorized>
+            </AuthorizeRouteView>
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+    </Router>
+}
+
+@code {
+    private bool _signedIn; // whether this page started with an account
+    private bool _revoked; // and has lost it: nothing of it is rendered any more
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (RendererInfo.IsInteractive)
+        {
+            var state = Authentication.GetAuthenticationStateAsync();
+            Authentication.AuthenticationStateChanged += OnAuthenticationChanged;
+            _signedIn = (await state).User.Identity?.IsAuthenticated == true;
+        }
+    }
+
+    // The page's account stopped being valid. The server drops the page itself first, then asks for a full load,
+    // which starts again as a guest. A reconnect raises this event too: a page that had no account to lose stays
+    // as it is, and a revoked one asks again, because a request made while the connection was down is lost.
+    private async void OnAuthenticationChanged(Task<AuthenticationState> state)
+    {
+        try
+        {
+            if (_revoked || (_signedIn && (await state).User.Identity?.IsAuthenticated != true))
+            {
+                _signedIn = false;
+                Circuit.Revoke();
+                await InvokeAsync(() =>
+                {
+                    _revoked = true;
+                    // Disposes the page's components, and with them their handlers, before the browser is asked.
+                    StateHasChanged();
+                    Navigation.Refresh(forceReload: true);
+                });
+            }
+        }
+        catch (Exception exception)
+        {
+            // Nothing can catch it after an async void, and the circuit may be gone by now.
+            Logger.LogWarning(exception, "Could not reload a page whose account is no longer valid.");
+        }
+    }
+
+    public void Dispose() => Authentication.AuthenticationStateChanged -= OnAuthenticationChanged;
+}
