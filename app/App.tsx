@@ -107,6 +107,7 @@ function Main({ client }: { client: Client }) {
           <ShoppingScreen client={client} onBrowse={() => setTab('recipes')} />
         ) : recipeId ? (
           <RecipeScreen
+            key={recipeId}
             client={client}
             id={recipeId}
             inPlan={planned?.includes(recipeId)}

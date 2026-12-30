@@ -11,6 +11,9 @@ export type Recipe = {
   imageUrl: string | null;
   sourceUrl: string | null;
   author?: string | null;
+  /** Null when unknown; an older server does not send these two at all. */
+  servings?: number | null;
+  totalMinutes?: number | null;
   ingredients: Ingredient[];
   steps: string[];
 };
