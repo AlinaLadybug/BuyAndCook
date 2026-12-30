@@ -11,7 +11,7 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @inject SilpoShop Shop
 @inject SilpoTokenStore Tokens
-@inject IRecipeProvider RecipeProvider
+@inject RecipeLibrary Library
 @inject UserStore UserData
 @inject ShoppingListGenerator ShoppingListGenerator
 @inject AuthenticationStateProvider Authentication
@@ -67,7 +67,15 @@
                     <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено»: перевір, чого не треба купувати.</div>
                 }
 
-                @if (_loaded && _userId == null)
+                @if (_loaded && _incomplete)
+                {
+                    <section class="ui-silpo-block">
+                        <div class="ui-error" role="alert">Не вдалося завантажити твої рецепти, тому список покупок неповний.</div>
+                        @* target="_top" makes the browser load the page again instead of the interactive router. *@
+                        <a class="ui-btn ui-btn-lime" href="/silpo" target="_top">Спробувати ще</a>
+                    </section>
+                }
+                else if (_loaded && _userId == null)
                 {
                     <section class="ui-silpo-block">
                         <h2>Підключи свій акаунт Сільпо</h2>
@@ -374,6 +382,7 @@
     private string _accountId = "";
     private string? _userId; // the account, once Silpo is connected
     private bool _loaded;
+    private bool _incomplete; // an own recipe of the list could not be loaded: nothing goes to the cart
     private string _busy = "Завантажую…";
     private string _error = "";
     private object _at = Spot.Page;
@@ -566,7 +575,22 @@
         };
 
         _accountId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
-        var recipes = (await UserData.GetToBuyAsync(_accountId)).Of(await RecipeProvider.GetRecipesAsync());
+        var toBuy = await UserData.GetToBuyAsync(_accountId);
+        // Own recipes are read only when the list names one: without one it works when they cannot be read.
+        var own = toBuy.RecipeIds.Any(OwnRecipe.IsOwnId);
+        IReadOnlyList<Recipe> library;
+        try
+        {
+            library = await Library.GetAsync(own ? _accountId : null);
+        }
+        catch (Exception ex) when (own)
+        {
+            Logger.LogWarning("Own recipes loading failed: {Type}", ex.GetType().Name);
+            (_incomplete, _loaded, _busy) = (true, true, "");
+            return;
+        }
+
+        var recipes = toBuy.Of(library);
         _recipeNames = string.Join(", ", recipes.Distinct().Select(recipe => recipe.Name));
         var saved = await UserData.GetSearchWordsAsync(_accountId, SavedQueriesProvider);
         var ticks = await ReadTicksAsync();

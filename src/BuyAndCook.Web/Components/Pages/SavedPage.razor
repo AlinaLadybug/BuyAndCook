@@ -7,7 +7,7 @@
 @using BuyAndCook.Web.Silpo
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
-@inject IRecipeProvider RecipeProvider
+@inject RecipeLibrary Library
 @inject UserStore UserData
 @inject AuthenticationStateProvider Authentication
 @inject ILogger<SavedPage> Logger
@@ -156,7 +156,7 @@
         {
             var saved = (await UserData.GetSavedAsync(_userId)).ToHashSet();
             // A recipe can leave the dataset; it is then skipped.
-            _rows = (await RecipeProvider.GetRecipesAsync()).Where(recipe => saved.Contains(recipe.Id))
+            _rows = (await Library.GetAsync(_userId)).Where(recipe => saved.Contains(recipe.Id))
                 .Select(recipe => new Row(recipe)).ToList();
         }
         catch (Exception ex)

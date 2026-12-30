@@ -18,6 +18,9 @@ namespace BuyAndCook.Domain.Models
         public List<Ingredient> Ingredients { get; set; } = new();
         public List<string> Steps { get; set; } = new();
 
+        // Added by the person who sees it; false for the shared catalogue.
+        public bool IsOwn { get; set; }
+
         public Recipe()
         {
         }
