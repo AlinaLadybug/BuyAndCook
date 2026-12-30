@@ -151,6 +151,36 @@ test('a save pressed while the page replaces the text is not taken', async ({ pa
   await expect(page).toHaveURL(/\/recipes\/new$/);
 });
 
+test('a yes to the replacement locks the fields at the press', async ({ page }) => {
+  const server = await connection(page);
+  await open(page);
+  await name(page).fill('Моя назва');
+  await typed(page, 'Моя назва');
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+
+  // A press that the server does not take: the link has changed, and the browser has not heard of it yet.
+  server.hold();
+  await link(page).fill(`${site}/x`);
+  await expect.poll(() => server.count()).toBeGreaterThan(0);
+  await activate(replace(page));
+  await expect(name(page)).toBeDisabled();
+  server.release();
+  await expect(question(page)).toHaveCount(0);
+  await expect(name(page)).toBeEnabled();
+  await expect(name(page)).toHaveValue('Моя назва');
+
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+  server.hold();
+  await activate(replace(page));
+  await expect(name(page)).toBeDisabled(); // the server's word has not arrived yet
+  server.release();
+  await expect(name(page)).toHaveValue(imported);
+  await expect(name(page)).toBeEnabled();
+  await expect(filled(page)).toBeFocused();
+});
+
 test('a save lost with the connection leaves no locked field', async ({ page }) => {
   const server = await connection(page);
   await open(page);

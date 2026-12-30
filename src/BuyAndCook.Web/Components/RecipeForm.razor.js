@@ -84,9 +84,16 @@ export function unlock(form) {
     form.querySelector('[data-fields]').disabled = false;
 }
 
-// Safari does not focus a pressed button.
-export function keepFocusOnImport(form) {
-    form.addEventListener('click', event => event.target.closest('[data-import]')?.focus());
+// Safari does not focus a pressed button. A yes to the replacement locks the fields of the other form at the
+// press, as a save does: the server's "hold" comes too late on a slow line.
+export function keepFocusOnImport(form, recipe) {
+    form.addEventListener('click', event => {
+        const button = event.target.closest('[data-import], [data-replace]');
+        button?.focus();
+        if (!button?.matches('[data-replace]')) return;
+        recipe.presses = (recipe.presses ?? 0) + 1;
+        recipe.querySelector('[data-fields]').disabled = true;
+    });
 }
 
 // The fields wait while an import takes their place; release gives back the focus the lock took.

@@ -160,7 +160,8 @@ public static class RecipeJsonLd
         }
 
         var minutes = TotalMinutes(recipe);
-        if (minutes == null && new[] { "totalTime", "prepTime", "cookTime" }.Any(time => Stated(Property(recipe, time))))
+        // A stated zero was read: there is just no time.
+        if (minutes == null && new[] { "totalTime", "prepTime", "cookTime" }.Any(time => Stated(Property(recipe, time)) && Minutes(recipe, time) != 0))
         {
             cut |= RecipeCut.TimeUnread;
         }
@@ -719,10 +720,11 @@ public static class RecipeJsonLd
             return null;
         }
 
-        long Part(int group) => match.Groups[group].Success
-            && long.TryParse(match.Groups[group].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+        // A number too long for a long is unreadable, not zero.
+        long? Part(int group) => !match.Groups[group].Success ? 0
+            : long.TryParse(match.Groups[group].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
                 ? number
-                : 0;
+                : null;
 
         return Part(1) * 1440 + Part(2) * 60 + Part(3) + Part(4) / 60;
     }

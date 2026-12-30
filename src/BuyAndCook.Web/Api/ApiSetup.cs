@@ -55,7 +55,7 @@ public static class ApiSetup
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.OnRejected = async (context, cancellationToken) =>
             {
-                // The password reset forms answer on their own pages, with nothing of the form in the address.
+                // The password forms answer on their own pages, with nothing of the form in the address.
                 var target = context.HttpContext.Request.Path.Value!.TrimEnd('/').ToLowerInvariant();
                 if (target is "/reset-password")
                 {
@@ -65,7 +65,11 @@ public static class ApiSetup
                     context.HttpContext.Response.ContentType = "text/html; charset=utf-8";
                     await context.HttpContext.Response.WriteAsync(ResetLimitPage, cancellationToken);
                 }
-                else if (target is "/account/forgot-password" or "/account/reset-password")
+                else if (target is "/account/link")
+                {
+                    context.HttpContext.Response.Redirect("/link-account?error=limit");
+                }
+                else if (target is "/account/forgot-password" or "/account/reset-password" or "/account/set-password")
                 {
                     context.HttpContext.Response.Redirect($"{target["/account".Length..]}?error=limit");
                 }

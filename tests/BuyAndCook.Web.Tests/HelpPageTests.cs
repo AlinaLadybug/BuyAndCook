@@ -79,6 +79,7 @@ public sealed class HelpPageTests : IDisposable
         var section = await SignInHelpAsync(builder => Providers(builder, google, facebook));
 
         Assert.Contains("email і пароль", section);
+        Assert.Equal(google != "" || facebook != "", section.Contains("href=\"/set-password\""));
         Assert.Equal(google != "", section.Contains("Увійти через Google"));
         Assert.Equal(facebook != "", section.Contains("Увійти через Facebook"));
         Assert.Equal(google != "", section.Contains("Google"));
