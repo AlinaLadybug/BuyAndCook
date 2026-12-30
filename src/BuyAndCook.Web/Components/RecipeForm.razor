@@ -471,9 +471,11 @@
     }
 
     // After every failure: the browser locked the fields itself, so no render gives them back.
+    // Still "saving" until the browser has opened them: a press before that is locked there and ignored here,
+    // and this unlock, which reaches the browser after the press, opens the fields for it too. Were such a press
+    // taken, the fields would open in the middle of its save.
     private async Task UnlockAsync()
     {
-        _saving = false;
         try
         {
             await _module!.InvokeVoidAsync("unlock", _form);
@@ -481,6 +483,10 @@
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Recipe fields could not be unlocked");
+        }
+        finally
+        {
+            _saving = false;
         }
     }
 
