@@ -1,3 +1,4 @@
+using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,7 +17,7 @@ public sealed record ToBuy(IReadOnlyCollection<string> Plan, IReadOnlyList<Calen
     }
 }
 
-/// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days on the shopping list and its own product search words.</summary>
+/// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days and ticks of the shopping list and its own product search words.</summary>
 public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
 {
     public async Task<IReadOnlyList<string>> GetPlanAsync(string userId)
@@ -212,5 +213,62 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         }
 
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>The ticked lines by <c>ShoppingListGenerator.KeyOf</c>, each with the amount it had when ticked.</summary>
+    public async Task<IReadOnlyDictionary<(string Product, string Unit), double>> GetTicksAsync(string userId)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        return await db.ListTicks.Where(tick => tick.UserId == userId)
+            .ToDictionaryAsync(tick => (tick.Product, tick.Unit), tick => tick.Quantity);
+    }
+
+    /// <summary>A line stays ticked until more of it is needed than when it was ticked.</summary>
+    public static bool IsTicked(IReadOnlyDictionary<(string Product, string Unit), double> ticks, Ingredient line) =>
+        ticks.TryGetValue(ShoppingListGenerator.KeyOf(line), out var ticked)
+        && ShoppingListGenerator.BaseQuantityOf(line) <= ticked;
+
+    public async Task SetTickAsync(string userId, Ingredient line)
+    {
+        var (product, unit) = ShoppingListGenerator.KeyOf(line);
+        var quantity = ShoppingListGenerator.BaseQuantityOf(line);
+        await using var db = await contexts.CreateDbContextAsync();
+        var stored = db.ListTicks.Where(tick => tick.UserId == userId && tick.Product == product && tick.Unit == unit);
+        if (await stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity, quantity)) > 0)
+        {
+            return;
+        }
+
+        db.ListTicks.Add(new ListTick { UserId = userId, Product = product, Unit = unit, Quantity = quantity });
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // Another write added the row first: this one still sets the amount.
+            if (await stored.ExecuteUpdateAsync(set => set.SetProperty(tick => tick.Quantity, quantity)) == 0)
+            {
+                throw;
+            }
+        }
+    }
+
+    public async Task RemoveTickAsync(string userId, (string Product, string Unit) key)
+    {
+        var (product, unit) = key;
+        await using var db = await contexts.CreateDbContextAsync();
+        await db.ListTicks.Where(tick => tick.UserId == userId && tick.Product == product && tick.Unit == unit)
+            .ExecuteDeleteAsync();
+    }
+
+    /// <summary>Forgets the ticks of lines that left the list. <paramref name="present"/> holds the key of every line on it.</summary>
+    public async Task RemoveStaleTicksAsync(string userId, IEnumerable<(string Product, string Unit)> present)
+    {
+        var keep = present.ToHashSet();
+        foreach (var key in (await GetTicksAsync(userId)).Keys.Where(key => !keep.Contains(key)))
+        {
+            await RemoveTickAsync(userId, key);
+        }
     }
 }
