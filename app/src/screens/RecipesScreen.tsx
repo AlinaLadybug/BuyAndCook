@@ -3,7 +3,7 @@ import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from
 import type { Client } from '../api';
 import { plural } from '../text';
 import { color, font } from '../theme';
-import { Field, Loading, Note, Picture, Title, useLoad } from '../ui';
+import { Button, Field, Loading, Note, Picture, Title, useLoad } from '../ui';
 
 type Props = {
   client: Client;
@@ -11,9 +11,10 @@ type Props = {
   query: string;
   onQuery: (query: string) => void;
   onOpen: (id: string) => void;
+  onAdd: () => void;
 };
 
-export function RecipesScreen({ client, planned, query, onQuery, onOpen }: Props) {
+export function RecipesScreen({ client, planned, query, onQuery, onOpen, onAdd }: Props) {
   const { data, error, reload } = useLoad(useCallback(() => client.recipes(), [client]));
   const { width } = useWindowDimensions();
   const columns = width >= 700 ? 3 : 2;
@@ -34,6 +35,7 @@ export function RecipesScreen({ client, planned, query, onQuery, onOpen }: Props
         <View style={{ gap: 12 }}>
           <Title kicker="Що готуємо?">Рецепти</Title>
           <Field label="Пошук" value={query} onChangeText={onQuery} placeholder="Наприклад, борщ" />
+          <Button label="Додати свій рецепт" tone="plain" onPress={onAdd} />
         </View>
       }
       ListEmptyComponent={
@@ -42,7 +44,7 @@ export function RecipesScreen({ client, planned, query, onQuery, onOpen }: Props
       renderItem={({ item }) => (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={item.name}
+          accessibilityLabel={item.isOwn ? `${item.name}, мій` : item.name}
           onPress={() => onOpen(item.id)}
           onHoverIn={() => setFocused(item.id)}
           onHoverOut={() => setFocused(null)}
@@ -53,6 +55,7 @@ export function RecipesScreen({ client, planned, query, onQuery, onOpen }: Props
           <View style={styles.caption}>
             <Text style={styles.name}>{item.name}</Text>
             <Text style={styles.count}>
+              {item.isOwn ? <Text style={styles.own}>Мій · </Text> : null}
               {plural(item.ingredientCount, 'інгредієнт', 'інгредієнти', 'інгредієнтів')}
             </Text>
           </View>
@@ -92,4 +95,5 @@ const styles = StyleSheet.create({
   caption: { padding: 10, gap: 4 },
   name: { fontFamily: font.strong, fontSize: 16, lineHeight: 21, color: color.ink },
   count: { fontFamily: font.body, fontSize: 13, color: color.muted },
+  own: { fontFamily: font.strong, color: color.beet },
 });
