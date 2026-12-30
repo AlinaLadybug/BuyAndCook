@@ -1,6 +1,7 @@
 ﻿@using Microsoft.AspNetCore.Components.Authorization
 @inject NavigationManager Navigation
 @inject AuthenticationStateProvider Authentication
+@inject ILogger<Routes> Logger
 @implements IDisposable
 
 <Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
@@ -15,20 +16,34 @@
 </Router>
 
 @code {
-    protected override void OnInitialized()
+    private bool _signedIn; // whether this page started with an account
+
+    protected override async Task OnInitializedAsync()
     {
         if (RendererInfo.IsInteractive)
         {
+            var state = Authentication.GetAuthenticationStateAsync();
             Authentication.AuthenticationStateChanged += OnAuthenticationChanged;
+            _signedIn = (await state).User.Identity?.IsAuthenticated == true;
         }
     }
 
-    // The page's account stopped being valid: a full load starts again as a guest.
+    // The page's account stopped being valid: a full load starts again as a guest. A reconnect raises this
+    // event too, so a page that had no account to lose stays as it is.
     private async void OnAuthenticationChanged(Task<AuthenticationState> state)
     {
-        if ((await state).User.Identity?.IsAuthenticated != true)
+        try
         {
-            await InvokeAsync(() => Navigation.Refresh(forceReload: true));
+            if (_signedIn && (await state).User.Identity?.IsAuthenticated != true)
+            {
+                _signedIn = false;
+                await InvokeAsync(() => Navigation.Refresh(forceReload: true));
+            }
+        }
+        catch (Exception exception)
+        {
+            // Nothing can catch it after an async void, and the circuit may be gone by now.
+            Logger.LogWarning(exception, "Could not reload a page whose account is no longer valid.");
         }
     }
 

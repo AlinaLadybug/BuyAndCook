@@ -67,3 +67,61 @@ for (const width of [360, 1440]) {
     await expect(page.getByRole('heading', { level: 1, name: 'Забутий пароль' })).toBeVisible();
   });
 }
+
+// An open page is loaded again only when its account stops being valid, never because the connection came back.
+const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+
+for (const who of ['a guest', 'a signed-in person']) {
+  test(`a lost connection does not reload the page of ${who}`, async ({ page }) => {
+    let connections = 0;
+    let socket;
+    await page.routeWebSocket(/_blazor/, (ws) => {
+      connections++;
+      socket = ws;
+      ws.connectToServer();
+    });
+    if (who !== 'a guest') await register(page);
+    await page.goto('/');
+    await ready(page);
+    await page.getByTestId('recipe-card').first().getByRole('button').first().click();
+    const recipe = page.locator('dialog.ui-recipe-panel');
+    await expect(recipe).toHaveAttribute('open', '');
+    await page.evaluate(() => (window.stale = true));
+
+    const before = connections;
+    await socket.close();
+    await expect.poll(() => connections).toBeGreaterThan(before);
+    await expect(page.locator('#components-reconnect-modal')).toBeHidden();
+    // Long enough for a reload, asked for by the server after the reconnect, to happen.
+    await page.waitForTimeout(3000);
+
+    expect(await page.evaluate(() => window.stale)).toBe(true);
+    await expect(recipe).toHaveAttribute('open', '');
+  });
+}
+
+test('an open page is loaded again, once, after a password reset', async ({ page, browser, baseURL }) => {
+  // The server checks open pages once a minute.
+  test.setTimeout(180 * 1000);
+  const account = await register(page);
+  await page.goto('/');
+  await ready(page);
+  await expect(page.locator('.ui-header').getByRole('button', { name: 'Вийти' })).toBeVisible();
+  let loads = 0;
+  page.on('load', () => loads++);
+
+  const context = await browser.newContext({ baseURL });
+  const other = await context.newPage();
+  await other.goto('/forgot-password');
+  await other.getByLabel('Email').fill(account.email);
+  await other.getByRole('button', { name: 'Надіслати листа' }).click();
+  await other.goto(await letterLink(other, account.email));
+  await other.getByLabel('Новий пароль').fill('New-password-2');
+  await other.getByRole('button', { name: 'Змінити пароль' }).click();
+  await expect(other).toHaveURL(/reset=done/);
+  await context.close();
+
+  await expect(page.locator('.ui-header').getByRole('link', { name: 'Увійти' })).toBeVisible({ timeout: 120 * 1000 });
+  await page.waitForTimeout(3000);
+  expect(loads).toBe(1);
+});
