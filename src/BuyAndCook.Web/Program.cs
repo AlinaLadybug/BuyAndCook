@@ -29,6 +29,7 @@ builder.Services.AddScoped<IClipboardService, WebClipboardService>();
 builder.Services.AddSingleton<IDatabasePathProvider, WebDatabasePathProvider>();
 builder.Services.AddAppDatabase();
 builder.Services.AddSingleton<UserStore>();
+builder.Services.AddSingleton<RecipeLibrary>();
 
 builder.Services.AddSingleton<IGroceryProvider, MetroGroceryProvider>();
 builder.Services.AddSingleton<IGroceryProviderRegistry, GroceryProviderRegistry>();

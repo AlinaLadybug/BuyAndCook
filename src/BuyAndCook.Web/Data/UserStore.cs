@@ -1,6 +1,5 @@
 using System.Data;
 using System.Data.Common;
-using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +30,7 @@ public enum CalendarMove
 public sealed record WeekMove(IReadOnlyList<CalendarEntry> Moved, IReadOnlyList<CalendarEntry> Stayed);
 
 /// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days and ticks of the shopping list and its own product search words.</summary>
-public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
+public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
 {
     public async Task<IReadOnlyList<string>> GetPlanAsync(string userId)
     {
@@ -386,12 +385,15 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
     /// For after a removal, or a read of the list: forgets the ticks of lines that what is stored no longer has.
     /// A failure is only logged: the removal or the read it follows has succeeded.
     /// </summary>
-    public async Task ForgetStaleTicksAsync(string userId, IRecipeProvider recipes, ILogger logger, ToBuy? stored = null)
+    public async Task ForgetStaleTicksAsync(string userId, RecipeLibrary library, ILogger logger, ToBuy? stored = null)
     {
         try
         {
-            var lines = new ShoppingListGenerator().GenerateShoppingList(
-                (stored ?? await GetToBuyAsync(userId)).Of(await recipes.GetRecipesAsync()));
+            stored ??= await GetToBuyAsync(userId);
+            // Loaded here: with the catalogue alone, the ticks of own ingredients would be deleted.
+            // Own recipes are read only when what is bought names one.
+            var recipes = await library.GetAsync(stored.RecipeIds.Any(OwnRecipe.IsOwnId) ? userId : null);
+            var lines = new ShoppingListGenerator().GenerateShoppingList(stored.Of(recipes));
             await RemoveStaleTicksAsync(userId, lines.Select(ShoppingListGenerator.KeyOf));
         }
         catch (Exception ex)

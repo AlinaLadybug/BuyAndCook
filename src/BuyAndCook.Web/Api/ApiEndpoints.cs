@@ -16,31 +16,34 @@ public static class ApiEndpoints
         var api = app.MapGroup("/api").RequireCors(ApiSetup.Cors);
         api.MapGroup("/auth").RequireRateLimiting(ApiSetup.AuthLimit).MapIdentityApi<IdentityUser>();
 
-        api.MapGet("/recipes", async (IRecipeProvider recipes) => (await recipes.GetRecipesAsync())
-            .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count }));
-
-        api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes, UserManager<IdentityUser> users) =>
+        api.MapGet("/recipes", async (HttpContext context, RecipeLibrary library, UserManager<IdentityUser> users) =>
         {
-            if ((await recipes.GetRecipesAsync()).FirstOrDefault(recipe => recipe.Id == id) is not { } recipe)
-            {
-                return Results.NotFound();
-            }
+            var (user, rejected) = await VisitorAsync(context, users);
+            return rejected
+                ? Results.Unauthorized()
+                : Results.Ok((await library.GetAsync(user?.Id))
+                    .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count, recipe.IsOwn }));
+        });
 
-            // Under /api the default scheme reads only the bearer token, so the website cookie is asked for by name.
-            var hasHeader = context.Request.Headers.Authorization.Count > 0;
-            // A rejected token must not pass as a guest, even beside a cookie: the app refreshes on 401.
-            // A bearer token outlives a deleted account by up to an hour.
-            if (hasHeader && await users.GetUserAsync(context.User) == null)
+        api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes, UserStore store, UserManager<IdentityUser> users) =>
+        {
+            // Who asks comes first: an own recipe is there for its owner only.
+            var (user, rejected) = await VisitorAsync(context, users);
+            if (rejected)
             {
                 return Results.Unauthorized();
             }
 
-            // The cookie of a deleted account still authenticates for a while: such a visitor is a guest.
-            var cookie = hasHeader ? null : (await context.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal;
-            var isSignedIn = hasHeader || (cookie != null && await users.GetUserAsync(cookie) != null);
+            var recipe = !OwnRecipe.IsOwnId(id) ? (await recipes.GetRecipesAsync()).FirstOrDefault(found => found.Id == id)
+                : user != null ? await store.GetOwnRecipeAsync(user.Id, id)
+                : null;
+            if (recipe == null)
+            {
+                return Results.NotFound();
+            }
 
             // Guests get no cooking steps. A copy: the recipe itself is shared by all requests.
-            return Results.Ok(isSignedIn ? recipe : new Domain.Models.Recipe
+            return Results.Ok(user != null ? recipe : new Domain.Models.Recipe
             {
                 Id = recipe.Id,
                 Name = recipe.Name,
@@ -78,12 +81,30 @@ public static class ApiEndpoints
             return result.Succeeded ? Results.NoContent() : Results.Problem();
         });
 
-        signedIn.MapGet("/plan", async (HttpContext context, UserStore store, IRecipeProvider recipes) =>
-            new { RecipeIds = (await PlannedAsync(context, store, recipes)).Select(recipe => recipe.Id) });
-
-        signedIn.MapPut("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        signedIn.MapPost("/own-recipes", async (OwnRecipeDraft body, HttpContext context, UserStore store) =>
         {
-            if ((await recipes.GetRecipesAsync()).All(recipe => recipe.Id != recipeId))
+            var added = await store.AddOwnRecipeAsync(UserId(context), body);
+            return added.Error is { } error
+                ? Invalid(error.ToString(), Explain(error), error == OwnRecipeError.TooManyRecipes ? StatusCodes.Status409Conflict : null)
+                : Results.Created($"/api/recipes/{added.Id}", new { added.Id });
+        });
+
+        signedIn.MapDelete("/own-recipes/{id}", async (string id, HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
+        {
+            if (await store.DeleteOwnRecipeAsync(UserId(context), id))
+            {
+                await store.ForgetStaleTicksAsync(UserId(context), library, logger);
+            }
+
+            return Results.NoContent();
+        });
+
+        signedIn.MapGet("/plan", async (HttpContext context, UserStore store, RecipeLibrary library) =>
+            new { RecipeIds = (await PlannedAsync(context, store, library)).Select(recipe => recipe.Id) });
+
+        signedIn.MapPut("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, RecipeLibrary library) =>
+        {
+            if ((await library.GetAsync(UserId(context))).All(recipe => recipe.Id != recipeId))
             {
                 return Results.NotFound();
             }
@@ -92,22 +113,22 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
-        signedIn.MapDelete("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
+        signedIn.MapDelete("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
         {
             await store.RemoveFromPlanAsync(UserId(context), recipeId);
-            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
+            await store.ForgetStaleTicksAsync(UserId(context), library, logger);
             return Results.NoContent();
         });
 
-        signedIn.MapGet("/saved", async (HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        signedIn.MapGet("/saved", async (HttpContext context, UserStore store, RecipeLibrary library) =>
         {
             var saved = (await store.GetSavedAsync(UserId(context))).ToHashSet();
-            return new { RecipeIds = (await recipes.GetRecipesAsync()).Where(recipe => saved.Contains(recipe.Id)).Select(recipe => recipe.Id) };
+            return new { RecipeIds = (await library.GetAsync(UserId(context))).Where(recipe => saved.Contains(recipe.Id)).Select(recipe => recipe.Id) };
         });
 
-        signedIn.MapPut("/saved/{recipeId}", async (string recipeId, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        signedIn.MapPut("/saved/{recipeId}", async (string recipeId, HttpContext context, UserStore store, RecipeLibrary library) =>
         {
-            if ((await recipes.GetRecipesAsync()).All(recipe => recipe.Id != recipeId))
+            if ((await library.GetAsync(UserId(context))).All(recipe => recipe.Id != recipeId))
             {
                 return Results.NotFound();
             }
@@ -122,22 +143,22 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
-        signedIn.MapGet("/calendar", async (string? from, string? to, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        signedIn.MapGet("/calendar", async (string? from, string? to, HttpContext context, UserStore store, RecipeLibrary library) =>
         {
             if (!TryDate(from, out var first) || !TryDate(to, out var last) || first > last || last.DayNumber - first.DayNumber >= 31)
             {
                 return Invalid("InvalidRange", "from and to must be dates (yyyy-MM-dd), from not after to, at most 31 days.");
             }
 
-            var known = (await recipes.GetRecipesAsync()).Select(recipe => recipe.Id).ToHashSet();
+            var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
             var entries = await store.GetCalendarAsync(UserId(context), first, last);
             return Results.Ok(new { Entries = entries.Where(entry => known.Contains(entry.RecipeId)).Select(EntryView) });
         });
 
         signedIn.MapPut("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, ServingsRequest body,
-            HttpContext context, UserStore store, IRecipeProvider recipes) =>
+            HttpContext context, UserStore store, RecipeLibrary library) =>
         {
-            if (ParseMeal(meal) is not { } parsed || (await recipes.GetRecipesAsync()).All(recipe => recipe.Id != recipeId))
+            if (ParseMeal(meal) is not { } parsed || (await library.GetAsync(UserId(context))).All(recipe => recipe.Id != recipeId))
             {
                 return Results.NotFound();
             }
@@ -157,7 +178,7 @@ public static class ApiEndpoints
         });
 
         signedIn.MapPost("/calendar/{date}/{meal}/{recipeId}/move", async (string date, string meal, string recipeId, MoveRequest body,
-            HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
+            HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
         {
             if (ParseMeal(meal) is not { } from || ParseMeal(body.Meal) is not { } to)
             {
@@ -172,7 +193,7 @@ public static class ApiEndpoints
             var result = await store.MoveCalendarEntryAsync(UserId(context), day, from, recipeId, newDay, to);
             if (result == CalendarMove.Moved)
             {
-                await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
+                await store.ForgetStaleTicksAsync(UserId(context), library, logger);
             }
 
             return result switch
@@ -184,7 +205,7 @@ public static class ApiEndpoints
         });
 
         signedIn.MapPost("/calendar/weeks/{date}/move", async (string date, WeekMoveRequest body,
-            HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
+            HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
         {
             // The last week has no seven days left in the calendar type.
             var max = DateOnly.MaxValue.AddDays(-7);
@@ -206,8 +227,8 @@ public static class ApiEndpoints
                     : Invalid("Occupied", "every dish is already in that week.", StatusCodes.Status409Conflict);
             }
 
-            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
-            var known = (await recipes.GetRecipesAsync()).Select(recipe => recipe.Id).ToHashSet();
+            await store.ForgetStaleTicksAsync(UserId(context), library, logger);
+            var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
             return Results.Ok(new
             {
                 Moved = result.Moved.Where(entry => known.Contains(entry.RecipeId)).Select(EntryView),
@@ -216,7 +237,7 @@ public static class ApiEndpoints
         });
 
         signedIn.MapDelete("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, HttpContext context, UserStore store,
-            IRecipeProvider recipes, ILogger<UserStore> logger) =>
+            RecipeLibrary library, ILogger<UserStore> logger) =>
         {
             if (ParseMeal(meal) is not { } parsed)
             {
@@ -229,21 +250,21 @@ public static class ApiEndpoints
             }
 
             await store.RemoveCalendarEntryAsync(UserId(context), day, parsed, recipeId);
-            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
+            await store.ForgetStaleTicksAsync(UserId(context), library, logger);
             return Results.NoContent();
         });
 
         signedIn.MapGet("/list-days", async (HttpContext context, UserStore store) =>
             new { Dates = await store.GetListDaysAsync(UserId(context)) });
 
-        signedIn.MapPut("/list-days/{date}", async (string date, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        signedIn.MapPut("/list-days/{date}", async (string date, HttpContext context, UserStore store, RecipeLibrary library) =>
         {
             if (!TryDate(date, out var day))
             {
                 return InvalidDate();
             }
 
-            var known = (await recipes.GetRecipesAsync()).Select(recipe => recipe.Id).ToHashSet();
+            var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
             if ((await store.GetCalendarAsync(UserId(context), day, day)).All(entry => !known.Contains(entry.RecipeId))
                 || !await store.AddListDayAsync(UserId(context), day))
             {
@@ -253,7 +274,7 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
-        signedIn.MapDelete("/list-days/{date}", async (string date, HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
+        signedIn.MapDelete("/list-days/{date}", async (string date, HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
         {
             if (!TryDate(date, out var day))
             {
@@ -261,17 +282,47 @@ public static class ApiEndpoints
             }
 
             await store.RemoveListDayAsync(UserId(context), day);
-            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
+            await store.ForgetStaleTicksAsync(UserId(context), library, logger);
             return Results.NoContent();
         });
 
-        signedIn.MapGet("/shopping-list", async (HttpContext context, UserStore store, IRecipeProvider recipes, ShoppingListGenerator generator) =>
+        signedIn.MapGet("/shopping-list", async (HttpContext context, UserStore store, RecipeLibrary library, ShoppingListGenerator generator) =>
             new
             {
-                Items = generator.GenerateShoppingList((await store.GetToBuyAsync(UserId(context))).Of(await recipes.GetRecipesAsync()))
+                Items = generator.GenerateShoppingList((await store.GetToBuyAsync(UserId(context))).Of(await library.GetAsync(UserId(context))))
                     .Select(item => new { item.Name, item.Quantity, item.Unit })
             });
     }
+
+    // The signed-in person of a public route, if any. Rejected: a token that must not pass as a guest.
+    private static async Task<(IdentityUser? User, bool Rejected)> VisitorAsync(HttpContext context, UserManager<IdentityUser> users)
+    {
+        // Under /api the default scheme reads only the bearer token, so the website cookie is asked for by name.
+        if (context.Request.Headers.Authorization.Count > 0)
+        {
+            // Even beside a cookie: the app refreshes on 401. A bearer token outlives a deleted account by up to an hour.
+            var bearer = await users.GetUserAsync(context.User);
+            return (bearer, bearer == null);
+        }
+
+        // The cookie of a deleted account still authenticates for a while: such a visitor is a guest.
+        var cookie = (await context.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal;
+        return (cookie != null ? await users.GetUserAsync(cookie) : null, false);
+    }
+
+    private static string Explain(OwnRecipeError error) => error switch
+    {
+        OwnRecipeError.TooManyRecipes => $"at most {UserStore.MaxOwnRecipes} own recipes.",
+        OwnRecipeError.InvalidName => $"name is required, at most {UserStore.MaxNameLength} characters.",
+        OwnRecipeError.InvalidSourceUrl => "sourceUrl must be an http or https address.",
+        OwnRecipeError.InvalidServings => "servings must be from 1 to 100.",
+        OwnRecipeError.InvalidTotalMinutes => "totalMinutes must be from 1 to 10080.",
+        OwnRecipeError.TooManyIngredients => $"at most {UserStore.MaxIngredients} ingredients.",
+        OwnRecipeError.InvalidIngredient => $"an ingredient needs a name of at most {UserStore.MaxNameLength} characters, a unit of at most {UserStore.MaxUnitLength} and a quantity from 0 to {UserStore.MaxQuantity}.",
+        OwnRecipeError.TooManySteps => $"at most {UserStore.MaxSteps} steps.",
+        OwnRecipeError.StepTooLong => $"a step has at most {UserStore.MaxStepLength} characters.",
+        _ => $"the recipe has at most {UserStore.MaxOwnRecipeBytes / 1024} KB."
+    };
 
     private sealed record ServingsRequest(int Servings);
 
@@ -302,9 +353,9 @@ public static class ApiEndpoints
     private static string UserId(HttpContext context) => SilpoSignInEndpoints.UserId(context.User)!;
 
     // A recipe can leave the dataset; its plan entry is then ignored.
-    private static async Task<List<Domain.Models.Recipe>> PlannedAsync(HttpContext context, UserStore store, IRecipeProvider recipes)
+    private static async Task<List<Domain.Models.Recipe>> PlannedAsync(HttpContext context, UserStore store, RecipeLibrary library)
     {
         var plan = (await store.GetPlanAsync(UserId(context))).ToHashSet();
-        return (await recipes.GetRecipesAsync()).Where(recipe => plan.Contains(recipe.Id)).ToList();
+        return (await library.GetAsync(UserId(context))).Where(recipe => plan.Contains(recipe.Id)).ToList();
     }
 }

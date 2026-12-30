@@ -10,7 +10,7 @@
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using System.Globalization
-@inject IRecipeProvider RecipeProvider
+@inject RecipeLibrary Library
 @inject UserStore UserData
 @inject ShoppingListGenerator ShoppingListGenerator
 @inject AuthenticationStateProvider Authentication
@@ -561,7 +561,7 @@
         var load = ++_load;
         try
         {
-            _recipes = (await RecipeProvider.GetRecipesAsync()).ToDictionary(recipe => recipe.Id);
+            _recipes = (await Library.GetAsync(_userId)).ToDictionary(recipe => recipe.Id);
             var read = await ReadAsync(_monday);
             // Another week may have been asked for meanwhile.
             if (load == _load)
@@ -696,7 +696,7 @@
             await FocusAddAsync(entry);
             // Whether the day is still listed: another device may have changed it, so it is not guessed.
             await ReloadWeekAsync();
-            await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+            await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
         }
     }
 
@@ -732,7 +732,7 @@
             {
                 await UserData.RemoveListDayAsync(_userId, day);
                 _listDays.Remove(day);
-                await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+                await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
             }
             else
             {
@@ -1002,7 +1002,7 @@
             // Shown even if the week cannot be read again.
             _entries?.RemoveAll(other => SameDish(other, dish));
             await ReloadWeekAsync();
-            await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+            await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
             if (opening != _opening)
             {
                 return;
@@ -1143,7 +1143,7 @@
             var stayed = result.Stayed.Count(entry => _recipes.ContainsKey(entry.RecipeId));
             if (result.Moved.Count > 0)
             {
-                await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+                await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
             }
 
             // The store found nothing to move: the calendar changed after the preview.

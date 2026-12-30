@@ -11,7 +11,7 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @inject SilpoShop Shop
 @inject SilpoTokenStore Tokens
-@inject IRecipeProvider RecipeProvider
+@inject RecipeLibrary Library
 @inject UserStore UserData
 @inject ShoppingListGenerator ShoppingListGenerator
 @inject AuthenticationStateProvider Authentication
@@ -566,7 +566,7 @@
         };
 
         _accountId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
-        var recipes = (await UserData.GetToBuyAsync(_accountId)).Of(await RecipeProvider.GetRecipesAsync());
+        var recipes = (await UserData.GetToBuyAsync(_accountId)).Of(await Library.GetAsync(_accountId));
         _recipeNames = string.Join(", ", recipes.Distinct().Select(recipe => recipe.Name));
         var saved = await UserData.GetSearchWordsAsync(_accountId, SavedQueriesProvider);
         var ticks = await ReadTicksAsync();
