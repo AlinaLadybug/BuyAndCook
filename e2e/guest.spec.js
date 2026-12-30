@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { signUp } = require('./account');
+const { register, signUp } = require('./account');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const plov = recipes.find((recipe) => recipe.id === 'plov-pork');
@@ -100,6 +100,98 @@ test('guest sees a recipe without the cooking steps', async ({ page }) => {
   for (const step of plov.steps) {
     expect(html).not.toContain(step);
   }
+});
+
+const param = (page, name) => new URL(page.url()).searchParams.get(name);
+const address = (page, name, value) => expect.poll(() => param(page, name)).toBe(value);
+const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+
+test('a recipe address opens the panel, survives a reload and is cleared on close', async ({ page }) => {
+  await page.goto(`/?recipe=${plov.id}`);
+  await ready(page);
+  const panel = page.getByRole('dialog', { name: plov.name });
+  const expectPanel = async () => {
+    await expect(panel).toContainText(`Автор: ${plov.author}`);
+    for (const ingredient of plov.ingredients) {
+      await expect(panel.getByRole('listitem').filter({ hasText: ingredient.name }).first()).toBeVisible();
+    }
+  };
+  await expectPanel();
+  const html = await page.content();
+  for (const step of plov.steps) {
+    expect(html).not.toContain(step);
+  }
+
+  await page.reload();
+  await ready(page);
+  await expectPanel();
+
+  await panel.getByRole('button', { name: 'Закрити' }).click();
+  await expect(panel).toBeHidden();
+  await address(page, 'recipe', null);
+
+  await openRecipe(page);
+  await address(page, 'recipe', plov.id);
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await address(page, 'recipe', null);
+
+  await openRecipe(page);
+  await address(page, 'recipe', plov.id);
+  await page.mouse.click(5, 5); // the backdrop
+  await expect(panel).toBeHidden();
+  await address(page, 'recipe', null);
+});
+
+test('the search and the recipe share the address', async ({ page }) => {
+  await page.goto(`/?q=${encodeURIComponent(plov.name)}&recipe=${plov.id}&utm=x`);
+  await ready(page);
+  const panel = page.getByRole('dialog', { name: plov.name });
+  const search = page.getByLabel('Страва або продукт');
+  await expect(panel).toBeVisible();
+  await expect(search).toHaveValue(plov.name);
+
+  await page.keyboard.press('Escape');
+  await address(page, 'recipe', null);
+  expect(param(page, 'q')).toBe(plov.name);
+  expect(param(page, 'utm')).toBe('x');
+
+  await search.fill('свиняча');
+  await address(page, 'q', 'свиняча');
+  await openRecipe(page);
+  await address(page, 'recipe', plov.id);
+  expect(param(page, 'q')).toBe('свиняча');
+  await page.keyboard.press('Escape');
+  await address(page, 'recipe', null);
+  expect(param(page, 'q')).toBe('свиняча');
+
+  // A real navigation and the way back keep the panel in step with the address.
+  await page.getByRole('link', { name: 'Рецепти', exact: true }).filter({ visible: true }).click();
+  await address(page, 'q', null);
+  await openRecipe(page);
+  await address(page, 'recipe', plov.id);
+  await page.goBack();
+  await expect(panel).toBeHidden();
+  await address(page, 'recipe', null);
+  await page.goForward();
+  await address(page, 'recipe', plov.id);
+  await expect(panel).toBeVisible();
+});
+
+test('an unknown recipe id shows the catalogue and leaves the address', async ({ page }) => {
+  await page.goto('/?recipe=no-such-recipe');
+  await ready(page);
+  await address(page, 'recipe', null);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('recipe-card')).toHaveCount(recipes.length);
+});
+
+test('a signed-in user gets the steps through a recipe address', async ({ page }) => {
+  await register(page);
+  await page.goto(`/?recipe=${plov.id}`);
+  await ready(page);
+  const panel = page.getByRole('dialog', { name: plov.name });
+  await expect(panel.getByRole('listitem').filter({ hasText: plov.steps[0] })).toBeVisible();
 });
 
 for (const [name, locate] of [

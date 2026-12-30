@@ -8,6 +8,7 @@ namespace BuyAndCook.Domain.Models
         public string Name { get; set; } = string.Empty;
         public string? ImageUrl { get; set; }
         public string SourceUrl { get; set; } = string.Empty;
+        public string? Author { get; set; }
         public List<Ingredient> Ingredients { get; set; } = new();
         public List<string> Steps { get; set; } = new();
 

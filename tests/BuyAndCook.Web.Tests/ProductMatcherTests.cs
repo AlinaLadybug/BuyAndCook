@@ -113,7 +113,7 @@ public class ProductMatcherTests
     [Fact]
     public async Task Every_bundled_recipe_ingredient_has_a_rule()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "wwwroot", "data", "recipes.json");
+        var path = Path.Combine(AppContext.BaseDirectory, "data", "recipes.json");
         using var json = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(path));
         var ingredients = json.RootElement.GetProperty("recipes").EnumerateArray()
             .SelectMany(recipe => recipe.GetProperty("ingredients").EnumerateArray())
