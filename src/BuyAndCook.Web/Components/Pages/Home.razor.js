@@ -7,9 +7,43 @@ export function open(dialog) {
         dialog.addEventListener('click', event => {
             if (event.target === dialog && pressed === dialog) dialog.close();
         });
+        // Not through the server: Safari allows sharing and copying only inside the click itself.
+        dialog.addEventListener('click', event => {
+            const button = event.target.closest('[data-share], [data-print]');
+            if (button?.hasAttribute('data-share')) share(button);
+            else if (button) window.print();
+        });
     }
     if (!dialog.open) dialog.showModal();
     dialog.querySelector('.ui-panel-scroll').scrollTop = 0;
+}
+
+async function share(button) {
+    const box = button.closest('.ui-share');
+    const status = box.querySelector('[data-share-status]');
+    const field = box.querySelector('[data-share-field]');
+    const { title, url } = button.dataset;
+    status.textContent = '';
+    field.hidden = true;
+    if (navigator.share) {
+        try {
+            await navigator.share({ title, url });
+            return;
+        } catch (error) {
+            // The person closed the share sheet, or pressed again while it is still open.
+            if (error.name === 'AbortError' || error.name === 'InvalidStateError') return;
+        }
+    }
+    try {
+        await navigator.clipboard.writeText(url);
+        status.textContent = 'Посилання скопійовано';
+    } catch {
+        field.hidden = false;
+        const input = field.querySelector('input');
+        input.focus();
+        input.select();
+        status.textContent = 'Браузер не дав скопіювати. Адресу вже виділено: скопіюй її сам.';
+    }
 }
 
 // The dialog is gone when the address left the page.
@@ -30,6 +64,26 @@ export function keepFocusIn(dialog, target) {
 export function replaceAddress(address) {
     if (location.pathname !== new URL(address, location.origin).pathname) return;
     history.replaceState(null, '', address);
+}
+
+// The button that added cards moves away or disappears, so the first new card takes the focus.
+// The call may come late: whoever has moved on to a field or a recipe keeps the focus and the place.
+export function focusCard(grid, index) {
+    // On the body: the button is gone with the last page, and Safari does not focus a button on click.
+    const active = document.activeElement;
+    if (document.querySelector('dialog[open]') || (active !== document.body && !active.closest('.ui-more'))) return;
+
+    const card = grid?.children[index]?.querySelector('.ui-card-open');
+    card?.focus({ preventScroll: true });
+    if (!card || document.activeElement !== card) return;
+
+    // The new cards appear where the button was. A top outside the viewport means the person has scrolled away.
+    const { top } = card.getBoundingClientRect();
+    if (top < 0 || top > innerHeight) return;
+
+    card.scrollIntoView({ block: 'nearest' });
+    // A card taller than the free space leaves its name under a fixed bar.
+    card.querySelector('.ui-card-name').scrollIntoView({ block: 'nearest' });
 }
 
 // When the hero appears or disappears, the search field must not jump out of view.

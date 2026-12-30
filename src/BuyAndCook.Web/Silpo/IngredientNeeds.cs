@@ -20,13 +20,17 @@ public sealed record IngredientRule(
     bool Pantry = false,
     IngredientRule? Substitute = null);
 
-/// <summary>Amount is grams (millilitres count as grams) unless InPieces; null when the unit is unknown.</summary>
+/// <summary>
+/// Amount is grams (millilitres count as grams) unless InPieces; null when the unit is unknown.
+/// Bought: every line of this product is ticked in the shopping list.
+/// </summary>
 public sealed record IngredientNeed(
     IngredientRule Rule,
     string Name,
     string AmountText,
     decimal? Amount,
-    bool InPieces);
+    bool InPieces,
+    bool Bought = false);
 
 public static class IngredientNeeds
 {
@@ -84,6 +88,20 @@ public static class IngredientNeeds
     };
 
     private static readonly Regex Words = new(@"[\p{L}\p{N}']+", RegexOptions.Compiled);
+
+    /// <summary>Needs of the open lines, then of the products that have ticked lines only.</summary>
+    public static IReadOnlyList<IngredientNeed> Build(
+        IEnumerable<Ingredient> open,
+        IEnumerable<Ingredient> ticked,
+        IReadOnlyDictionary<string, string>? savedQueries = null)
+    {
+        var needs = Build(open, savedQueries);
+        var wanted = needs.Select(need => need.Rule.Key).ToHashSet();
+        return needs.Concat(Build(ticked, savedQueries)
+                .Where(need => !wanted.Contains(need.Rule.Key))
+                .Select(need => need with { Bought = true }))
+            .ToList();
+    }
 
     /// <summary>Merges a shopping list into store needs: "Яйце 1 шт" + "Яйця 3 шт" become one line.</summary>
     public static IReadOnlyList<IngredientNeed> Build(

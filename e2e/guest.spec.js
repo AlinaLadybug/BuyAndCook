@@ -65,7 +65,7 @@ test('guest search by name or ingredient lives in the address', async ({ page })
   await expect(cards).toHaveCount(recipes.length);
 
   await search.fill('ананас');
-  const status = page.getByRole('status');
+  const status = page.getByRole('status').filter({ hasText: 'Нічого не знайшли' });
   await expect(status).toContainText('Нічого не знайшли за запитом «ананас»');
   await expect(status).toContainText('Перевір написання або спробуй інший продукт.');
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -76,7 +76,7 @@ test('no results inside a category points to all recipes', async ({ page }) => {
   await openHome(page);
   await page.getByRole('button', { name: 'Супи', exact: true }).click();
   await page.getByLabel('Страва або продукт').fill(plov.name);
-  const status = page.getByRole('status');
+  const status = page.getByRole('status').filter({ hasText: 'Нічого не знайшли' });
   await expect(status).toContainText('Спробуй категорію «Усі» або інший продукт.');
   await expect(status).not.toContainText('Перевір написання');
 });

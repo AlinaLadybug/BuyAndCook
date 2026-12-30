@@ -126,7 +126,8 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui [aria-pressed="true"] > .ui-bookmark { fill: currentColor; }
 .ui-toggle { min-width: 128px; }
 .ui-toggle svg { width: 20px !important; height: 20px !important; }
-.ui-more { display: flex; justify-content: center; margin-top: 60px; }
+.ui-more { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 60px; }
+.ui-more p { margin: 0; }
 .ui-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; padding: 40px 0; font-size: 24px; font-weight: 300; }
 .ui-empty p { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .ui-empty .ui-btn { font-size: 16px; }
@@ -201,6 +202,9 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 
 .ui-tabbar { display: none; }
 
+/* The fixed bars must not cover what the keyboard scrolls into view. */
+html:has(.ui-has-plan) { scroll-padding-bottom: 96px; }
+
 /* Panels: right side on a desktop, bottom sheet on a phone */
 .ui dialog.ui-panel { position: fixed; inset: 0 0 0 auto; width: 560px; max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; border-radius: 24px 0 0 24px; background: var(--cream); color: var(--ink); overflow: hidden; box-shadow: var(--shadow); }
 .ui dialog.ui-panel[open] { display: flex; flex-direction: column; animation: ui-from-right 220ms ease-out; }
@@ -252,6 +256,15 @@ details.ui-sources { display: block; }
 .ui-ticked .ui-tick span, .ui .ui-rows li.ui-ticked > span:last-child { color: var(--muted); text-decoration: line-through; }
 .ui .ui-copy { font-family: inherit; align-self: stretch; min-height: 0; padding: 12px 16px; resize: vertical; }
 
+/* Sharing and printing a recipe */
+.ui-share { align-self: stretch; }
+.ui-share p { margin: 0; }
+.ui-share p:not(:empty) { margin-top: 8px; }
+.ui .ui-share .ui-copy { width: 100%; min-height: 48px; }
+.ui-share .ui-label { margin-top: 8px; }
+.ui-share .ui-label[hidden] { display: none; }
+.ui-print-only { display: none; }
+
 /* Help, and the footer that leads to it. The footer is inside main, so the fixed bars never cover it. */
 .ui-help { max-width: 720px; }
 .ui-help section { margin-top: 40px; scroll-margin-top: 16px; }
@@ -259,6 +272,47 @@ details.ui-sources { display: block; }
 .ui-help p { margin: 0; }
 .ui-help p + p { margin-top: 8px; }
 .ui-footer { display: flex; justify-content: center; align-self: stretch; margin-top: 40px; }
+
+/* Silpo cart: one column, the products are compact rows split by lines. */
+.ui .ui-silpo { max-width: 720px; }
+.ui-silpo p { margin: 0; }
+.ui .ui-silpo > * { margin-top: 12px; }
+.ui .ui-silpo .ui-finder { margin: 0; padding-top: 16px; }
+.ui .ui-silpo > section, .ui .ui-silpo > form { margin-top: 24px; }
+.ui-silpo-block { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.ui-silpo-block > div, .ui-silpo-block > section, .ui-silpo-block > .ui-silpo-form { align-self: stretch; }
+.ui-silpo-block > .ui-actions, .ui-actions > .ui-btn { max-width: 100%; }
+.ui-silpo-panel { padding: 16px; border-radius: 24px; background: var(--sage); }
+.ui-silpo-panel[data-testid="silpo-delivery"] { gap: 4px; }
+.ui-silpo-panel .ui-btn-outline:hover { background: var(--cream); }
+.ui .ui-silpo h2, .ui .ui-silpo h3 { margin: 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui .ui-silpo h3 { font-size: 20px; }
+.ui .ui-silpo .ui-btn:disabled, .ui .ui-silpo .ui-icon-btn:disabled { opacity: .5; }
+.ui-silpo-terms { display: inline-flex; align-items: center; min-height: 44px; color: var(--forest); font-weight: 600; text-underline-offset: 4px; }
+.ui-silpo-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); }
+.ui-silpo-choice span { min-width: 0; overflow-wrap: anywhere; }
+.ui-silpo-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.ui-silpo-form > .ui-label, .ui-silpo-form > .ui-input { flex: 1 1 200px; }
+.ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; font-size: 16px; color: var(--ink); }
+.ui-silpo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0 4px; border-bottom: 1px solid rgba(14, 21, 14, .12); overflow-wrap: anywhere; }
+.ui-silpo-row > * { flex: 0 0 100%; min-width: 0; }
+.ui .ui-silpo-row > select.ui-input { min-height: 44px; padding: 0 36px 0 8px; }
+.ui-silpo-head { display: flex; align-items: center; gap: 12px; }
+.ui-silpo-head .ui-tick { flex: 1; min-width: 0; }
+.ui-silpo-row .ui-tick { margin: 0; }
+.ui-silpo-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui-silpo-row > .ui-stepper { flex: none; }
+.ui-silpo-row > .ui-stepper > span { min-width: 56px; }
+.ui-silpo-row .ui-stepper .ui-icon-btn { font-size: 20px; }
+.ui-silpo-row > details { flex: none; margin-left: auto; font-size: 14px; }
+.ui-silpo-row > details[open] { flex: 0 0 100%; }
+.ui-silpo-row summary { min-height: 44px; line-height: 44px; color: var(--forest); cursor: pointer; }
+.ui-silpo-row details .ui-silpo-form { align-items: center; gap: 8px; padding-bottom: 8px; }
+.ui .ui-silpo-row details .ui-input { min-height: 44px; }
+@media (max-width: 699px) {
+    .ui .ui-silpo .ui-silpo-block > .ui-btn-lime { align-self: stretch; }
+    .ui .ui-silpo .ui-silpo-form > .ui-btn-lime { flex: 1 1 100%; }
+}
 
 @keyframes ui-from-right { from { transform: translateX(40px); opacity: 0; } }
 @keyframes ui-from-bottom { from { transform: translateY(40px); opacity: 0; } }
@@ -320,6 +374,9 @@ details.ui-sources { display: block; }
     .ui-planbar .ui-thumb + .ui-thumb { margin-left: -18px; }
     .ui-toast { bottom: calc(92px + var(--tabbar)); }
 
+    /* The tab bar is 64px; the plan bar stands 12px above it and is about 70px high. */
+    html:has(.ui-tabbar) { scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+    html:has(.ui-has-plan) { scroll-padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
     .ui-tabbar { position: fixed; z-index: 11; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); height: var(--tabbar); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid rgba(14, 21, 14, .12); background: var(--cream); }
     .ui .ui-tabbar > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: none; }
     .ui .ui-tabbar > [aria-current] { color: var(--forest); font-weight: 600; }
@@ -368,26 +425,36 @@ details.ui-sources { display: block; }
 .ui-label { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .ui .ui-input { min-width: 0; min-height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 16px; }
 
-/* "Надрукувати": with the list open, the paper gets its title, groups and lines, and nothing else. */
+/* The native look is off: WebKit draws it 25px high and as wide as the longest option. The chevron is ours. */
+.ui select.ui-input { appearance: none; overflow: hidden; text-overflow: ellipsis; padding-right: 36px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230e150e' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 20px; }
+
+/* "Надрукувати": the paper gets the open recipe, or else the title, groups and lines of the open list, and nothing else.
+   A recipe opened from the list lies over it, so it wins. */
 @media print {
-    html:has(.ui-list-panel[open]) { overflow: visible; }
-    body:has(.ui-list-panel[open]) { background: #fff; }
-    .ui:has(.ui-list-panel[open]) { min-height: 0; background: #fff; }
-    .ui:has(.ui-list-panel[open]) > :not(.ui-list-panel),
+    html:has(:is(.ui-list-panel, .ui-recipe-panel)[open]) { overflow: visible; }
+    body:has(:is(.ui-list-panel, .ui-recipe-panel)[open]) { background: #fff; }
+    .ui:has(:is(.ui-list-panel, .ui-recipe-panel)[open]) { min-height: 0; background: #fff; }
+    .ui:has(.ui-list-panel[open]):not(:has(.ui-recipe-panel[open])) > :not(.ui-list-panel),
+    .ui:has(.ui-recipe-panel[open]) > :not(.ui-recipe-panel),
+    .ui-recipe-panel[open] :is(.ui-close, .ui-panel-photo, .ui-actions, .ui-error, .ui-noprint),
     .ui-list-panel[open] .ui-close,
     .ui-list-panel[open] .ui-panel-foot,
     .ui-list-panel[open] .ui-panel-body > :not(.ui-panel-title, .ui-products),
     .ui-list-panel[open] .ui-products > :not(.ui-rows),
     .ui-list-panel[open] .ui-sources { display: none; }
-    .ui dialog.ui-list-panel[open] { display: block; position: absolute; inset: 0 0 auto; width: auto; max-width: none; height: auto; max-height: none; border-radius: 0; background: #fff; overflow: visible; box-shadow: none; animation: none; }
-    .ui-list-panel::backdrop { display: none; }
-    .ui-list-panel .ui-panel-box, .ui-list-panel .ui-panel-scroll, .ui-list-panel .ui-panel-body, .ui-list-panel .ui-products { display: block; overflow: visible; padding: 0; }
-    .ui .ui-list-panel * { color: #000 !important; }
-    .ui-list-panel .ui-panel-title { margin-bottom: 8pt; font-size: 24pt; }
-    .ui-list-panel li { break-inside: avoid; }
+    .ui dialog:is(.ui-list-panel, .ui-recipe-panel)[open] { display: block; position: absolute; inset: 0 0 auto; width: auto; max-width: none; height: auto; max-height: none; border-radius: 0; background: #fff; overflow: visible; box-shadow: none; animation: none; }
+    :is(.ui-list-panel, .ui-recipe-panel)::backdrop { display: none; }
+    :is(.ui-list-panel, .ui-recipe-panel) :is(.ui-panel-box, .ui-panel-scroll, .ui-panel-body, .ui-products) { display: block; overflow: visible; padding: 0; }
+    .ui :is(.ui-list-panel, .ui-recipe-panel) * { color: #000 !important; }
+    :is(.ui-list-panel, .ui-recipe-panel) .ui-panel-title { margin-bottom: 8pt; font-size: 24pt; }
+    :is(.ui-list-panel, .ui-recipe-panel) li { break-inside: avoid; }
+    .ui-recipe-panel h3,
     .ui-list-panel .ui-group { break-after: avoid; }
     .ui .ui-list-panel .ui-tick { margin: 0; min-height: 0; }
     .ui .ui-list-panel .ui-tick input { display: none; }
     .ui-list-panel .ui-tick::before { content: ""; width: 12pt; height: 12pt; flex: none; border: 1pt solid #000; font-size: 11pt; line-height: 12pt; text-align: center; }
     .ui-list-panel .ui-ticked .ui-tick::before { content: "\2713"; }
+    .ui-recipe-panel .ui-panel-title { padding-right: 0; }
+    .ui .ui-recipe-panel .ui-steps li::before { color: #000; }
+    .ui-recipe-panel[open] .ui-print-only { display: block; overflow-wrap: anywhere; margin-top: 16pt; }
 }
