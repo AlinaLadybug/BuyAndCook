@@ -15,4 +15,12 @@ async function signUp(page) {
   return account;
 }
 
-module.exports = { register, signUp };
+const isWebKit = (page) => page.context().browser().browserType().name() === 'webkit';
+
+// Safari does not focus a button on click. Where a test then looks at the focus, WebKit presses it by keyboard.
+const activate = (button) => isWebKit(button.page()) ? button.press('Enter') : button.click();
+
+// Safari's Tab passes links and buttons by; Option+Tab visits them.
+const tabKey = (page) => isWebKit(page) ? 'Alt+Tab' : 'Tab';
+
+module.exports = { register, signUp, activate, tabKey };

@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, activate } = require('./account');
 
 const card = (page, name) => page.getByTestId('recipe-card').filter({ hasText: name });
 const add = (page, name) => card(page, name).getByRole('button', { name: /^Додати: / }).click();
@@ -47,7 +47,7 @@ test('opens a recipe and closes it with Escape', async ({ page }) => {
   await register(page);
 
   const opener = card(page, 'Плов').getByRole('button', { name: 'Плов', exact: true });
-  await opener.click();
+  await activate(opener);
   const panel = page.getByRole('dialog', { name: 'Плов' });
   await expect(panel).toContainText('Інгредієнти');
   await expect(panel.getByRole('link', { name: 'Рецепт на Cookpad' })).toHaveAttribute('rel', 'noopener');

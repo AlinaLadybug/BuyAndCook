@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, activate } = require('./account');
 
 test.skip(process.env.SILPO_API_STUB !== 'true', 'The cart flow writes to a real cart; it only runs on the stub');
 
@@ -19,13 +19,13 @@ async function expectSeen(page, text) {
   await expect(page.getByRole('alert').filter({ hasText: text })).toHaveCount(1);
 }
 
-async function openSilpo(page) {
+async function openSilpo(page, waitUntil = 'load') {
   page.setDefaultTimeout(10000);
   await page.setViewportSize({ width: 360, height: 720 });
   await register(page);
   await page.getByTestId('recipe-card').filter({ hasText: 'Плов' }).getByRole('button', { name: 'Додати: Плов' }).click();
   await expect(page.getByTestId('plan-bar')).toBeVisible();
-  await page.goto('/silpo');
+  await page.goto('/silpo', { waitUntil });
   await page.getByRole('link', { name: 'Увійти в Сільпо' }).click();
 }
 
@@ -43,7 +43,7 @@ test('an address that is not found is said next to the search button', async ({ 
   await page.getByLabel('Адреса з номером будинку').fill('Київ, Тестова');
   const find = page.getByRole('button', { name: 'Знайти' });
   await find.evaluate((button) => button.scrollIntoView({ block: 'center' }));
-  await find.click();
+  await activate(find);
   await expectSeen(page, 'Адресу з таким номером будинку не знайдено.');
   await expect(find).toBeFocused();
 
@@ -77,7 +77,7 @@ test('a changed cart is said next to the add button', async ({ page }) => {
   await other.close();
 
   await add(page).evaluate((button) => button.scrollIntoView({ block: 'end' }));
-  await add(page).click();
+  await activate(add(page));
   await expectSeen(page, 'Кошик у Сільпо змінився, тому нічого не додано.');
   await expect(add(page)).toBeInViewport();
   await expect(add(page)).toBeFocused();
@@ -97,7 +97,7 @@ test('progress is shown next to the pressed button, which keeps the focus', asyn
       if (message && button) window.seen.push({ announced, focused: document.activeElement === button, text: message.textContent.trim(), gap: message.getBoundingClientRect().top - button.getBoundingClientRect().bottom, bottom: message.getBoundingClientRect().bottom });
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
-  await add(page).click();
+  await activate(add(page));
   await expect(page.getByTestId('silpo-result')).toContainText('Готово');
   const [first] = await page.evaluate(() => window.seen);
   expect(first.text).toBe('Додаю в кошик…');
@@ -218,7 +218,8 @@ test('the page works when its script does not load', async ({ page }) => {
 test('the page does not wait for a script that never arrives', async ({ page }) => {
   let stalled = 0;
   await page.route(SCRIPT, () => stalled++); // neither served nor refused
-  await openSilpo(page);
+  // Firefox and WebKit hold the load event while an import is pending.
+  await openSilpo(page, 'domcontentloaded');
   await page.getByLabel('Адреса з номером будинку').fill('Київ, Тестова');
   await page.getByRole('button', { name: 'Знайти' }).click();
   await expect(message(page)).toContainText('не знайдено');

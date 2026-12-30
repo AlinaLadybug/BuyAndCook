@@ -30,7 +30,7 @@ async function expectUiRules(page, width) {
 }
 
 for (const width of [360, 1440]) {
-  test(`moves a whole week at ${width}px`, async ({ page, request }) => {
+  test(`moves a whole week at ${width}px`, async ({ page, request, browserName }) => {
     test.setTimeout(120000);
     await page.setViewportSize({ width, height: 800 });
     const account = await register(page);
@@ -82,8 +82,10 @@ for (const width of [360, 1440]) {
     await date.fill('2027-03-07');
     await expect(dialog).toContainText('Це той самий тиждень.');
     await expect(save).toBeDisabled();
+    // Playwright's WebKit takes no typing in a date field.
     await date.focus();
-    await page.keyboard.type('04042027');
+    if (browserName === 'webkit') await date.fill('2027-04-04');
+    else await page.keyboard.type('04042027');
     await expect(dialog).toContainText(`Новий тиждень: 29 березня – 4 квітня${in2027}`);
     await expect(dialog).toContainText('Буде перенесено 4 страви.');
     await expect(dialog.getByRole('listitem')).toHaveCount(0);
