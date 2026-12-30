@@ -8,6 +8,23 @@ retryButton.addEventListener("click", retry);
 const resumeButton = document.getElementById("components-resume-button");
 resumeButton.addEventListener("click", resume);
 
+// Screen readers hear each state once: the countdown changes only the visible text.
+const announcement = document.getElementById("components-reconnect-announcement");
+let announced = "";
+new MutationObserver(announceState).observe(reconnectModal, { attributeFilter: ["class"] });
+
+function announceState() {
+    const message = [...reconnectModal.querySelectorAll("p:not([role])")].find(p => p.offsetParent);
+    const text = message ? message.dataset.announce ?? message.textContent.trim() : "";
+    if (text === announced) {
+        return;
+    }
+    announced = text;
+    // The dialog has only just appeared: a live region filled at once may be skipped.
+    setTimeout(() => announcement.textContent = text, 100);
+    [retryButton, resumeButton].find(button => button.offsetParent)?.focus();
+}
+
 function handleReconnectStateChanged(event) {
     if (event.detail.state === "show") {
         reconnectModal.showModal();

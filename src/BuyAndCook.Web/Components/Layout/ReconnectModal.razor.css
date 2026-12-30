@@ -1,13 +1,10 @@
-.components-reconnect-first-attempt-visible,
-.components-reconnect-repeated-attempt-visible,
-.components-reconnect-failed-visible,
-.components-pause-visible,
-.components-resume-failed-visible,
+.components-reconnect-container > p:not([role]),
+.components-reconnect-container > button,
 .components-rejoining-animation {
     display: none;
 }
 
-#components-reconnect-modal.components-reconnect-show .components-reconnect-first-attempt-visible,
+#components-reconnect-modal.components-reconnect-show:not(.components-reconnect-retrying) .components-reconnect-first-attempt-visible,
 #components-reconnect-modal.components-reconnect-show .components-rejoining-animation,
 #components-reconnect-modal.components-reconnect-paused .components-pause-visible,
 #components-reconnect-modal.components-reconnect-resume-failed .components-resume-failed-visible,
@@ -19,60 +16,34 @@
     display: block;
 }
 
-
 #components-reconnect-modal {
-    background-color: white;
-    width: 20rem;
-    margin: 20vh auto;
-    padding: 2rem;
+    width: min(400px, calc(100% - 32px));
+    margin: 20vh auto auto;
+    padding: 24px;
     border: 0;
-    border-radius: 0.5rem;
-    box-shadow: 0 3px 6px 2px rgba(0, 0, 0, 0.3);
-    opacity: 0;
-    transition: display 0.5s allow-discrete, overlay 0.5s allow-discrete;
-    animation: components-reconnect-modal-fadeOutOpacity 0.5s both;
-    &[open]
-
-{
-    animation: components-reconnect-modal-slideUp 1.5s cubic-bezier(.05, .89, .25, 1.02) 0.3s, components-reconnect-modal-fadeInOpacity 0.5s ease-in-out 0.3s;
-    animation-fill-mode: both;
+    border-radius: 24px;
+    background: var(--cream);
+    box-shadow: var(--shadow);
 }
 
+/* No hidden start state: with reduced motion the animation is off and the dialog must still be seen. */
+#components-reconnect-modal[open] {
+    animation: components-reconnect-modal-appear 0.2s ease-out 0.3s backwards;
+}
+
+/* The dialog itself takes the focus while there is no button: it is not a control, so no ring. */
+#components-reconnect-modal:focus-visible {
+    outline: none;
 }
 
 #components-reconnect-modal::backdrop {
-    background-color: rgba(0, 0, 0, 0.4);
-    animation: components-reconnect-modal-fadeInOpacity 0.5s ease-in-out;
-    opacity: 1;
+    background: rgba(14, 21, 14, .5);
 }
 
-@keyframes components-reconnect-modal-slideUp {
-    0% {
-        transform: translateY(30px) scale(0.95);
-    }
-
-    100% {
-        transform: translateY(0);
-    }
-}
-
-@keyframes components-reconnect-modal-fadeInOpacity {
-    0% {
+@keyframes components-reconnect-modal-appear {
+    from {
         opacity: 0;
-    }
-
-    100% {
-        opacity: 1;
-    }
-}
-
-@keyframes components-reconnect-modal-fadeOutOpacity {
-    0% {
-        opacity: 1;
-    }
-
-    100% {
-        opacity: 0;
+        transform: translateY(16px);
     }
 }
 
@@ -80,29 +51,23 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 1rem;
+    gap: 16px;
 }
 
 #components-reconnect-modal p {
     margin: 0;
     text-align: center;
+    text-wrap: balance;
 }
 
-#components-reconnect-modal button {
-    border: 0;
-    background-color: #6b9ed2;
-    color: white;
-    padding: 4px 24px;
-    border-radius: 4px;
+/* Heard, not seen; out of the flex flow, so it adds no gap. */
+#components-reconnect-modal p[role="status"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
 }
-
-    #components-reconnect-modal button:hover {
-        background-color: #3b6ea2;
-    }
-
-    #components-reconnect-modal button:active {
-        background-color: #6b9ed2;
-    }
 
 .components-rejoining-animation {
     position: relative;
@@ -112,7 +77,7 @@
 
     .components-rejoining-animation div {
         position: absolute;
-        border: 3px solid #0087ff;
+        border: 3px solid var(--forest);
         opacity: 1;
         border-radius: 50%;
         animation: components-rejoining-animation 1.5s cubic-bezier(0, 0.2, 0.8, 1) infinite;
@@ -153,5 +118,12 @@
         width: 80px;
         height: 80px;
         opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    /* Without motion the rings have no size: leave no empty space for them. */
+    #components-reconnect-modal .components-rejoining-animation {
+        display: none;
     }
 }
