@@ -65,7 +65,8 @@ public sealed class LoginPageTests : IDisposable
         Assert.Contains("httponly", cookie);
         Assert.Contains("samesite=lax", cookie);
         Assert.Contains("path=/login", cookie);
-        Assert.DoesNotContain("cook", cookie[..cookie.IndexOf(';')].Split('=')[1]);
+        // A dot never occurs in the encrypted value, so this cannot match by chance.
+        Assert.DoesNotContain("example.com", cookie[..cookie.IndexOf(';')].Split('=')[1]);
 
         var html = await client.GetStringAsync(failed.Headers.Location);
         Assert.Contains($"value=\"{Email}\"", Form(html, form));
