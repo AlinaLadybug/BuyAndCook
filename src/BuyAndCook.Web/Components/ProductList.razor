@@ -63,7 +63,7 @@
         <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="PrintAsync">Надрукувати</button>
     </div>
     @* The script fills these. The key replaces them once the text changes: the message was about the old one. *@
-    <div style="display: contents" data-copy-result @key="text">
+    <div data-copy-result @key="text">
         <p class="ui-muted" role="status"></p>
         <textarea class="ui-input ui-copy" readonly rows="8" aria-label="Список для копіювання" hidden></textarea>
     </div>

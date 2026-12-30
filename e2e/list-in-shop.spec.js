@@ -251,8 +251,12 @@ test('copies the open lines, or shows them when the browser refuses', async ({ p
   expect(flat).not.toContain('Овочі та фрукти');
   expect(flat.split('\n')).toHaveLength(open);
 
-  // A clipboard that refuses, on a fresh page.
   await reopen(page);
+  // Safari and Firefox allow copying only inside the click: the call is made before click() returns.
+  await page.evaluate(() => { navigator.clipboard.writeText = () => { window.asked = true; return Promise.resolve(); }; });
+  expect(await copy.evaluate((button) => { button.click(); return window.asked === true; })).toBe(true);
+
+  // A clipboard that refuses.
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); });
   await copy.click();
   const field = listPanel(page).getByRole('textbox', { name: 'Список для копіювання' });
@@ -277,6 +281,18 @@ test('prints the list and nothing else, over several pages when long', async ({ 
   await openList(page);
   await tick(page, 'Морква').click();
   await expect(tick(page, 'Морква')).toBeChecked();
+  // What copying says and shows is for the screen, not for paper.
+  for (const [refused, message] of [[false, 'Список скопійовано.'], [true, 'Браузер не дав скопіювати.']]) {
+    await page.evaluate((refuse) => {
+      navigator.clipboard.writeText = () => refuse ? Promise.reject(new Error('refused')) : Promise.resolve();
+    }, refused);
+    await view(page, 'Скопіювати').click();
+    await expect(page.getByText(message)).toBeVisible();
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.getByText(message)).toBeHidden();
+    await expect(page.locator('.ui-products textarea')).toBeHidden();
+    await page.emulateMedia({ media: 'screen' });
+  }
   await view(page, 'Надрукувати').click();
   await expect.poll(() => page.evaluate(() => window.printed)).toBe(1);
 

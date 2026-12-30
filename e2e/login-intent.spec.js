@@ -84,7 +84,7 @@ test('Back after removing the added dish does not add it again', async ({ page, 
 
   await page.goBack();
   // Playwright's Firefox adds a history entry on reload after a redirected POST, with or without this app.
-  if (browserName === 'firefox') await page.goBack();
+  if (browserName === 'firefox' && /\/\?recipe=/.test(page.url())) await page.goBack();
   await expect(page).toHaveURL(/\/login\?/);
   await expectPlan(page);
 });
