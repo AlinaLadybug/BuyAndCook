@@ -223,7 +223,7 @@ details.ui-sources { display: block; }
 .ui-sources summary { min-height: 44px; line-height: 44px; cursor: pointer; color: var(--muted); }
 .ui .ui-source { min-height: 44px; min-width: 44px; max-width: 100%; margin-right: 16px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-align: left; text-decoration: underline; text-underline-offset: 4px; }
 .ui div.ui-sources .ui-source { margin-right: 0; }
-.ui-rows li span:last-child { flex: none; max-width: 50%; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ui-rows li > span:last-child { flex: none; max-width: 50%; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ui .ui-steps { counter-reset: step; }
 .ui-steps li { counter-increment: step; position: relative; padding-left: 48px; font-size: 17px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 .ui-steps li + li { margin-top: 24px; }
@@ -240,6 +240,17 @@ details.ui-sources { display: block; }
 .ui-metro p { margin: 0; }
 .ui-queries { align-self: stretch; padding: 12px; border-radius: 8px; background: #fff; color: var(--muted); font-size: 14px; white-space: pre-line; }
 .ui-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.ui-products { align-self: stretch; display: flex; flex-direction: column; gap: 12px; }
+.ui-products p { margin: 0; }
+.ui .ui-rows li.ui-group { padding: 20px 0 0; border: 0; }
+.ui-products .ui-rows li > span:last-child { align-self: flex-start; }
+.ui .ui-group h4 { margin: 0; font-family: inherit; font-size: 18px; font-weight: 600; line-height: 1.25; }
+.ui-tick { display: flex; align-items: center; gap: 12px; min-width: 44px; min-height: 44px; margin: -10px 0 -6px; cursor: pointer; }
+.ui .ui-tick input { width: 24px; height: 24px; flex: none; margin: 0; accent-color: var(--forest); cursor: inherit; }
+.ui .ui-tick input:disabled { cursor: default; }
+.ui-tick + .ui-sources { padding-left: 36px; }
+.ui-ticked .ui-tick span, .ui .ui-rows li.ui-ticked > span:last-child { color: var(--muted); text-decoration: line-through; }
+.ui .ui-copy { font-family: inherit; align-self: stretch; min-height: 0; padding: 12px 16px; resize: vertical; }
 
 /* Help, and the footer that leads to it. The footer is inside main, so the fixed bars never cover it. */
 .ui-help { max-width: 720px; }
@@ -354,3 +365,27 @@ details.ui-sources { display: block; }
 .ui-auth-zone { margin-top: 24px; }
 .ui-label { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .ui .ui-input { min-width: 0; min-height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 16px; }
+
+/* "Надрукувати": with the list open, the paper gets its title, groups and lines, and nothing else. */
+@media print {
+    html:has(.ui-list-panel[open]) { overflow: visible; }
+    body:has(.ui-list-panel[open]) { background: #fff; }
+    .ui:has(.ui-list-panel[open]) { min-height: 0; background: #fff; }
+    .ui:has(.ui-list-panel[open]) > :not(.ui-list-panel),
+    .ui-list-panel[open] .ui-close,
+    .ui-list-panel[open] .ui-panel-foot,
+    .ui-list-panel[open] .ui-panel-body > :not(.ui-panel-title, .ui-products),
+    .ui-list-panel[open] .ui-products > :not(.ui-rows),
+    .ui-list-panel[open] .ui-sources { display: none; }
+    .ui dialog.ui-list-panel[open] { display: block; position: absolute; inset: 0 0 auto; width: auto; max-width: none; height: auto; max-height: none; border-radius: 0; background: #fff; overflow: visible; box-shadow: none; animation: none; }
+    .ui-list-panel::backdrop { display: none; }
+    .ui-list-panel .ui-panel-box, .ui-list-panel .ui-panel-scroll, .ui-list-panel .ui-panel-body, .ui-list-panel .ui-products { display: block; overflow: visible; padding: 0; }
+    .ui .ui-list-panel * { color: #000 !important; }
+    .ui-list-panel .ui-panel-title { margin-bottom: 8pt; font-size: 24pt; }
+    .ui-list-panel li { break-inside: avoid; }
+    .ui-list-panel .ui-group { break-after: avoid; }
+    .ui .ui-list-panel .ui-tick { margin: 0; min-height: 0; }
+    .ui .ui-list-panel .ui-tick input { display: none; }
+    .ui-list-panel .ui-tick::before { content: ""; width: 12pt; height: 12pt; flex: none; border: 1pt solid #000; font-size: 11pt; line-height: 12pt; text-align: center; }
+    .ui-list-panel .ui-ticked .ui-tick::before { content: "\2713"; }
+}

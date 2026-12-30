@@ -1,0 +1,252 @@
+@* The products of the shopping list: ticks, grouping, copying and printing. *@
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Application.Services
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Components.Pages
+@using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Services
+@inject UserStore UserData
+@inject IClipboardService ClipboardService
+@inject ILogger<ProductList> Logger
+
+<div class="ui-products">
+    <div class="ui-actions" role="group" aria-label="Вигляд списку">
+        @ViewButton("За групами", grouped: true)
+        @ViewButton("За порядком", grouped: false)
+    </div>
+    <p class="ui-muted" role="status">@(_ticks == null ? "" : $"Лишилося {Lines.Count(line => !IsTicked(line.Item))} з {Lines.Count}")</p>
+    @if (_readFailed)
+    {
+        <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено». Відкрий список ще раз.</div>
+    }
+    @if (_writeFailed)
+    {
+        <div class="ui-error" role="alert">Не вдалося зберегти позначку. Спробуй ще раз.</div>
+    }
+    @* One list in both views: the lines only move, so an open "Для N страв" stays open. *@
+    <ul class="ui-rows" data-testid="shopping-list">
+        @{
+            var number = 0; // names are not ids, and two lines can share one
+        }
+        @foreach (var group in Groups())
+        {
+            if (_grouped)
+            {
+                <li class="ui-group" role="presentation" @key="group.Name"><h4>@group.Name</h4></li>
+            }
+            foreach (var (item, dishes) in group.Lines)
+            {
+                var ticked = IsTicked(item);
+                var amount = $"ui-amount-{number++}";
+                <li class="@(ticked ? "ui-ticked" : null)" @key="ShoppingListGenerator.KeyOf(item)">
+                    <div class="ui-product">
+                        @* The click a label passes to its box does not say it was a double one; the press does. *@
+                        <label class="ui-tick" @onmousedown="MarkPress">
+                            @* preventDefault: the box changes only when the page says the store has the change. *@
+                            <input type="checkbox" aria-describedby="@amount" checked="@ticked" disabled="@(_ticks == null || _readFailed)"
+                                   @onclick="() => ToggleAsync(item)" @onclick:preventDefault="true" />
+                            <span>@item.Name</span>
+                        </label>
+                        @Sources(dishes)
+                    </div>
+                    <span id="@amount">@Home.Amount(item)</span>
+                </li>
+            }
+        }
+    </ul>
+    <div class="ui-actions">
+        <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="CopyAsync">Скопіювати</button>
+        <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="PrintAsync">Надрукувати</button>
+    </div>
+    @{
+        // Only while it still says what the list says.
+        var current = _copied != null && _copied == OpenLines();
+    }
+    <p class="ui-muted" role="status">@(!current ? "" : _copied!.Length == 0 ? "Усе вже куплено, копіювати нічого." : _refused ? "Браузер не дав скопіювати. Текст уже виділено: скопіюй його сам." : "Список скопійовано.")</p>
+    @if (current && _refused)
+    {
+        <textarea class="ui-input ui-copy" readonly rows="8" aria-label="Список для копіювання" @ref="_copyField" value="@_copied"></textarea>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string UserId { get; set; } = default!;
+    [Parameter, EditorRequired] public List<(Ingredient Item, List<Recipe> Recipes)> Lines { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<List<Recipe>, RenderFragment> Sources { get; set; } = default!;
+    [Parameter] public IJSObjectReference? Module { get; set; } // Home.razor.js
+
+    private Dictionary<(string Product, string Unit), double>? _ticks; // null: not read yet
+    private bool _readFailed;
+    private bool _writeFailed;
+    private int _reads;
+    private readonly HashSet<(string Product, string Unit)> _writing = new();
+    private readonly HashSet<(string Product, string Unit)> _written = new(); // stored since the last read began
+    private bool _double; // the last press was the second of a double click
+    private bool _grouped = true;
+    private bool _viewRead;
+    private string? _copied;
+    private bool _refused;
+    private bool _select; // the field with the text has just appeared
+    private ElementReference _copyField;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Set before the await: this runs again while the reading is under way.
+        if (!_viewRead && Module != null)
+        {
+            _viewRead = true;
+            try
+            {
+                _grouped = await Module.InvokeAsync<string?>("readListView") != "order";
+                StateHasChanged();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The page was left meanwhile.
+            }
+        }
+
+        if (_select)
+        {
+            _select = false;
+            await Module!.InvokeVoidAsync("select", _copyField);
+        }
+
+        if (firstRender)
+        {
+            await ReadTicksAsync();
+        }
+    }
+
+    /// <summary>Read again whenever the list is opened: they may have changed on another device.</summary>
+    public async Task ReadTicksAsync()
+    {
+        var read = ++_reads;
+        _written.Clear();
+        try
+        {
+            var stored = new Dictionary<(string Product, string Unit), double>(await UserData.GetTicksAsync(UserId));
+            if (read != _reads)
+            {
+                return;
+            }
+
+            // A change stored while this was being read is newer than what was read.
+            foreach (var key in _written)
+            {
+                if (_ticks!.TryGetValue(key, out var quantity))
+                {
+                    stored[key] = quantity;
+                }
+                else
+                {
+                    stored.Remove(key);
+                }
+            }
+
+            _ticks = stored;
+            _readFailed = false;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "List ticks loading failed");
+            _readFailed |= read == _reads;
+        }
+
+        StateHasChanged();
+    }
+
+    // The main button only: a double right click must not swallow the next Space.
+    private void MarkPress(MouseEventArgs press)
+    {
+        if (press.Button == 0)
+        {
+            _double = press.Detail > 1;
+        }
+    }
+
+    private async Task ToggleAsync(Ingredient item)
+    {
+        var key = ShoppingListGenerator.KeyOf(item);
+        // The second click of a double click must not undo the first.
+        var second = _double;
+        _double = false;
+        if (second || _ticks == null || !_writing.Add(key))
+        {
+            return;
+        }
+
+        var tick = !IsTicked(item);
+        _writeFailed = false;
+        try
+        {
+            if (tick)
+            {
+                await UserData.SetTickAsync(UserId, item);
+                _ticks[key] = ShoppingListGenerator.BaseQuantityOf(item);
+            }
+            else
+            {
+                await UserData.RemoveTickAsync(UserId, key);
+                _ticks.Remove(key);
+            }
+
+            _written.Add(key);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "List tick change failed");
+            _writeFailed = true;
+            await ReadTicksAsync();
+        }
+
+        _writing.Remove(key);
+    }
+
+    private bool IsTicked(Ingredient item) => _ticks != null && UserStore.IsTicked(_ticks, item);
+
+    // In the order of the list, one group without a name.
+    private IReadOnlyList<ShoppingGroup> Groups() =>
+        _grouped ? ShoppingGroups.Group(Lines) : new[] { new ShoppingGroup("", Lines) };
+
+    private string OpenLines() => string.Join("\n\n", Groups()
+        .Select(group => (group.Name, Lines: group.Lines.Where(line => !IsTicked(line.Item)).ToList()))
+        .Where(group => group.Lines.Count > 0)
+        .Select(group => string.Join("\n", group.Lines
+            .Select(line => Home.Amount(line.Item) is { Length: > 0 } amount ? $"{line.Item.Name}: {amount}" : line.Item.Name)
+            .Prepend(group.Name)
+            .Where(text => text.Length > 0))));
+
+    private async Task CopyAsync()
+    {
+        var text = OpenLines();
+        _copied = null;
+        _refused = false;
+        if (text.Length > 0)
+        {
+            try
+            {
+                await ClipboardService.SetTextAsync(text);
+            }
+            catch (JSException)
+            {
+                _refused = true;
+                _select = true;
+            }
+        }
+
+        _copied = text;
+    }
+
+    private async Task PrintAsync() => await Module!.InvokeVoidAsync("printPage");
+
+    private async Task ShowAsync(bool grouped)
+    {
+        _grouped = grouped;
+        await Module!.InvokeVoidAsync("saveListView", grouped ? "groups" : "order");
+    }
+
+    private RenderFragment ViewButton(string name, bool grouped) => @<button type="button"
+        class="ui-btn ui-btn-small @(_grouped == grouped ? "ui-btn-forest" : "ui-btn-outline")"
+        aria-pressed="@(_grouped == grouped ? "true" : "false")" @onclick="() => ShowAsync(grouped)">@name</button>;
+}

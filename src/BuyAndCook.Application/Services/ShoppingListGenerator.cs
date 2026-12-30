@@ -21,18 +21,32 @@ namespace BuyAndCook.Application.Services
         public List<Ingredient> GenerateShoppingList(IEnumerable<Recipe> recipes) =>
             GenerateWithSources(recipes).Select(line => line.Item).ToList();
 
+        /// <summary>
+        /// What stays the same about a line while the list changes: the product and the unit it is summed in.
+        /// A line shown in кг has the same key as the same line shown in г.
+        /// </summary>
+        public static (string Product, string Unit) KeyOf(Ingredient line) =>
+            (Normalize((line.Name ?? string.Empty).Trim()), Normalize(BaseUnitOf(line).Unit));
+
+        /// <summary>The amount of a line in the unit of its key; 0 when unknown.</summary>
+        public static double BaseQuantityOf(Ingredient line) =>
+            (double)((decimal)line.Quantity * BaseUnitOf(line).Factor);
+
+        private static (string Unit, decimal Factor) BaseUnitOf(Ingredient line) =>
+            BaseUnit((line.Unit ?? string.Empty).Trim(), line.Quantity > 0);
+
         /// <summary>The shopping list, each line with the recipes it is for. The recipes are not changed.</summary>
         public List<(Ingredient Item, List<Recipe> Recipes)> GenerateWithSources(IEnumerable<Recipe> recipes)
         {
-            var lines = new Dictionary<(string Name, string Unit), Line>();
+            var lines = new Dictionary<(string Product, string Unit), Line>();
 
             foreach (var recipe in recipes)
             {
                 foreach (var ingredient in recipe.Ingredients)
                 {
                     var name = (ingredient.Name ?? string.Empty).Trim();
-                    var (unit, factor) = BaseUnit((ingredient.Unit ?? string.Empty).Trim(), ingredient.Quantity > 0);
-                    var key = (Normalize(name), Normalize(unit));
+                    var (unit, factor) = BaseUnitOf(ingredient);
+                    var key = KeyOf(ingredient);
                     if (!lines.TryGetValue(key, out var line))
                     {
                         lines[key] = line = new Line(name, unit);
@@ -45,12 +59,12 @@ namespace BuyAndCook.Application.Services
             }
 
             // An unknown amount (0) is covered by a known amount of the same ingredient.
-            var known = lines.Where(line => line.Value.Quantity > 0).ToLookup(line => line.Key.Name, line => line.Value);
+            var known = lines.Where(line => line.Value.Quantity > 0).ToLookup(line => line.Key.Product, line => line.Value);
             foreach (var (key, line) in lines)
             {
                 if (line.Quantity <= 0)
                 {
-                    foreach (var covering in known[key.Name])
+                    foreach (var covering in known[key.Product])
                     {
                         covering.Recipes.UnionWith(line.Recipes);
                     }
@@ -58,7 +72,7 @@ namespace BuyAndCook.Application.Services
             }
 
             return lines
-                .Where(line => line.Value.Quantity > 0 || !known.Contains(line.Key.Name))
+                .Where(line => line.Value.Quantity > 0 || !known.Contains(line.Key.Product))
                 .Select(line => (line.Value.ToIngredient(), line.Value.Recipes.ToList()))
                 .ToList();
         }

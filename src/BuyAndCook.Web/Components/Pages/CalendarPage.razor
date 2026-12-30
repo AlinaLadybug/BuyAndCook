@@ -580,6 +580,7 @@
             await FocusAddAsync(entry);
             // Whether the day is still listed: another device may have changed it, so it is not guessed.
             await ReloadWeekAsync();
+            await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
         }
     }
 
@@ -615,6 +616,7 @@
             {
                 await UserData.RemoveListDayAsync(_userId, day);
                 _listDays.Remove(day);
+                await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
             }
             else
             {
@@ -884,6 +886,7 @@
             // Shown even if the week cannot be read again.
             _entries?.RemoveAll(other => SameDish(other, dish));
             await ReloadWeekAsync();
+            await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
             if (opening != _opening)
             {
                 return;

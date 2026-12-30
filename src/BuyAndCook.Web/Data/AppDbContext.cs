@@ -40,6 +40,15 @@ public sealed class ListDay
     public required DateOnly Date { get; set; }
 }
 
+/// <summary>A ticked line of the shopping list, with the amount it had then.</summary>
+public sealed class ListTick
+{
+    public required string UserId { get; set; }
+    public required string Product { get; set; }
+    public required string Unit { get; set; }
+    public required double Quantity { get; set; }
+}
+
 public sealed class SearchWord
 {
     public required string UserId { get; set; }
@@ -60,6 +69,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
     public DbSet<SavedRecipe> SavedRecipes => Set<SavedRecipe>();
     public DbSet<CalendarEntry> CalendarEntries => Set<CalendarEntry>();
     public DbSet<ListDay> ListDays => Set<ListDay>();
+    public DbSet<ListTick> ListTicks => Set<ListTick>();
     public DbSet<SearchWord> SearchWords => Set<SearchWord>();
     public DbSet<SilpoSecret> SilpoSecrets => Set<SilpoSecret>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
@@ -88,6 +98,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
         {
             day.HasKey(x => new { x.UserId, x.Date });
             day.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+        builder.Entity<ListTick>(tick =>
+        {
+            tick.HasKey(x => new { x.UserId, x.Product, x.Unit });
+            tick.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
         });
         builder.Entity<SearchWord>(word =>
         {

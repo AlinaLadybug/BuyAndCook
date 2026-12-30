@@ -46,7 +46,7 @@ Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` 
 List days: the calendar days whose dishes are on the shopping list, `yyyy-MM-dd`, ordered. The shopping list is every planned recipe once plus every calendar entry of every listed day, each occurrence counted; servings do not scale amounts. Dishes are not copied: a later change of the day changes the list. PUT and DELETE are idempotent; a day whose last dish is removed leaves the list; past days stay until removed.
 
 Errors: 400 `{errors:{Code:[..]}}` on registration, the calendar and list days (the same body with 409 `EmptyDay` and `Occupied`), 401, 429 on rate limit. `/api` never returns HTML.
-Client: on 401 refresh once and retry, then show login. Ticked items stay on the device.
+Client: on 401 refresh once and retry, then show login. The app keeps ticked items on the device; the website keeps its own per account, there is no API for them.
 
 ## Web pages
 `/saved` (saved recipes, signed in only) and `/silpo` use the same accounts (Blazor login page). The bearer token never goes into a URL; disconnecting Silpo does not sign the user out.
