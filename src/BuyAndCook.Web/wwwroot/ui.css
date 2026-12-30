@@ -252,6 +252,8 @@ details.ui-sources { display: block; }
 .ui-metro p { margin: 0; }
 .ui-queries { align-self: stretch; padding: 12px; border-radius: 8px; background: #fff; color: var(--muted); font-size: 14px; white-space: pre-line; }
 .ui-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.ui-portions { align-items: center; }
+.ui-rows li small { display: block; font-size: 14px; }
 .ui-products { align-self: stretch; display: flex; flex-direction: column; gap: 12px; }
 .ui-products p { margin: 0; }
 .ui .ui-rows li.ui-group { padding: 20px 0 0; border: 0; }

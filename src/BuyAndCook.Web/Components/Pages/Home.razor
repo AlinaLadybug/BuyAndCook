@@ -277,6 +277,10 @@
                         {
                             <p class="ui-muted">Автор: @active.Author</p>
                         }
+                        @if (active.TotalMinutes is > 0)
+                        {
+                            <p class="ui-muted">@Duration(active.TotalMinutes.Value)</p>
+                        }
                         <div class="ui-actions">
                             <button type="button" class="ui-btn @(IsSelected(active) ? "ui-btn-outline" : "ui-btn-lime")" @onclick="() => ToggleRecipeAsync(active.Id)">
                                 @(IsSelected(active) ? "Прибрати з плану" : "Додати в план")
@@ -315,10 +319,50 @@
                         }
                         else
                         {
+                            var written = active.Servings is > 0 ? active.Servings.Value : 0; // 0: unknown
+                            var chosen = _servings ?? written;
+                            var changed = chosen != written;
+                            if (written > 0)
+                            {
+                                var most = Math.Max(20, written);
+                                @* A new status region for each recipe: opening one announces nothing. *@
+                                <div class="ui-actions ui-portions" @key="@($"portions-{active.Id}")">
+                                    <div class="ui-stepper" role="group" aria-label="Порції">
+                                        <button type="button" class="ui-icon-btn" @ref="_fewer" aria-label="Менше порцій" aria-disabled="@(chosen <= 1 ? "true" : null)"
+                                                @onclick="() => _servings = Math.Max(1, (_servings ?? written) - 1)">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
+                                        </button>
+                                        <span role="status">@Plural(chosen, "порція", "порції", "порцій")</span>
+                                        <button type="button" class="ui-icon-btn" aria-label="Більше порцій" aria-disabled="@(chosen >= most ? "true" : null)"
+                                                @onclick="() => _servings = Math.Min(most, (_servings ?? written) + 1)">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
+                                        </button>
+                                    </div>
+                                    @if (changed)
+                                    {
+                                        <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="AsWrittenAsync">Як у рецепті (@written)</button>
+                                    }
+                                </div>
+                                if (changed)
+                                {
+                                    <p class="ui-muted ui-noprint">У плані, календарі та списку покупок кількість лишається як у рецепті.</p>
+                                }
+                                <p class="ui-print-only">Порції: @chosen</p>
+                            }
                             <ul class="ui-rows">
                                 @foreach (var ingredient in active.Ingredients)
                                 {
-                                    <li><span>@ingredient.Name</span><span>@Amount(ingredient)</span></li>
+                                    var (mark, item) = ServingsScale.Scale(ingredient, written, chosen);
+                                    <li>
+                                        <span>@ingredient.Name</span>
+                                        <span>
+                                            @(mark + Amount(item))
+                                            @if (changed && ingredient.Quantity <= 0)
+                                            {
+                                                <small>без перерахунку</small>
+                                            }
+                                        </span>
+                                    </li>
                                 }
                             </ul>
                         }
@@ -519,6 +563,8 @@
     private int _shown = PageSize;
     private bool _heroWasShown = true;
     private int _opening; // counts the recipes opened in the panel
+    private int? _servings; // chosen in the panel; null: as the recipe is written
+    private ElementReference _fewer;
     private readonly HashSet<string> _selectedIds = new();
     private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
     private List<Recipe> _toBuy = new(); // with repetitions
@@ -931,12 +977,27 @@
     {
         _opening++;
         _activeRecipe = recipe;
+        _servings = null;
         _recipeId = recipe.Id;
         // The content must be on the page before the dialog opens and takes the focus.
         StateHasChanged();
         await _module!.InvokeVoidAsync("open", _recipeDialog);
         await WriteAddressAsync();
     }
+
+    private async Task AsWrittenAsync()
+    {
+        _servings = null;
+        // The pressed button goes away.
+        await _fewer.FocusAsync();
+    }
+
+    private static string Duration(int minutes) => (minutes / 60, minutes % 60) switch
+    {
+        (0, var rest) => $"{rest} хв",
+        (var hours, 0) => $"{hours} год",
+        var (hours, rest) => $"{hours} год {rest} хв"
+    };
 
     // This recipe alone: nothing of the search or the list that the address may hold.
     private string RecipeLink(string id) => NavigationManager.ToAbsoluteUri($"/?recipe={Uri.EscapeDataString(id)}").AbsoluteUri;
@@ -1171,7 +1232,7 @@
     </text>;
 
     // 0 means the amount is unknown: show only the unit.
-    internal static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
+    public static string Amount(Ingredient ingredient) => ingredient.Quantity <= 0
         ? ingredient.Unit
         : $"{ingredient.Quantity.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
 
