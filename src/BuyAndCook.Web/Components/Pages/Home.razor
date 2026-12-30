@@ -43,6 +43,7 @@
                     <span class="ui-count">@_selectedIds.Count</span>
                 }
             </button>
+            <a class="ui-navlink" href="/saved" target="@SavedTarget">Збережені</a>
         </nav>
         <span class="ui-wordmark">BuyAndCook</span>
         @if (_userId == null)
@@ -125,6 +126,10 @@
             }
             else
             {
+                @if (SavedUnknown)
+                {
+                    <p class="ui-error" role="alert">@SavedLoadError</p>
+                }
                 <div class="ui-tabs" role="group" aria-label="Категорії">
                     @foreach (var category in _categories)
                     {
@@ -174,6 +179,10 @@
                                         <span class="ui-card-name">@recipe.Name</span>
                                     </button>
                                 </h3>
+                                <button type="button" class="ui-icon-btn ui-save" aria-pressed="@SavedPressed(recipe)" aria-label="@SaveLabel(recipe)"
+                                        disabled="@(!_isInteractive || SavedUnknown)" @onclick="() => ToggleSavedAsync(recipe.Id)">
+                                    <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+                                </button>
                                 <p class="ui-muted">@Plural(recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</p>
                                 <button type="button" class="ui-btn ui-toggle @(selected ? "ui-btn-forest" : "ui-btn-outline")"
                                         aria-pressed="@(selected ? "true" : "false")"
@@ -234,6 +243,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
             Список
         </button>
+        <a href="/saved" target="@SavedTarget">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+            Збережені
+        </a>
     </nav>
 
     <dialog class="ui-panel" @ref="_recipeDialog" aria-labelledby="ui-recipe-title" @onclose="OnRecipeClosedAsync">
@@ -252,9 +265,20 @@
                         {
                             <p class="ui-muted">Автор: @active.Author</p>
                         }
-                        <button type="button" class="ui-btn @(IsSelected(active) ? "ui-btn-outline" : "ui-btn-lime")" @onclick="() => ToggleRecipeAsync(active.Id)">
-                            @(IsSelected(active) ? "Прибрати з плану" : "Додати в план")
-                        </button>
+                        <div class="ui-actions">
+                            <button type="button" class="ui-btn @(IsSelected(active) ? "ui-btn-outline" : "ui-btn-lime")" @onclick="() => ToggleRecipeAsync(active.Id)">
+                                @(IsSelected(active) ? "Прибрати з плану" : "Додати в план")
+                            </button>
+                            <button type="button" class="ui-btn ui-btn-outline" aria-pressed="@SavedPressed(active)" aria-label="@SaveLabel(active)"
+                                    disabled="@SavedUnknown" @onclick="() => ToggleSavedAsync(active.Id)">
+                                <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+                                @(IsSaved(active) ? "Збережено" : "Зберегти")
+                            </button>
+                        </div>
+                        @if (SavedUnknown)
+                        {
+                            <div class="ui-error" role="alert">@SavedLoadError</div>
+                        }
                         @if (_mealPlanError.Length > 0)
                         {
                             <div class="ui-error" role="alert">@_mealPlanError</div>
@@ -412,6 +436,7 @@
 @code {
     private const int PageSize = 24;
     private const string ListLoginUrl = "/login?returnUrl=%2F";
+    private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
 
     private sealed record Category(string Name, Func<Recipe, bool> Matches);
 
@@ -439,6 +464,9 @@
     private bool _heroWasShown = true;
     private int _opening; // counts the recipes opened in the panel
     private readonly HashSet<string> _selectedIds = new();
+    private HashSet<string>? _savedIds; // null: a guest, or not loaded
+    private readonly HashSet<string> _saving = new();
+    private bool _openList; // the "list" parameter of the address
     private List<Ingredient> _shoppingList = new();
     private GroceryExport? _metroExport;
     private string _metroQueries = string.Empty;
@@ -457,6 +485,9 @@
     private ElementReference _finder;
 
     private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory;
+    private bool SavedUnknown => _userId != null && _savedIds == null;
+    // A guest needs a real page load, so that the server sends them to sign in.
+    private string? SavedTarget => _userId == null ? "_top" : null;
 
     protected override async Task OnInitializedAsync()
     {
@@ -490,6 +521,7 @@
         var parameters = QueryHelpers.ParseQuery(new Uri(uri).Query);
         _query = parameters.TryGetValue("q", out var q) ? q.ToString() : string.Empty;
         _recipeId = parameters.TryGetValue("recipe", out var recipe) ? recipe.ToString() : null;
+        _openList = parameters.ContainsKey("list");
     }
 
     // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
@@ -522,7 +554,8 @@
         var url = NavigationManager.GetUriWithQueryParameters(new Dictionary<string, object?>
         {
             ["q"] = string.IsNullOrWhiteSpace(_query) ? null : _query,
-            ["recipe"] = _recipeId
+            ["recipe"] = _recipeId,
+            ["list"] = null
         });
         try
         {
@@ -572,6 +605,15 @@
                 Logger.LogError(ex, "Meal plan loading failed");
                 _mealPlanError = "Не вдалося завантажити план.";
             }
+
+            try
+            {
+                _savedIds = (await UserData.GetSavedAsync(_userId)).ToHashSet();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Saved recipes loading failed");
+            }
         }
 
         _categories = CategoryTable.Where(category => recipes.Any(category.Matches)).ToList();
@@ -588,6 +630,13 @@
         if (_module == null || _recipes == null)
         {
             return;
+        }
+
+        if (_openList && _userId != null)
+        {
+            _openList = false;
+            await _module.InvokeVoidAsync("open", _listDialog);
+            await WriteAddressAsync();
         }
 
         if (_recipes.Find(recipe => recipe.Id == _recipeId) is { } found)
@@ -687,6 +736,13 @@
 
     private void ResetShown() => _shown = PageSize;
 
+    private bool IsSaved(Recipe recipe) => _savedIds?.Contains(recipe.Id) == true;
+
+    // No aria-pressed at all while the state is unknown.
+    private string? SavedPressed(Recipe recipe) => SavedUnknown ? null : IsSaved(recipe) ? "true" : "false";
+
+    private string SaveLabel(Recipe recipe) => IsSaved(recipe) ? $"Прибрати зі збережених: {recipe.Name}" : $"Зберегти: {recipe.Name}";
+
     private Task ClearQuery()
     {
         _query = string.Empty;
@@ -711,7 +767,7 @@
     }
 
     // The login page with the way back: built from the state, as NavigationManager.Uri misses replaceState.
-    private string LoginUrl(string? recipeId = null, bool add = false)
+    private string LoginUrl(string? recipeId = null, bool add = false, bool save = false)
     {
         var back = QueryHelpers.AddQueryString("/", new Dictionary<string, string?>
         {
@@ -721,7 +777,8 @@
         return QueryHelpers.AddQueryString("/login", new Dictionary<string, string?>
         {
             ["returnUrl"] = back,
-            ["add"] = add ? recipeId : null
+            ["add"] = add ? recipeId : null,
+            ["save"] = save ? recipeId : null
         });
     }
 
@@ -766,6 +823,54 @@
             _mealPlanError = "Не вдалося зберегти план. Спробуй ще раз.";
             Console.WriteLine($"Meal plan save failed: {ex.Message}");
         }
+    }
+
+    // The shown state changes only after the store has accepted the change.
+    private async Task ToggleSavedAsync(string id)
+    {
+        if (_userId == null)
+        {
+            NavigationManager.NavigateTo(LoginUrl(id, save: true), forceLoad: true);
+            return;
+        }
+
+        // Not disabled meanwhile: a disabled button loses the keyboard focus.
+        if (_savedIds == null || !_saving.Add(id))
+        {
+            return;
+        }
+
+        var save = !_savedIds.Contains(id);
+        _mealPlanError = string.Empty;
+        try
+        {
+            if (save)
+            {
+                await UserData.SaveRecipeAsync(_userId, id);
+                _savedIds.Add(id);
+            }
+            else
+            {
+                await UserData.RemoveSavedAsync(_userId, id);
+                _savedIds.Remove(id);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Saved recipe change failed");
+            _mealPlanError = save ? "Не вдалося зберегти рецепт." : "Не вдалося прибрати рецепт зі збережених.";
+            try
+            {
+                _savedIds = (await UserData.GetSavedAsync(_userId)).ToHashSet();
+            }
+            catch (Exception reload)
+            {
+                // The page keeps what it showed before the change.
+                Logger.LogError(reload, "Saved recipes loading failed");
+            }
+        }
+
+        _saving.Remove(id);
     }
 
     private void GenerateShoppingList()

@@ -21,6 +21,94 @@ async function expectUiRules(page) {
   }
 }
 
+const saveButton = (page, recipe) => page.getByTestId('recipe-card').getByRole('button', { name: `Зберегти: ${recipe.name}`, exact: true });
+const savedButton = (page, recipe) => page.getByTestId('recipe-card').getByRole('button', { name: `Прибрати зі збережених: ${recipe.name}`, exact: true });
+const openPanel = async (page, recipe) => {
+  await page.getByTestId('recipe-card').getByRole('button', { name: recipe.name, exact: true }).click();
+  const panel = page.getByRole('dialog', { name: recipe.name });
+  await expect(panel).toBeVisible();
+  return panel;
+};
+const savedLink = (page) => page.getByRole('link', { name: 'Збережені', exact: true }).filter({ visible: true });
+const tabTops = (page) => page.locator('.ui-tabbar > *').evaluateAll((items) => items.map((el) => el.getBoundingClientRect().top));
+
+// Starts in the open panel of the saved "second", and leaves it the only saved recipe.
+async function saveFromTheCatalogue(page) {
+  const rows = page.getByRole('main').getByRole('listitem');
+
+  await page.getByRole('dialog').getByRole('button', { name: `Прибрати зі збережених: ${second.name}` }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: `Зберегти: ${second.name}` })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await expect(saveButton(page, first)).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('button button')).toHaveCount(0);
+  await saveButton(page, first).click();
+  await expect(savedButton(page, first)).toHaveAttribute('aria-pressed', 'true');
+  await expect(savedButton(page, first).locator('svg')).not.toHaveCSS('fill', 'none');
+
+  let panel = await openPanel(page, second);
+  const inPanel = panel.getByRole('button', { name: `Зберегти: ${second.name}`, exact: true });
+  await expect(inPanel).toHaveText('Зберегти');
+  await inPanel.click();
+  const pressed = panel.getByRole('button', { name: `Прибрати зі збережених: ${second.name}`, exact: true });
+  await expect(pressed).toHaveText('Збережено');
+  await expect(pressed).toHaveAttribute('aria-pressed', 'true');
+
+  await page.reload();
+  await ready(page);
+  panel = page.getByRole('dialog', { name: second.name });
+  await expect(panel.getByRole('button', { name: `Прибрати зі збережених: ${second.name}` })).toHaveText('Збережено');
+  await page.keyboard.press('Escape');
+  await expect(savedButton(page, first)).toBeVisible();
+  await expect(savedButton(page, second)).toBeVisible();
+
+  await expectUiRules(page);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(page.locator('.ui-tabbar > *')).toHaveText(['Рецепти', 'Список', 'Збережені']);
+  expect(new Set(await tabTops(page)).size).toBe(1);
+
+  await savedLink(page).click();
+  await expect(page).toHaveURL((url) => url.pathname === '/saved');
+  await ready(page);
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator('.ui-tabbar > *')).toHaveText(['Рецепти', 'Список', 'Збережені']);
+  await expectUiRules(page);
+
+  // "Список" opens the list of the catalogue, and the address forgets it.
+  await page.getByRole('link', { name: 'Список', exact: true }).filter({ visible: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Список покупок' })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === '/' && url.search === '');
+  await page.keyboard.press('Escape');
+
+  // Keyboard: the focus stays on the button.
+  await savedButton(page, first).focus();
+  await page.keyboard.press('Enter');
+  await expect(saveButton(page, first)).toHaveAttribute('aria-pressed', 'false');
+  await expect(saveButton(page, first)).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(savedButton(page, first)).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(saveButton(page, first)).toBeFocused();
+
+  await savedLink(page).click();
+  await ready(page);
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(second.name);
+
+  await rows.getByRole('link', { name: second.name }).click();
+  panel = page.getByRole('dialog', { name: second.name });
+  await panel.getByRole('button', { name: `Прибрати зі збережених: ${second.name}` }).click();
+  await expect(panel.getByRole('button', { name: `Зберегти: ${second.name}` })).toHaveText('Зберегти');
+  await page.keyboard.press('Escape');
+  await savedLink(page).click();
+  await expect(page.getByText('Тут поки порожньо.')).toBeVisible();
+
+  await page.goto('/');
+  await ready(page);
+  await saveButton(page, second).click();
+  await expect(savedButton(page, second)).toBeVisible();
+}
+
 // One account for the whole story: sign-in attempts are limited per minute.
 test('a guest signs in and manages the saved recipes', async ({ page, request }) => {
   const email = `e2e-saved-${Date.now()}@example.com`;
@@ -71,13 +159,50 @@ test('a guest signs in and manages the saved recipes', async ({ page, request })
   await rows.getByRole('link', { name: second.name }).click();
   await expect(page.getByRole('dialog', { name: second.name })).toBeVisible();
 
+  await saveFromTheCatalogue(page);
+
   // A save that the database refuses: the account is gone while the page is still open.
   await page.goto('/saved');
   await ready(page);
   await rows.getByRole('button', { name: `Прибрати: ${second.name}` }).click();
   await expect(rows).toContainText('Прибрано');
+  const catalogue = await page.context().newPage();
+  await catalogue.goto('/');
+  await ready(catalogue);
   expect((await request.delete('/api/account', { headers })).status()).toBe(204);
   await rows.getByRole('button', { name: `Повернути: ${second.name}` }).click();
   await expect(page.getByRole('alert')).toHaveText('Не вдалося повернути рецепт.');
   await expect(rows).toContainText('Прибрано');
+
+  await saveButton(catalogue, first).click();
+  await expect(catalogue.getByRole('alert')).toHaveText('Не вдалося зберегти рецепт.');
+  await expect(saveButton(catalogue, first)).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('a guest who saves is sent to sign in with the recipe to save', async ({ page }) => {
+  const expectLogin = async () => {
+    await expect(page).toHaveURL(/\/login\?/);
+    const params = new URL(page.url()).searchParams;
+    expect(params.get('returnUrl')).toBe(`/?recipe=${first.id}`);
+    expect(params.get('save')).toBe(first.id);
+    expect(params.has('add')).toBe(false);
+  };
+
+  await page.goto('/');
+  await ready(page);
+  await expectUiRules(page);
+  await saveButton(page, first).focus();
+  await page.keyboard.press('Enter');
+  await expectLogin();
+
+  await page.goto('/');
+  await ready(page);
+  const panel = await openPanel(page, first);
+  await panel.getByRole('button', { name: `Зберегти: ${first.name}`, exact: true }).click();
+  await expectLogin();
+
+  await page.goto('/');
+  await ready(page);
+  await savedLink(page).click();
+  await expect(page).toHaveURL(/\/login\?ReturnUrl=%2Fsaved$/);
 });

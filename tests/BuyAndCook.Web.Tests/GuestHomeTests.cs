@@ -121,6 +121,34 @@ public sealed class GuestHomeTests : IDisposable
         Assert.DoesNotContain("Тут поки порожньо", html);
     }
 
+    [Fact]
+    public async Task A_failure_to_load_the_saved_ids_is_said_and_keeps_the_recipes()
+    {
+        var client = _app.CreateClient();
+        var form = await client.GetStringAsync("/login");
+        await client.PostAsync("/account/register", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["email"] = "a@example.com",
+            ["password"] = "Test-password-1",
+            ["returnUrl"] = "/",
+            ["__RequestVerificationToken"] = Regex.Match(form, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value
+        }));
+        await using (var connection = new SqliteConnection($"Data Source={_path}"))
+        {
+            await connection.OpenAsync();
+            var drop = connection.CreateCommand();
+            drop.CommandText = "DROP TABLE SavedRecipes";
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        var html = WebUtility.HtmlDecode(await client.GetStringAsync("/"));
+
+        Assert.Matches("role=\"alert\"[^>]*>Не вдалося завантажити збережені рецепти", html);
+        Assert.Contains("data-testid=\"recipe-card\"", html);
+        Assert.Contains("Вийти", html);
+        Assert.DoesNotMatch("class=\"ui-icon-btn ui-save\"[^>]*aria-pressed", html);
+    }
+
     private sealed class BrokenRecipes : IRecipeProvider
     {
         public Task<IReadOnlyList<Recipe>> GetRecipesAsync() => throw new InvalidOperationException("broken");
