@@ -1,0 +1,214 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace BuyAndCook.Web.Import;
+
+/// <summary>
+/// One ingredient line as written, read into name, quantity and unit (docs/CONTRACT.md). No aliases,
+/// no morphology, no cup conversion: "склянка" is passed through. A line that is not understood stays
+/// whole as the name, with quantity 0 and Recognised=false.
+/// </summary>
+public sealed record IngredientLine(string Original, string Name, double Quantity, string Unit, bool Recognised)
+{
+    private const string ToTaste = "за смаком";
+    private const int MaxParsedLength = 300;
+    private const double MaxQuantity = 100_000;
+
+    private static readonly (string Unit, string Forms)[] Units =
+    {
+        ("кг", "кг|кілограм(?:и|а|ів)?"),
+        ("мг", "мг"),
+        ("г", "грам(?:и|а|ів)?|гр|г"),
+        ("мл", "мл|мілілітр(?:и|а|ів)?"),
+        ("л", "літр(?:и|а|ів)?|л"),
+        ("ч. л.", @"(?:ч\.?|чайн\p{L}+)\s?(?:ложечк\p{L}*|ложк\p{L}*|ложок)|ч\.?\s?л"),
+        ("ст. л.", @"(?:ст\.?|столов\p{L}+)\s?(?:ложк\p{L}*|ложок)|ст\.?\s?л"),
+        ("шт", "штук[аи]?|шт"),
+        ("зубчик", "зубчик(?:и|а|ів)?|зубок|зубки|зуб"),
+        ("щіпка", "щіпк[аиу]|щіпок|дрібк[аиу]|дрібок"),
+        ("пучок", "пучок|пучки|пучків"),
+        ("банка", "банк[аиу]|банок"),
+        ("головка", "головк[аиу]|головок"),
+        ("пакетик", "пакетик(?:и|а|ів)?"),
+        ("склянка", "склянк[аиу]|склянок|скл"),
+    };
+
+    private static readonly string AnyUnit = string.Join("|", Units.Select((u, i) => $"(?<u{i}>{u.Forms})"));
+    private const string Number = @"(?:\d{1,3}\s+\d/\d{1,2}|\d{1,3}/\d{1,3}|\d{1,3}\s?[½¼¾]|\d{1,6}(?:[.,]\d{1,3})?|[½¼¾])";
+    private const string Amount = $@"(?<a>{Number})(?:\s*[-–—]\s*(?<b>{Number}))?";
+    private const string Phrase = "(?:за смаком|до смаку|по смаку|на смак|за бажанням|за потреби)";
+    private const string Pinch = "(?:щіпка|щіпку|дрібка|дрібку)";
+
+    // "2 ст. л. олії"
+    private static readonly Regex AmountFirst = Make(
+        $@"^{Amount}(?:\s*(?:{AnyUnit})(?![\p{{L}}\d])\.?\s*(?:[-–—:]\s*)?|\s+)(?<name>.+)$");
+
+    // "Олія – 2 ст. л.", "Яйця: 3", "Борошно 200 г" (without a separator the unit is required)
+    private static readonly Regex NameFirst = Make(
+        $@"^(?<name>.+?)(?:(?:\s*[–—:]|\s+-)\s*{Amount}(?:\s*(?:{AnyUnit})\.?)?|\s+{Amount}\s*(?:{AnyUnit})\.?)$");
+
+    private static readonly Regex TasteFirst = Make($@"^{Phrase}(?:\s*[-–—:,])?\s+(?<name>.+)$");
+    private static readonly Regex TasteLast = Make($@"^(?<name>.+?)(?:\s*[-–—:,]\s*|\s+|\s*\(\s*){Phrase}\s*\)?$");
+    private static readonly Regex PinchFirst = Make($@"^{Pinch}\s+(?<name>.+)$");
+    private static readonly Regex PinchLast = Make($@"^(?<name>.+?)(?:\s*[–—:]|\s+-)\s*{Pinch}$");
+
+    // Words that are a measure the contract has no unit for, or too vague to choose one.
+    private static readonly Regex NotAName = Make(
+        @"^(?:(?:ложк|ложок|ложечк|пачк|пачок|пачечк|упаковк|скибк|скибоч|скибок|шматк|шматоч|жмен|крапл|крапель|стакан)\p{L}*" +
+        $@"|пучка|кіло|пів|ст\.|ч\.|х|x|{string.Join("|", Units.Select(u => u.Forms))})(?![\p{{L}}\d])");
+
+    // A second amount means two ingredients or a sum: the user has to sort that out.
+    private static readonly Regex SecondAmount = Make($@"\d\s*(?:{AnyUnit})(?![\p{{L}}\d])|\+");
+    private static readonly Regex Brackets = Make(@"\([^()]*\)");
+
+    public static IngredientLine Parse(string line)
+    {
+        var text = SingleLine(line);
+        var unrecognised = new IngredientLine(line, text, 0, ToTaste, false);
+        if (text.Length > MaxParsedLength)
+        {
+            return unrecognised;
+        }
+
+        try
+        {
+            return Read(line, text) ?? unrecognised;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return unrecognised;
+        }
+    }
+
+    /// <summary>Control and format characters (bidi overrides included) removed, white space collapsed.</summary>
+    internal static string SingleLine(string text)
+    {
+        var result = new StringBuilder(text.Length);
+        var space = false;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune))
+            {
+                space = result.Length > 0;
+                continue;
+            }
+
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format)
+            {
+                continue;
+            }
+
+            if (space)
+            {
+                result.Append(' ');
+                space = false;
+            }
+
+            result.Append(rune.ToString());
+        }
+
+        return result.ToString();
+    }
+
+    private static IngredientLine? Read(string original, string text)
+    {
+        // List bullets need a space after them, so "-5 г" is not read as 5 g.
+        text = text.TrimEnd(' ', '.', ';', ',');
+        while (text.Length > 1 && "•*·▪●◦–—-".Contains(text[0]) && text[1] == ' ')
+        {
+            text = text[2..];
+        }
+
+        var match = AmountFirst.Match(text);
+        if (!match.Success)
+        {
+            match = NameFirst.Match(text);
+        }
+
+        if (match.Success)
+        {
+            return ReadQuantity(match) is { } quantity && ReadName(match) is { } name
+                ? new IngredientLine(original, name, quantity, ReadUnit(match) ?? "шт", true)
+                : null;
+        }
+
+        if (text.Any(char.IsDigit))
+        {
+            return null;
+        }
+
+        if (First(text, TasteFirst, TasteLast) is { } taste && ReadName(taste) is { } tasted)
+        {
+            return new IngredientLine(original, tasted, 0, ToTaste, true);
+        }
+
+        return First(text, PinchFirst, PinchLast) is { } pinch && ReadName(pinch) is { } pinched
+            ? new IngredientLine(original, pinched, 1, "щіпка", true)
+            : null;
+    }
+
+    private static Match? First(string text, params Regex[] patterns) =>
+        patterns.Select(pattern => pattern.Match(text)).FirstOrDefault(match => match.Success);
+
+    private static string? ReadName(Match match)
+    {
+        var name = match.Groups["name"].Value.Trim(' ', ',', ';', ':', '–', '—', '-');
+        var valid = name.Length > 0
+            && (char.IsLetter(name[0]) || "«“\"'(".Contains(name[0]))
+            && name.Any(char.IsLetter)
+            && !char.IsDigit(name[^1])
+            && !NotAName.IsMatch(name.ToLowerInvariant())
+            && !SecondAmount.IsMatch(Brackets.Replace(name, " "));
+        return valid ? char.ToUpperInvariant(name[0]) + name[1..] : null;
+    }
+
+    private static string? ReadUnit(Match match)
+    {
+        for (var i = 0; i < Units.Length; i++)
+        {
+            if (match.Groups[$"u{i}"].Success)
+            {
+                return Units[i].Unit;
+            }
+        }
+
+        return null;
+    }
+
+    private static double? ReadQuantity(Match match)
+    {
+        var low = Value(match.Groups["a"].Value);
+        var high = match.Groups["b"].Success ? Value(match.Groups["b"].Value) : low;
+        return low > 0 && high >= low && high <= MaxQuantity ? Math.Round(high, 3) : null;
+    }
+
+    private static double Value(string text)
+    {
+        var fraction = text[^1] switch { '½' => 0.5, '¼' => 0.25, '¾' => 0.75, _ => 0 };
+        if (fraction > 0)
+        {
+            var whole = text[..^1].Trim();
+            return fraction + (whole.Length > 0 ? Plain(whole) : 0);
+        }
+
+        var slash = text.IndexOf('/');
+        if (slash < 0)
+        {
+            return Plain(text);
+        }
+
+        var parts = text[..slash].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var bottom = Plain(text[(slash + 1)..]);
+        return bottom == 0 ? 0 : (parts.Length == 2 ? Plain(parts[0]) : 0) + Plain(parts[^1]) / bottom;
+    }
+
+    // \d also matches non-ASCII digits, which do not parse: they count as 0, so the line is not recognised.
+    private static double Plain(string text) =>
+        double.TryParse(text.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : 0;
+
+    private static Regex Make(string pattern) =>
+        new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+}
