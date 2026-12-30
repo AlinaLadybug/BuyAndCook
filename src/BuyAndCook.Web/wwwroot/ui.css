@@ -516,7 +516,7 @@ details.ui-sources { display: block; }
 /* Login page */
 .ui a.ui-wordmark { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .ui .ui-auth { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; max-width: 528px; padding-top: 32px; }
-.ui-auth p { margin: 0; }
+.ui-auth p { margin: 0; overflow-wrap: anywhere; }
 .ui-auth > .ui-error { align-self: stretch; }
 .ui-auth-zone, .ui-auth-form { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 16px; }
 .ui-auth-zone { margin-top: 24px; }
