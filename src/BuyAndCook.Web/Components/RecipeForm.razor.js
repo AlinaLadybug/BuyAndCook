@@ -62,3 +62,25 @@ export function lockOnSave(form) {
 export function unlock(form) {
     form.querySelector('[data-fields]').disabled = false;
 }
+
+// Safari does not focus a pressed button.
+export function keepFocusOnImport(form) {
+    form.addEventListener('click', event => event.target.closest('[data-import]')?.focus());
+}
+
+// The fields wait while an import takes their place; release gives back the focus the lock took.
+export function hold(form) {
+    const fields = form.querySelector('[data-fields]');
+    form.held = fields.contains(document.activeElement) ? document.activeElement : null;
+    fields.disabled = true;
+}
+
+export function release(form, refocus) {
+    unlock(form);
+    if (refocus) form.held?.focus();
+    form.held = null;
+}
+
+export function reveal(id) {
+    document.getElementById(id)?.scrollIntoView({ block: 'nearest' });
+}

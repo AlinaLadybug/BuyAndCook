@@ -32,7 +32,7 @@ public sealed record RecipeFetchResult(string? Html, Uri? Address, RecipeFetchEr
 /// Fetches a page at an address chosen by a user, so everything here guards against SSRF.
 /// The limits live in the instance: register it as a singleton.
 /// </summary>
-public sealed partial class RecipePageFetcher : IDisposable
+public sealed partial class RecipePageFetcher : IRecipePageSource, IDisposable
 {
     private const string UserAgent = "BuyAndCook/1.0 (recipe import requested by a user)";
     private const int MaxAddressLength = 2048;

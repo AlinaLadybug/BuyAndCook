@@ -2,11 +2,51 @@
 @using System.Text.Json
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Import
 @inject IRecipeProvider RecipeProvider
 @inject IJSRuntime JS
 @inject ILogger<RecipeForm> Logger
 
 <NavigationLock ConfirmExternalNavigation="_dirty" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
+
+<form class="ui-form" novalidate @ref="_importForm" @onsubmit:preventDefault @onsubmit="ImportAsync">
+    <fieldset disabled="@(!_ready)">
+        <label class="ui-label">
+            Посилання на рецепт
+            <input class="ui-input" id="f-link" data-key="link" type="url" autocomplete="off" readonly="@(_import != null)" aria-invalid="@(_importError.Length > 0 || _refused == "link" ? "true" : null)"
+                   aria-describedby="@(_importError.Length > 0 || _refused == "link" ? "e-link" : null)" @bind="Model.Link" @bind:event="oninput" @bind:after="LinkTyped" />
+        </label>
+        <button class="ui-btn ui-btn-outline" data-import aria-disabled="@(_import != null || _saving ? "true" : null)">@(_import != null ? "Завантажую…" : "Заповнити з посилання")</button>
+        @if (_refused == "link")
+        {
+            @ErrorText("link")
+        }
+        else if (_importError.Length > 0)
+        {
+            @* A new element for each press, so the same words are announced again. *@
+            <p class="ui-error" id="e-link" role="alert" @key="@($"import-{_imports}")">@_importError</p>
+        }
+        <p class="ui-muted" role="status">@_importNote</p>
+    </fieldset>
+</form>
+
+@if (Model.Imported is { } cut)
+{
+    var unknown = Model.Ingredients.Count(row => row.Unrecognised && row.Amount.Length == 0);
+    <div class="ui-form ui-muted" id="f-imported" tabindex="-1" role="group" aria-labelledby="f-imported-text">
+        <div id="f-imported-text">
+            <p>Заповнили форму з посилання. Перевір усе перед тим, як зберегти: чогось на сторінці могло не бути.</p>
+            @if (unknown > 0)
+            {
+                <p>Кількість не розпізнано: @unknown. Такі рядки лишили цілими в назві.</p>
+            }
+            @foreach (var note in RecipeFormModel.Notes(cut))
+            {
+                <p>@note</p>
+            }
+        </div>
+    </div>
+}
 
 <form class="ui-form" novalidate @ref="_form" @onsubmit:preventDefault @onsubmit="() => { }" @onfocusout="StoreDueAsync">
     <fieldset disabled="@(!_ready)">
@@ -160,6 +200,9 @@
     /// <summary>What the form shows; an import fills it before the form appears.</summary>
     [Parameter, EditorRequired] public RecipeFormModel Model { get; set; } = default!;
 
+    /// <summary>Reads the page at the address the person gave.</summary>
+    [Parameter, EditorRequired] public Func<string, CancellationToken, Task<RecipeFetchResult>> Fetch { get; set; } = default!;
+
     /// <summary>Where the typed text is kept in the tab; one for each account.</summary>
     [Parameter, EditorRequired] public string DraftKey { get; set; } = default!;
 
@@ -183,6 +226,12 @@
     private bool _summaryOfCheck;
     private string? _refused; // the field whose paste was too big
     private ElementReference _form;
+    private ElementReference _importForm;
+    private CancellationTokenSource? _import; // the import under way
+    private string _importError = "";
+    private string _importNote = "";
+    private int _imports;
+    private bool _reveal; // the import's error is to be scrolled into view
     private IJSObjectReference? _module;
     private DotNetObjectReference<RecipeForm>? _self;
 
@@ -210,6 +259,8 @@
             _self = DotNetObjectReference.Create(this);
             await _module.InvokeVoidAsync("limitPaste", _form, _self, RecipeFormModel.MaxFieldLength);
             await _module.InvokeVoidAsync("lockOnSave", _form);
+            await _module.InvokeVoidAsync("limitPaste", _importForm, _self, RecipeFormModel.MaxFieldLength);
+            await _module.InvokeVoidAsync("keepFocusOnImport", _importForm);
             _ready = true;
             StateHasChanged();
         }
@@ -217,6 +268,11 @@
         {
             _focus = null;
             await _module!.InvokeVoidAsync("focus", "f-" + key);
+        }
+        else if (_reveal)
+        {
+            _reveal = false;
+            await _module!.InvokeVoidAsync("reveal", "e-link");
         }
     }
 
@@ -233,7 +289,7 @@
             await using var stream = await bytes.OpenReadStreamAsync(maxAllowedSize: 2_000_000);
             using var reader = new StreamReader(stream);
             var json = await reader.ReadToEndAsync();
-            if (json.Length > 0 && JsonSerializer.Deserialize<RecipeFormModel>(json) is { } draft && !draft.IsEmpty())
+            if (json.Length > 0 && JsonSerializer.Deserialize<RecipeFormModel>(json) is { } draft && (!draft.IsEmpty() || draft.Link.Length > 0))
             {
                 // The browser's storage can be edited: the id is taken only when it is one.
                 if (!Guid.TryParseExact(draft.SubmissionId, "N", out _))
@@ -242,7 +298,8 @@
                 }
 
                 Model = draft;
-                _dirty = _restored = true;
+                _dirty = !draft.IsEmpty();
+                _restored = true;
             }
         }
         catch (Exception ex)
@@ -308,6 +365,7 @@
         if (!_dirty)
         {
             Model.SubmissionId = RecipeFormModel.NewSubmissionId();
+            Model.Imported = null;
         }
 
         if (_errors.Count > 0)
@@ -324,6 +382,108 @@
         if (_summaryOfCheck)
         {
             _summary = left.Count > 0 ? Summary(left) : "";
+        }
+    }
+
+    private void LinkTyped()
+    {
+        _importError = _importNote = "";
+        Typed();
+    }
+
+    // Fills the form from the page; nothing is saved until the person presses the button for that.
+    private async Task ImportAsync()
+    {
+        if (!_ready || _import != null || _saving)
+        {
+            return;
+        }
+
+        using var import = _import = new CancellationTokenSource();
+        _importError = _importNote = "";
+        _refused = null;
+        _imports++;
+        var held = false;
+        var filled = false;
+        try
+        {
+            var page = await Fetch(Model.Link.Trim(), import.Token);
+            if (Stale())
+            {
+                return;
+            }
+
+            if (page.Error is { } error)
+            {
+                Fail(RecipeFormModel.Explain(error));
+                return;
+            }
+
+            if (RecipeJsonLd.Parse(page.Html!) is not { } recipe)
+            {
+                Fail(RecipeFormModel.NoRecipe);
+                return;
+            }
+
+            // The fields lock first: what was typed before reaches the server before this call returns.
+            await _module!.InvokeVoidAsync("hold", _form);
+            held = true;
+            if (Stale() || (!Model.IsEmpty()
+                && !await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, ["Замінити набране у формі даними зі сторінки?"]))
+                || Stale())
+            {
+                return;
+            }
+
+            Model.Fill(recipe, page.Address!);
+            _errors.Clear();
+            _summary = _pasted = "";
+            _restored = false;
+            _dirty = true;
+            await StoreAsync();
+            _focus = "imported";
+            filled = true;
+        }
+        catch (Exception ex) when (!import.IsCancellationRequested)
+        {
+            Logger.LogError(ex, "Recipe import failed");
+            Fail(RecipeFormModel.Explain(RecipeFetchError.Failed));
+        }
+        catch (OperationCanceledException)
+        {
+            // Left or saved meanwhile.
+        }
+        finally
+        {
+            _import = null;
+            // A save that started meanwhile has the fields locked for itself.
+            if (held && !_saving && !_done)
+            {
+                // The new values go to the browser before the fields open.
+                StateHasChanged();
+                await ReleaseAsync(refocus: !filled);
+            }
+        }
+
+        bool Stale() => import.IsCancellationRequested || _done;
+
+        void Fail(string text)
+        {
+            _importError = text;
+            _reveal = true;
+        }
+    }
+
+    private async Task ReleaseAsync(bool refocus)
+    {
+        try
+        {
+            // After a success the focus goes to what to check, not back to the field.
+            await _module!.InvokeVoidAsync("release", _form, refocus);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Recipe fields could not be unlocked");
         }
     }
 
@@ -402,6 +562,14 @@
         }
 
         _saving = true;
+        _importError = _importNote = "";
+        if (_import != null)
+        {
+            // What is in the form is saved; the page that is still loading does not replace it.
+            _import.Cancel();
+            _importNote = "Завантаження за посиланням скасовано.";
+        }
+
         _attempt++;
         _summary = "";
         _refused = null;
@@ -519,6 +687,7 @@
     public async ValueTask DisposeAsync()
     {
         _done = true;
+        _import?.Cancel();
         _self?.Dispose();
         if (_module != null)
         {
