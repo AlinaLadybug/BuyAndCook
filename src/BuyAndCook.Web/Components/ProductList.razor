@@ -22,6 +22,10 @@
     {
         <div class="ui-error" role="alert">Не вдалося зберегти позначку. Спробуй ще раз.</div>
     }
+    @if (Note != "")
+    {
+        <p class="ui-muted ui-list-note">@Note</p>
+    }
     @* One list in both views: the lines only move, so an open "Для N страв" stays open. *@
     <ul class="ui-rows" data-testid="shopping-list">
         @{
@@ -54,7 +58,8 @@
         }
     </ul>
     @{
-        var text = OpenLines();
+        var open = OpenLines();
+        var text = open == "" || Note == "" ? open : $"{open}\n\n{Note}";
     }
     @* Copied by Home.razor.js inside the click: Safari refuses a copy that waits for the server.
        A press before the next render copies what is still on screen. *@
@@ -72,6 +77,7 @@
 @code {
     [Parameter, EditorRequired] public string UserId { get; set; } = default!;
     [Parameter, EditorRequired] public List<(Ingredient Item, List<Recipe> Recipes)> Lines { get; set; } = default!;
+    [Parameter] public string Note { get; set; } = ""; // said above the list and copied with it
     [Parameter, EditorRequired] public Func<List<Recipe>, RenderFragment> Sources { get; set; } = default!;
     [Parameter] public IJSObjectReference? Module { get; set; } // Home.razor.js
 

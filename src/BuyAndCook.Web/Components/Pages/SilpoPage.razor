@@ -20,7 +20,7 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
-<PageTitle>Кошик Сільпо</PageTitle>
+<PageTitle>Кошик Сільпо · BuyAndCook</PageTitle>
 
 <HeadContent>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -60,6 +60,10 @@
                 @if (_recipeNames != "")
                 {
                     <p class="ui-muted">Рецепти: @_recipeNames</p>
+                }
+                @if (_wholeNote != "")
+                {
+                    <p class="ui-muted ui-list-note">@_wholeNote</p>
                 }
                 @Message(Spot.Page)
                 @if (_ticksFailed && _needs.Count > 0 && _result == null)
@@ -391,6 +395,7 @@
     private bool _left; // the script may arrive after the person has gone
     private IJSObjectReference? _module; // SilpoPage.razor.js
     private string _recipeNames = "";
+    private string _wholeNote = "";
     private bool _ticksFailed;
     private IReadOnlyList<IngredientNeed> _needs = Array.Empty<IngredientNeed>();
     private List<Row> _rows = new();
@@ -591,10 +596,11 @@
         }
 
         var recipes = toBuy.Of(library);
+        _wholeNote = toBuy.WholeRecipesNote(library);
         _recipeNames = string.Join(", ", recipes.Distinct().Select(recipe => recipe.Name));
         var saved = await UserData.GetSearchWordsAsync(_accountId, SavedQueriesProvider);
         var ticks = await ReadTicksAsync();
-        var lines = ShoppingListGenerator.GenerateShoppingList(recipes).ToLookup(line => UserStore.IsTicked(ticks, line));
+        var lines = ShoppingListGenerator.GenerateShoppingList(toBuy.Dishes(library)).ToLookup(line => UserStore.IsTicked(ticks, line));
         _needs = IngredientNeeds.Build(lines[false], lines[true], saved);
 
         var connected = Settings.UseStub ? Tokens.IsStubConnected(_accountId) : Tokens.GetTokens(_accountId) != null;

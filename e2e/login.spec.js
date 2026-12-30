@@ -88,7 +88,7 @@ test('interactive pages lead to the static login page and Back returns', async (
   const ready = () => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
   const expectLogin = async () => {
     await expect(page).toHaveURL(/\/login(\?|$)/);
-    await expect(page).toHaveTitle('Вхід');
+    await expect(page).toHaveTitle('Вхід · BuyAndCook');
     await expect(page.locator('form[action="/account/login"] input[name="__RequestVerificationToken"]')).toHaveCount(1);
     await expect(page.locator('#components-reconnect-modal')).toBeHidden();
   };

@@ -621,3 +621,45 @@ test('the fields lock at the press on a slow line, and open again after each fai
   await press();
   await expect(page.getByRole('dialog')).toContainText('Рецепт збережено', { timeout: 15000 });
 });
+
+test('a second press before the fields are open again loses nothing', async ({ page }) => {
+  await newForm(page);
+  let delay = 0;
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => setTimeout(() => socket.send(message), delay));
+  });
+  await page.goto('/recipes/new');
+  await expect(nameField(page)).toBeEnabled({ timeout: 15000 });
+  const before = `Перед ${Date.now()}`;
+  const after = `${before} і після`;
+  await nameField(page).fill(before);
+  // From now on what the server says is late.
+  delay = 1500;
+
+  run('ALTER TABLE OwnRecipes RENAME TO OwnRecipesAway');
+  try {
+    await save(page).click();
+    // One round trip (the draft is stored first), then the failure: the server's word about it is on the way.
+    await page.waitForTimeout(2000);
+  } finally {
+    run('ALTER TABLE OwnRecipesAway RENAME TO OwnRecipes');
+  }
+
+  // A second press before the fields open, and typing as soon as they do.
+  await page.locator('.ui-form .ui-btn-lime').click({ force: true });
+  await expect(nameField(page)).toBeEnabled();
+  await nameField(page).fill(after);
+  // Long enough for a second save, had the server started one.
+  await page.waitForTimeout(4000);
+
+  // No second save took the old text: what was typed stays in the field.
+  expect([count(before), count(after)]).toEqual([0, 0]);
+  await expect(nameField(page)).toHaveValue(after);
+  // And the form works.
+  await expect(nameField(page)).toBeEnabled();
+  await save(page).click();
+  await expect(page.getByRole('dialog', { name: after })).toBeVisible({ timeout: 15000 });
+  expect([count(before), count(after)]).toEqual([0, 1]);
+});
