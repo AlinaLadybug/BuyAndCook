@@ -1,7 +1,12 @@
 using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -39,5 +44,63 @@ public sealed class HelpPageTests : IDisposable
         Assert.Matches("<h1[^>]*>Допомога</h1>", html);
         Assert.Contains("Увійти", html);
         Assert.DoesNotContain("Вийти", html);
+    }
+
+    private async Task<string> SignInHelpAsync(Action<IWebHostBuilder> configure)
+    {
+        using var app = _app.WithWebHostBuilder(configure);
+        var html = WebUtility.HtmlDecode(await app.CreateClient().GetStringAsync("/help"));
+        var section = Regex.Match(html, "<section id=\"vhid\".*?</section>", RegexOptions.Singleline).Value;
+        Assert.Matches("<h2[^>]*>Не вдається увійти</h2>", section);
+        Assert.Contains("Відновити забутий пароль поки що не можна.", section);
+        Assert.Contains("вхід блокується на 5 хвилин", section);
+        return section;
+    }
+
+    private static void Providers(IWebHostBuilder builder, string google, string facebook)
+    {
+        // Set both ways, so the developer's own secrets do not change the result.
+        builder.UseSetting("Authentication:Google:ClientId", google);
+        builder.UseSetting("Authentication:Google:ClientSecret", google);
+        builder.UseSetting("Authentication:Facebook:AppId", facebook);
+        builder.UseSetting("Authentication:Facebook:AppSecret", facebook);
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("test", "")]
+    [InlineData("", "test")]
+    [InlineData("test", "test")]
+    public async Task The_sign_in_help_names_only_the_configured_providers(string google, string facebook)
+    {
+        var section = await SignInHelpAsync(builder => Providers(builder, google, facebook));
+
+        Assert.Contains("email і пароль", section);
+        Assert.Equal(google != "", section.Contains("Увійти через Google"));
+        Assert.Equal(facebook != "", section.Contains("Увійти через Facebook"));
+        Assert.Equal(google != "", section.Contains("Google"));
+        Assert.Equal(facebook != "", section.Contains("Facebook"));
+    }
+
+    [Fact]
+    public async Task The_sign_in_help_opens_when_the_provider_lookup_fails()
+    {
+        var section = await SignInHelpAsync(builder =>
+        {
+            Providers(builder, "test", "test");
+            builder.ConfigureTestServices(services => services.AddSingleton<IAuthenticationSchemeProvider, BrokenSchemeList>());
+        });
+
+        Assert.Contains("Не вдалося перевірити доступні способи входу.", section);
+        Assert.DoesNotContain("Google", section);
+        Assert.DoesNotContain("Facebook", section);
+        Assert.DoesNotContain("один спосіб", section);
+    }
+
+    // Only the list of all schemes fails: the authentication middleware does not ask for it.
+    private sealed class BrokenSchemeList(IOptions<AuthenticationOptions> options) : AuthenticationSchemeProvider(options)
+    {
+        public override Task<IEnumerable<AuthenticationScheme>> GetAllSchemesAsync() =>
+            throw new InvalidOperationException("broken");
     }
 }

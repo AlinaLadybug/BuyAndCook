@@ -267,9 +267,10 @@ details.ui-sources { display: block; }
 
 /* Help, and the footer that leads to it. The footer is inside main, so the fixed bars never cover it. */
 .ui-help { max-width: 720px; }
-.ui-help section { margin-top: 40px; }
+.ui-help section { margin-top: 40px; scroll-margin-top: 16px; }
 .ui .ui-help h2 { margin: 0 0 8px; font-size: 24px; font-weight: 300; line-height: 1.2; }
 .ui-help p { margin: 0; }
+.ui-help p + p { margin-top: 8px; }
 .ui-footer { display: flex; justify-content: center; align-self: stretch; margin-top: 40px; }
 
 /* Silpo cart: one column, the products are compact rows split by lines. */
@@ -420,6 +421,7 @@ details.ui-sources { display: block; }
 .ui-auth > .ui-error { align-self: stretch; }
 .ui-auth-zone, .ui-auth-form { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 16px; }
 .ui-auth-zone { margin-top: 24px; }
+.ui-auth-help { align-self: center; font-size: 14px; font-weight: 400; }
 .ui-label { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .ui .ui-input { min-width: 0; min-height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 16px; }
 
