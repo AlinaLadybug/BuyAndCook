@@ -31,6 +31,8 @@ Start here:
 - Read `agents.md` on the codex branch. Its rule: after each step in `plan.md`, run build, run tests, then commit and push.
 - State the success check before coding: a build, a test, or a manual step.
 - Minimum code that solves the task. Surgical diffs: do not reformat or move files you do not need to touch.
+- For any UI work, read `docs/DESIGN.md` first and always follow it: tokens, type, components, and rules.
+- `docs/PROGRESS.md` is the work log: what is done and what is next. Update it in every story's pull request.
 - Never commit secrets, cookies, tokens, or HAR captures. `artifacts/` is gitignored; keep it that way.
 - Do not touch the stray file `er.email alinaladybug23@gmail.com` at repo root. See `tasks/TODO.md`.
 - Grocery providers stay behind `IGroceryProvider` and the provider registry, so a new store plugs in without UI rewrites.

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Domain.Models;
 using Microsoft.AspNetCore.Hosting;
@@ -28,9 +29,9 @@ public sealed class GuestHomeTests : IDisposable
         File.Delete(_path);
     }
 
-    private static async Task<string> HomeAsync(WebApplicationFactory<Program> app)
+    private static async Task<string> HomeAsync(WebApplicationFactory<Program> app, string url = "/")
     {
-        var response = await app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }).GetAsync("/");
+        var response = await app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }).GetAsync(url);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
     }
@@ -48,6 +49,20 @@ public sealed class GuestHomeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_search_address_renders_only_matching_recipes()
+    {
+        var html = await HomeAsync(_app, $"/?q={Uri.EscapeDataString("фета")}");
+
+        var recipes = await _app.Services.GetRequiredService<IRecipeProvider>().GetRecipesAsync();
+        var matching = recipes.Where(r => r.Name.Contains("фета", StringComparison.OrdinalIgnoreCase)
+            || r.Ingredients.Any(i => i.Name.Contains("фета", StringComparison.OrdinalIgnoreCase))).Select(r => r.Name).ToList();
+        Assert.NotEmpty(matching);
+        Assert.True(matching.Count < recipes.Count);
+        Assert.Equal(matching, Regex.Matches(html, "<span class=\"ui-card-name\"[^>]*>(.*?)</span>").Select(m => m.Groups[1].Value));
+        Assert.DoesNotContain("data-testid=\"hero\"", html);
+    }
+
+    [Fact]
     public async Task A_recipe_failure_keeps_the_page_and_navigation()
     {
         using var app = _app.WithWebHostBuilder(builder =>
@@ -58,6 +73,12 @@ public sealed class GuestHomeTests : IDisposable
         Assert.Contains("Не вдалося завантажити рецепти", html);
         Assert.Contains("aria-label=\"Розділи\"", html);
         Assert.Contains("Увійти", html);
+
+        var search = await HomeAsync(app, $"/?q={Uri.EscapeDataString("борщ")}");
+
+        Assert.Contains("Не вдалося завантажити рецепти", search);
+        Assert.Matches("<input[^>]*id=\"ui-search\"[^>]*value=\"борщ\"", search);
+        Assert.DoesNotContain("Нічого не знайшли", search);
     }
 
     private sealed class BrokenRecipes : IRecipeProvider

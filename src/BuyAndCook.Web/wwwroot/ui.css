@@ -78,7 +78,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 
 /* Dish of the day */
 .ui-hero { position: relative; display: flex; align-items: flex-end; height: 400px; background: var(--forest); color: var(--cream); overflow: hidden; }
-.ui-hero-plain { height: 280px; }
+.ui-hero-plain { height: auto; min-height: 280px; padding-top: 48px; }
 .ui-hero-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ui-hero-copy { position: relative; z-index: 1; padding-bottom: 40px; }
 /* The scrim hugs the text block, so it stays readable over any photo: solid behind the text, fading out above and to the right. */
@@ -126,6 +126,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; padding: 40px 0; font-size: 24px; font-weight: 300; }
 .ui-empty p { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .ui-empty .ui-btn { font-size: 16px; }
+.ui-empty p + p { margin-top: 8px; }
 .ui-skeleton { aspect-ratio: 1; border-radius: 20px; background: var(--sage); opacity: .6; }
 .ui-finder + .ui-grid { margin-top: 40px; }
 
@@ -202,7 +203,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
     .ui-header-nav { display: none; }
     .ui-wordmark { font-size: 24px; }
     .ui-hero { height: 340px; }
-    .ui-hero-plain { height: 280px; }
+    .ui-hero-plain { height: auto; padding-top: 32px; }
     .ui-hero-copy { padding-bottom: 24px; }
     .ui .ui-hero-copy { margin: 0; }
     .ui-hero:not(.ui-hero-plain) .ui-hero-copy::before { --fade-top: 80px; --fade-right: 0px; right: -100vw; }

@@ -8,6 +8,8 @@
 @using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Silpo
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Routing
+@using Microsoft.AspNetCore.WebUtilities
 @using System.Globalization
 @using System.Linq
 @inject IRecipeProvider RecipeProvider
@@ -92,7 +94,7 @@
                     <div class="ui-field">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
                         <input id="ui-search" type="search" autocomplete="off" enterkeyhint="search" disabled="@(!_isInteractive)"
-                               @bind="_query" @bind:event="oninput" @bind:after="ResetShown" />
+                               @bind="_query" @bind:event="oninput" @bind:after="OnQueryChanged" />
                         @if (_query.Length > 0)
                         {
                             <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" @onclick="ClearQuery">
@@ -130,20 +132,28 @@
                 </div>
 
                 var found = Filtered();
-                @if (_recipes.Count == 0 && _query.Trim().Length == 0)
+                var noMatch = found.Count == 0 && _query.Trim().Length > 0;
+                <div class="@(noMatch ? "ui-empty" : null)">
+                    @* Always on the page, so a screen reader announces what appears in it. *@
+                    <div role="status">
+                        @if (noMatch)
+                        {
+                            <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
+                            <p class="ui-muted">Перевір написання або спробуй інший продукт.</p>
+                        }
+                    </div>
+                    @if (noMatch)
+                    {
+                        <button type="button" class="ui-btn ui-btn-outline" disabled="@(!_isInteractive)" @onclick="ClearQuery">Очистити пошук</button>
+                    }
+                </div>
+                @if (_recipes.Count == 0 && !noMatch)
                 {
                     <div class="ui-empty">
                         <p>Рецептів поки немає.</p>
                     </div>
                 }
-                else if (found.Count == 0)
-                {
-                    <div class="ui-empty">
-                        <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
-                        <button type="button" class="ui-btn ui-btn-outline" @onclick="ClearQuery">Очистити пошук</button>
-                    </div>
-                }
-                else
+                else if (found.Count > 0)
                 {
                     <ul class="ui-grid">
                         @foreach (var recipe in found.Take(_shown))
@@ -438,8 +448,36 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _query = QueryFrom(NavigationManager.Uri);
+        NavigationManager.LocationChanged += OnLocationChanged;
         _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User);
         await LoadAsync();
+        _heroWasShown = ShowHero;
+    }
+
+    private static string QueryFrom(string uri) =>
+        QueryHelpers.ParseQuery(new Uri(uri).Query).TryGetValue("q", out var q) ? q.ToString() : string.Empty;
+
+    // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        _query = QueryFrom(e.Location);
+        ResetShown();
+        StateHasChanged();
+    }
+
+    // The address is changed by the browser alone: a Blazor navigation would echo an older
+    // query back while the user is still typing, and could move the focus or the scroll.
+    private async Task WriteQueryToAddressAsync()
+    {
+        var url = NavigationManager.GetUriWithQueryParameter("q", string.IsNullOrWhiteSpace(_query) ? null : _query);
+        await JS.InvokeVoidAsync("history.replaceState", null, "", url);
+    }
+
+    private Task OnQueryChanged()
+    {
+        ResetShown();
+        return WriteQueryToAddressAsync();
     }
 
     private async Task LoadAsync()
@@ -494,6 +532,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        NavigationManager.LocationChanged -= OnLocationChanged;
         if (_module == null)
         {
             return;
@@ -539,10 +578,10 @@
 
     private void ResetShown() => _shown = PageSize;
 
-    private void ClearQuery()
+    private Task ClearQuery()
     {
         _query = string.Empty;
-        ResetShown();
+        return OnQueryChanged();
     }
 
     private void SelectCategory(Category category)
