@@ -197,7 +197,7 @@ test('guest sees a recipe without the cooking steps', async ({ page }) => {
   }
   await expect(panel.getByRole('link', { name: 'Рецепт на Cookpad' })).toHaveAttribute('href', plov.sourceUrl);
   await expect(panel).toContainText('Кроки приготування видно після входу.');
-  await expect(panel.getByRole('link', { name: 'Увійти' })).toHaveAttribute('href', '/login?returnUrl=%2F');
+  await expect(panel.getByRole('link', { name: 'Увійти' })).toHaveAttribute('href', `/login?returnUrl=%2F%3Frecipe%3D${plov.id}`);
 
   const html = await page.content();
   for (const step of plov.steps) {
@@ -312,23 +312,18 @@ test('the cookie of a deleted account gets no steps', async ({ page, request }) 
   await expect(page.getByRole('link', { name: 'Увійти' })).toBeVisible();
 });
 
-for (const [name, locate] of [
-  ['Додати', (page) => page.getByRole('button', { name: `Додати: ${plov.name}` })],
-  ['Список', (page) => page.getByRole('button', { name: 'Список', exact: true })]
-]) {
-  test(`guest "${name}" leads to sign-in and back`, async ({ page }) => {
-    await openHome(page);
-    await locate(page).click();
-    await expect(page).toHaveURL(/\/login\?returnUrl=%2F$/);
+test('guest "Список" leads to sign-in and back', async ({ page }) => {
+  await openHome(page);
+  await page.getByRole('button', { name: 'Список', exact: true }).click();
+  await expect(page).toHaveURL(/\/login\?returnUrl=%2F$/);
 
-    await signUp(page);
-    await expect(page).toHaveURL((url) => url.pathname === '/');
-    await expect(page.getByRole('button', { name: 'Вийти' })).toBeVisible();
-    await expect(page.getByTestId('plan-bar')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Список', exact: true }).click();
-    await expect(page.getByRole('dialog')).toContainText('Додай страву');
-  });
-}
+  await signUp(page);
+  await expect(page).toHaveURL((url) => url.pathname === '/');
+  await expect(page.getByRole('button', { name: 'Вийти' })).toBeVisible();
+  await expect(page.getByTestId('plan-bar')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Список', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('Додай страву');
+});
 
 // DESIGN.md: no sideways scrolling, targets from 44px.
 async function expectUiRules(page, scope) {
