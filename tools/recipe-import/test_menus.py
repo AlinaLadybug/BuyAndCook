@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import crawl
+import update
 from menus import menu_errors
 
 SAMPLE = Path(__file__).parents[2] / "src/BuyAndCook.Mobile/wwwroot/data/recipes.json"
@@ -53,6 +54,38 @@ class MenuTests(unittest.TestCase):
             with mock.patch.object(crawl, "OUT", out):
                 crawl.main()
             self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["menus"], [menu()])
+
+    def test_crawl_keeps_menus_edited_during_the_crawl(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(crawl, "Fetcher"), \
+                redirect_stdout(io.StringIO()):
+            out = Path(folder, "recipes.json")
+            out.write_text(json.dumps({"recipes": [], "menus": [menu()]}), encoding="utf-8")
+            edited = [menu(title="Новий")]
+
+            def edit(_):
+                out.write_text(json.dumps({"recipes": [], "menus": edited}), encoding="utf-8")
+                return []
+
+            with mock.patch.object(crawl, "OUT", out), mock.patch.object(crawl, "listing_ids", edit):
+                crawl.main()
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["menus"], edited)
+
+    def test_a_failed_write_leaves_the_old_file(self):
+        # A lone surrogate is read from JSON, but cannot be written as UTF-8.
+        bad = '{"recipes": [], "menus": ["\\ud800"]}'
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(crawl, "Fetcher"), \
+                mock.patch.object(update, "Fetcher"), mock.patch.object(crawl, "listing_ids", return_value=[]), \
+                redirect_stdout(io.StringIO()):
+            out, source = Path(folder, "recipes.json"), Path(folder, "in.json")
+            source.write_text(bad, encoding="utf-8")
+            with mock.patch.object(crawl, "OUT", out):
+                for write, old in ((crawl.main, bad), (lambda: update.main(source, out), "old")):
+                    out.write_text(old, encoding="utf-8")
+                    with self.subTest(old=old):
+                        with self.assertRaises(UnicodeEncodeError):
+                            write()
+                        self.assertEqual(out.read_text(encoding="utf-8"), old)
+                        self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ["in.json", "recipes.json"])
 
 
 if __name__ == "__main__":

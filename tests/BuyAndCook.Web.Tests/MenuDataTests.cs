@@ -17,10 +17,14 @@ public sealed class MenuDataTests
     {
         public int Opened { get; private set; }
 
-        public Task<Stream> OpenStreamAsync()
+        // Set to hold the stream back until the test completes it.
+        public Task Gate { get; set; } = Task.CompletedTask;
+
+        public async Task<Stream> OpenStreamAsync()
         {
             Opened++;
-            return Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(json)));
+            await Gate;
+            return new MemoryStream(Encoding.UTF8.GetBytes(json));
         }
     }
 
@@ -92,14 +96,9 @@ public sealed class MenuDataTests
         var (recipes, menus, log) = await Load($""","menus":[{Menu("m", Dish(1, "lunch", "a"), bad)},{Menu("n")}]""");
 
         Assert.Equal(2, recipes.Count);
-        // Unreadable text drops the whole menu, anything else only the dish.
-        if (!bad.Contains("ud800"))
-        {
-            Assert.Equal("a", Assert.Single(menus[0].Dishes).RecipeId);
-        }
-
-        Assert.Equal("n", menus[^1].Id);
-        Assert.Single(log.Lines);
+        Assert.Equal(["m", "n"], menus.Select(m => m.Id));
+        Assert.Equal("a", Assert.Single(menus[0].Dishes).RecipeId);
+        Assert.StartsWith("Menu m:", Assert.Single(log.Lines));
     }
 
     [Theory]
@@ -143,12 +142,26 @@ public sealed class MenuDataTests
     }
 
     [Fact]
+    public async Task A_null_recipe_entry_does_not_stop_the_load()
+    {
+        var service = new RecipeDataService(new Source($$"""{"recipes":[null,{"id":"a"}],"menus":[{{Menu("m", Dish(1, "lunch", "a"))}}]}"""));
+
+        Assert.Equal(2, (await service.GetRecipesAsync()).Count);
+        Assert.True(Assert.Single((await service.GetMenusAsync())[0].Dishes).Available);
+    }
+
+    [Fact]
     public async Task Loads_the_file_once_for_recipes_and_menus()
     {
         var source = new Source($$"""{"recipes":{{Recipes}}}""");
+        var gate = new TaskCompletionSource();
+        source.Gate = gate.Task;
         var service = new RecipeDataService(source);
 
-        await Task.WhenAll(service.GetRecipesAsync(), service.GetMenusAsync(), service.GetRecipesAsync());
+        // All three calls are made while the first load still waits for its stream.
+        Task[] calls = [service.GetRecipesAsync(), service.GetMenusAsync(), service.GetRecipesAsync()];
+        gate.SetResult();
+        await Task.WhenAll(calls);
 
         Assert.Equal(1, source.Opened);
     }
