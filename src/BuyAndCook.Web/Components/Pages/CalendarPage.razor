@@ -46,16 +46,18 @@
                 <h1 class="ui-display">Календар</h1>
             </div>
 
-            <p class="ui-range">@Range()</p>
-            <nav class="ui-actions" aria-label="Тижні">
-                <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(-7))">Попередній тиждень</a>
-                <a class="ui-btn ui-btn-outline ui-btn-small" href="/calendar">Поточний тиждень</a>
-                <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(7))">Наступний тиждень</a>
+            <div class="ui-range-row">
+                <p class="ui-range">@Range()</p>
                 @if (_entries != null && !_loadFailed && _today >= _monday && _today <= _monday.AddDays(6))
                 {
                     <button type="button" class="ui-btn ui-btn-outline ui-btn-small ui-to-today" disabled="@(!_isInteractive)"
                             @onclick="async () => await TodaySection.FocusAsync()">До сьогодні</button>
                 }
+            </div>
+            <nav class="ui-actions ui-weeks" aria-label="Тижні">
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(-7))" aria-label="Попередній тиждень"><span>Попередній<span> тиждень</span></span></a>
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="/calendar" aria-label="Поточний тиждень"><span>Поточний<span> тиждень</span></span></a>
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(7))" aria-label="Наступний тиждень"><span>Наступний<span> тиждень</span></span></a>
             </nav>
 
             @if (_loadFailed)
@@ -230,7 +232,9 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
                     </button>
                 </div>
-                <button type="button" class="ui-btn ui-btn-lime" disabled="@(_choice == null)" @onclick="AddAsync">Додати в календар</button>
+                <button type="button" class="ui-btn ui-btn-lime" disabled="@(_choice == null)" @onclick="AddAsync">
+                    @(_choice != null && InSlot(_choice) != null ? "Зберегти порції" : "Додати в календар")
+                </button>
             </div>
         </div>
     </dialog>
@@ -253,6 +257,7 @@
     private bool _loadFailed;
     private bool _isInteractive;
     private readonly HashSet<(DateOnly, Meal, string)> _busy = new();
+    private readonly Dictionary<(DateOnly, Meal, string), int> _wanted = new(); // servings still being written
 
     // The add dialog
     private (DateOnly Date, Meal Meal)? _slot;
@@ -394,13 +399,32 @@
         }
     }
 
+    // Presses made while a write runs are not lost: the same write goes on to the last wanted value.
     private async Task ChangeServingsAsync(CalendarEntry entry, int change)
     {
-        var servings = entry.Servings + change;
-        if (servings is >= 1 and <= 20 && await ChangeAsync(entry,
-            () => UserData.SetCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId, servings), "Не вдалося змінити порції."))
+        var key = (entry.Date, entry.Meal, entry.RecipeId);
+        var writing = _wanted.TryGetValue(key, out var from);
+        from = writing ? from : entry.Servings;
+        var servings = Math.Clamp(from + change, 1, 20);
+        if (servings == from)
         {
-            entry.Servings = servings;
+            return;
+        }
+
+        _wanted[key] = servings;
+        if (!writing && !await ChangeAsync(entry, async () =>
+        {
+            while (_wanted[key] != entry.Servings)
+            {
+                var next = _wanted[key];
+                await UserData.SetCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId, next);
+                entry.Servings = next;
+            }
+
+            _wanted.Remove(key);
+        }, "Не вдалося змінити порції."))
+        {
+            _wanted.Remove(key);
         }
     }
 
@@ -495,7 +519,13 @@
 
     private static string WeekUrl(DateOnly monday) => $"/calendar?week={monday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
 
-    private string Range() => $"{_monday.ToString("d MMMM", Ukrainian)} – {_monday.AddDays(6).ToString("d MMMM", Ukrainian)}";
+    // With the year when any day of the week is outside the current one.
+    private string Range()
+    {
+        var sunday = _monday.AddDays(6);
+        var format = _monday.Year == _today.Year && sunday.Year == _today.Year ? "d MMMM" : "d MMMM yyyy";
+        return $"{_monday.ToString(format, Ukrainian)} – {sunday.ToString(format, Ukrainian)}";
+    }
 
     private static string MealName(Meal meal) => meal switch
     {

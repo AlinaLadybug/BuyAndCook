@@ -59,6 +59,9 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await expect(page.getByText('Тиждень поки порожній. Додай першу страву.')).toBeVisible();
   await expect(page.locator('.ui-day')).toHaveCount(7);
   await page.setViewportSize({ width: 360, height: 800 });
+  const weeks = page.getByRole('navigation', { name: 'Тижні' }).getByRole('link');
+  await expect(weeks).toHaveText(['Попередній', 'Поточний', 'Наступний'], { useInnerText: true });
+  expect(new Set(await weeks.evaluateAll((items) => items.map((el) => el.getBoundingClientRect().top))).size).toBe(1);
   await page.getByRole('button', { name: 'До сьогодні' }).click();
   await expect(today.locator('.ui-day-head')).toBeFocused();
   await expect(today.getByRole('heading', { level: 2 })).toBeInViewport();
@@ -72,12 +75,12 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   // Another week lives in the address; the New Year week crosses the months.
   await page.goto(week);
   await ready(page);
-  await expect(range(page)).toHaveText('28 грудня – 3 січня');
+  await expect(range(page)).toHaveText('28 грудня 2026 – 3 січня 2027');
   await page.getByRole('link', { name: 'Наступний тиждень' }).click();
   await expect(page).toHaveURL(/week=2027-01-04$/);
-  await expect(range(page)).toHaveText('4 січня – 10 січня');
+  await expect(range(page)).toHaveText(/^4 січня( 2027)? – 10 січня( 2027)?$/);
   await page.getByRole('link', { name: 'Попередній тиждень' }).click();
-  await expect(range(page)).toHaveText('28 грудня – 3 січня');
+  await expect(range(page)).toHaveText('28 грудня 2026 – 3 січня 2027');
   await page.getByRole('link', { name: 'Поточний тиждень' }).click();
   await expect(page).toHaveURL((url) => url.pathname === '/calendar' && url.search === '');
   await expect(today).toHaveCount(1);
@@ -113,7 +116,7 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await dialog.getByRole('radio', { name: plov.name }).check();
   await expect(dialog.getByRole('group', { name: 'Порції' })).toContainText('4 порції');
   await dialog.getByRole('button', { name: 'Менше порцій' }).click();
-  await dialog.getByRole('button', { name: 'Додати в календар' }).click();
+  await dialog.getByRole('button', { name: 'Зберегти порції' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.locator('.ui-meal li')).toHaveCount(1);
   await expect(dish(page, plov)).toContainText('3 порції');
@@ -127,9 +130,14 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await expect(more).toBeFocused();
   await page.getByRole('button', { name: `Менше порцій: ${about}` }).click();
   await expect(dish(page, plov)).toContainText('3 порції');
+  // Presses in a row all count.
+  await more.press('Enter');
+  await more.press('Enter');
+  await more.press('Enter');
+  await expect(dish(page, plov)).toContainText('6 порцій');
   await page.reload();
   await ready(page);
-  await expect(dish(page, plov)).toContainText('3 порції');
+  await expect(dish(page, plov)).toContainText('6 порцій');
   await expectUiRules(page);
 
   await page.getByRole('button', { name: `Прибрати: ${about}` }).click();

@@ -55,11 +55,21 @@ public sealed class CalendarPageTests : IDisposable
 
         var html = await PageAsync(client, "/calendar?week=2027-01-03");
 
-        Assert.Equal("28 грудня – 3 січня", Range(html));
+        Assert.Equal("28 грудня 2026 – 3 січня 2027", Range(html));
         Assert.Contains("href=\"/calendar?week=2026-12-21\"", html);
         Assert.Contains("href=\"/calendar?week=2027-01-04\"", html);
         Assert.Equal(21, Regex.Matches(html, "aria-label=\"Додати: ").Count);
         Assert.Contains("aria-label=\"Додати: вечеря, неділя 3 січня\"", html);
+    }
+
+    [Fact]
+    public async Task The_range_names_the_year_only_outside_the_current_one()
+    {
+        var client = await SignedInAsync(_app);
+        var year = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "Europe/Kyiv").Year;
+
+        Assert.DoesNotContain($"{year}", Range(await PageAsync(client, $"/calendar?week={year}-06-15")));
+        Assert.Matches($"{year - 1}.*{year - 1}", Range(await PageAsync(client, $"/calendar?week={year - 1}-06-15")));
     }
 
     [Theory]
