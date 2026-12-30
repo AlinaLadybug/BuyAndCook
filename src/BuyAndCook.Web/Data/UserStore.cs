@@ -26,6 +26,9 @@ public enum CalendarMove
     Occupied
 }
 
+/// <summary>What a week move did: the dishes it moved, on their new days, and those still in the week they were in.</summary>
+public sealed record WeekMove(IReadOnlyList<CalendarEntry> Moved, IReadOnlyList<CalendarEntry> Stayed);
+
 /// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days and ticks of the shopping list and its own product search words.</summary>
 public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
 {
@@ -174,6 +177,65 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
 
             return CalendarMove.Occupied;
         }
+    }
+
+    public static DateOnly Monday(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+
+    /// <summary>
+    /// Moves every dish of the week of <paramref name="from"/> to the same weekday and meal of the week of <paramref name="to"/>.
+    /// A dish that is already there stays. All or nothing; the new days are not put on the shopping list.
+    /// </summary>
+    public async Task<WeekMove> MoveCalendarWeekAsync(string userId, DateOnly from, DateOnly to)
+    {
+        var monday = Monday(from);
+        var shift = Monday(to).DayNumber - monday.DayNumber;
+        ArgumentOutOfRangeException.ThrowIfZero(shift, nameof(to));
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await TryMoveWeekAsync(userId, monday, shift);
+            }
+            // A place was taken between the check and the write: the next try sees that dish and leaves ours.
+            catch (DbException) when (attempt < 3)
+            {
+            }
+        }
+    }
+
+    private async Task<WeekMove> TryMoveWeekAsync(string userId, DateOnly monday, int shift)
+    {
+        await using var db = await contexts.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var sunday = monday.AddDays(6);
+        var week = db.CalendarEntries.AsNoTracking()
+            .Where(entry => entry.UserId == userId && entry.Date >= monday && entry.Date <= sunday);
+        var moved = new List<CalendarEntry>();
+        var left = new HashSet<DateOnly>();
+        // The same order in every call, so that two of them wait for each other instead of deadlocking.
+        foreach (var dish in Ordered(await week.ToListAsync()))
+        {
+            var (date, meal, recipeId, newDate) = (dish.Date, dish.Meal, dish.RecipeId, dish.Date.AddDays(shift));
+            // One statement per dish: it is never lost or doubled, and one moved meanwhile is not found.
+            if (await db.CalendarEntries
+                .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId
+                    && !db.CalendarEntries.Any(other => other.UserId == userId && other.Date == newDate && other.Meal == meal && other.RecipeId == recipeId))
+                .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Date, newDate)) > 0)
+            {
+                dish.Date = newDate;
+                moved.Add(dish);
+                left.Add(date);
+            }
+        }
+
+        foreach (var day in left)
+        {
+            await DropEmptyListDayAsync(db, userId, day);
+        }
+
+        var stayed = Ordered(await week.ToListAsync());
+        await transaction.CommitAsync();
+        return new WeekMove(moved, stayed);
     }
 
     // A day without dishes leaves the shopping list.
