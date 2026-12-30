@@ -5,6 +5,17 @@ namespace BuyAndCook.Application.Services
 {
     public static class ServingsScale
     {
+        // Multiply first: a third of three is then exactly one.
+        public static decimal Exact(decimal quantity, int written, int chosen) => quantity * chosen / written;
+
+        /// <summary>A known, positive amount as it is shown, with the mark that goes before it.</summary>
+        public static (string Mark, decimal Shown) Show(decimal exact)
+        {
+            var shown = Math.Round(exact, 2, MidpointRounding.AwayFromZero);
+            // A small amount never turns into nothing.
+            return shown == 0 ? ("менше ", 0.01m) : (shown == exact ? string.Empty : "≈", shown);
+        }
+
         /// <summary>
         /// An ingredient of a recipe for <paramref name="written"/> servings, for <paramref name="chosen"/> of them.
         /// Always call it with the ingredient as written. The unit is never converted. The mark goes before
@@ -18,16 +29,7 @@ namespace BuyAndCook.Application.Services
                 return (string.Empty, ingredient);
             }
 
-            // Multiply first: a third of three is then exactly one.
-            var exact = (decimal)ingredient.Quantity * chosen / written;
-            var shown = Math.Round(exact, 2, MidpointRounding.AwayFromZero);
-            var mark = shown == exact ? string.Empty : "≈";
-            // A small amount never turns into nothing.
-            if (shown == 0)
-            {
-                (mark, shown) = ("менше ", 0.01m);
-            }
-
+            var (mark, shown) = Show(Exact((decimal)ingredient.Quantity, written, chosen));
             return (mark, new Ingredient(ingredient.Name, (double)shown, ShoppingListGenerator.UnitFor(ingredient.Unit, shown)));
         }
     }

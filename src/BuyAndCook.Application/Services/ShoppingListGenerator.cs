@@ -19,7 +19,11 @@ namespace BuyAndCook.Application.Services
         };
 
         public List<Ingredient> GenerateShoppingList(IEnumerable<Recipe> recipes) =>
-            GenerateWithSources(recipes).Select(line => line.Item).ToList();
+            GenerateShoppingList(recipes.Select(recipe => (recipe, (int?)null)));
+
+        /// <summary>Each dish with the servings it is bought for; none for the whole recipe.</summary>
+        public List<Ingredient> GenerateShoppingList(IEnumerable<(Recipe Recipe, int? Servings)> dishes) =>
+            GenerateWithSources(dishes).Select(line => line.Item).ToList();
 
         /// <summary>
         /// What stays the same about a line while the list changes: the product and the unit it is summed in.
@@ -35,13 +39,18 @@ namespace BuyAndCook.Application.Services
         private static (string Unit, decimal Factor) BaseUnitOf(Ingredient line) =>
             BaseUnit((line.Unit ?? string.Empty).Trim(), line.Quantity > 0);
 
+        public List<(Ingredient Item, List<Recipe> Recipes)> GenerateWithSources(IEnumerable<Recipe> recipes) =>
+            GenerateWithSources(recipes.Select(recipe => (recipe, (int?)null)));
+
         /// <summary>The shopping list, each line with the recipes it is for. The recipes are not changed.</summary>
-        public List<(Ingredient Item, List<Recipe> Recipes)> GenerateWithSources(IEnumerable<Recipe> recipes)
+        public List<(Ingredient Item, List<Recipe> Recipes)> GenerateWithSources(IEnumerable<(Recipe Recipe, int? Servings)> dishes)
         {
             var lines = new Dictionary<(string Product, string Unit), Line>();
 
-            foreach (var recipe in recipes)
+            foreach (var (recipe, chosen) in dishes)
             {
+                // A recipe that does not tell its servings is counted whole: they are never guessed.
+                var written = chosen != null && recipe.Servings is > 0 ? recipe.Servings.Value : 0;
                 foreach (var ingredient in recipe.Ingredients)
                 {
                     var name = (ingredient.Name ?? string.Empty).Trim();
@@ -53,7 +62,8 @@ namespace BuyAndCook.Application.Services
                     }
 
                     // Decimal: no floating-point noise in the sums.
-                    line.Quantity += (decimal)ingredient.Quantity * factor;
+                    var quantity = (decimal)ingredient.Quantity * factor;
+                    line.Quantity += written > 0 ? ServingsScale.Exact(quantity, written, chosen!.Value) : quantity;
                     line.Recipes.Add(recipe);
                 }
             }
@@ -108,15 +118,16 @@ namespace BuyAndCook.Application.Services
 
             public Ingredient ToIngredient()
             {
-                var (quantity, unit) = (Quantity, _unit);
+                // Thirds of different dishes add up to 0.999…: without the rounding that is not yet 1 кг of 1000 г.
+                var (quantity, unit) = (Math.Round(Quantity, 12), _unit);
                 if (quantity >= 1000 && unit is "г" or "мл")
                 {
                     (quantity, unit) = (quantity / 1000, unit == "г" ? "кг" : "л");
                 }
                 else if (quantity > 0)
                 {
-                    // The form fits the number as it is shown: at most two decimals.
-                    unit = UnitFor(unit, Math.Round(quantity, 2, MidpointRounding.AwayFromZero));
+                    // The form fits the number as it is shown.
+                    unit = UnitFor(unit, ServingsScale.Show(quantity).Shown);
                 }
 
                 return new Ingredient(_name, (double)quantity, unit);

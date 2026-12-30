@@ -105,7 +105,7 @@ for (const width of [360, 1440]) {
     await expect(page.locator('.ui-preview li').filter({ hasText: '3 порції' })).toHaveCount(1);
     await expect(page.getByText('залишаться обидві')).toBeVisible();
     await expect(page.getByText('Вони теж потраплять у список')).toBeVisible();
-    await expect(page.getByText('Продукти рахуємо на весь рецепт, незалежно від порцій.')).toBeVisible();
+    await expect(page.getByText('Продукти рахуємо на ці порції. Якщо в рецепті порції не вказані, беремо весь рецепт.')).toBeVisible();
     await page.getByText('Додати ці дні до списку покупок').click();
     await expect(listBox(page)).toBeChecked();
     await expectUiRules(page);

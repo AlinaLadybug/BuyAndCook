@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { duration, known, mostServings, resetTarget, scale, stepsNote } from '../src/servings.ts';
+import { duration, known, listAmount, mostServings, resetTarget, scale, stepsNote } from '../src/servings.ts';
 import { amount } from '../src/text.ts';
 
 const text = (quantity: number, unit: string, written: number, chosen: number) => {
@@ -82,4 +82,11 @@ test('an amount as written rounds in decimal, like the website', () => {
 
 test('the focus after a reset never goes to a disabled button', () => {
   assert.deepEqual([1, 2, 24].map(resetTarget), ['more', 'fewer', 'fewer']);
+});
+
+test('a line of the shopping list is marked like on the website', () => {
+  assert.equal(listAmount(233.333333333333, 'г'), '≈233,33 г');
+  assert.equal(listAmount(0.0025, 'пучка'), 'менше 0,01 пучка');
+  assert.equal(listAmount(1.5, 'кг'), '1,5 кг');
+  assert.equal(listAmount(0, 'за смаком'), 'за смаком');
 });

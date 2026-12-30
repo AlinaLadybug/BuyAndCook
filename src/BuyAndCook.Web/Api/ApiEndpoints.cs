@@ -321,7 +321,7 @@ public static class ApiEndpoints
         signedIn.MapGet("/shopping-list", async (HttpContext context, UserStore store, RecipeLibrary library, ShoppingListGenerator generator) =>
             new
             {
-                Items = generator.GenerateShoppingList((await store.GetToBuyAsync(UserId(context))).Of(await library.GetAsync(UserId(context))))
+                Items = generator.GenerateShoppingList((await store.GetToBuyAsync(UserId(context))).Dishes(await library.GetAsync(UserId(context))))
                     .Select(item => new { item.Name, item.Quantity, item.Unit })
             });
     }

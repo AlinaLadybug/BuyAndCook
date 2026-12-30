@@ -83,7 +83,8 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await expect(page.getByTestId('plan-dishes')).toHaveCount(0);
   await expect(products(page)).toHaveCount(count);
   await expect(product(page, 'Яйце')).toContainText('2 шт');
-  await expect(product(page, 'Помідори')).toContainText('3 шт');
+  // The salad is for 4 servings, the day takes 2.
+  await expect(product(page, 'Помідори')).toContainText('1,5 шт');
   await expect(listPanel(page).getByText('Дні беруться з календаря')).toHaveCount(1);
   expect((await (await request.get('/api/shopping-list', { headers })).json()).items).toHaveLength(count);
 
@@ -97,7 +98,7 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await page.getByRole('button', { name: 'Підтвердити час' }).click();
   const row = (name) => page.getByTestId('silpo-row').filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
   await expect(row('Яйця')).toContainText('за рецептом 2 шт');
-  await expect(row('Помідори')).toContainText('за рецептом 3 шт');
+  await expect(row('Помідори')).toContainText('за рецептом 1,5 шт');
 
   // A planned dish that is also in a listed day is bought twice.
   await page.goto('/');
@@ -105,7 +106,7 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await page.getByTestId('recipe-card').filter({ hasText: 'Грецький салат' }).getByRole('button', { name: /^Додати: / }).click();
   await expect(page.locator('.ui-count')).toHaveText('4');
   await openList(page);
-  await expect(product(page, 'Помідори')).toContainText('6 шт');
+  await expect(product(page, 'Помідори')).toContainText('4,5 шт');
   await expect(product(page, 'Помідори').getByRole('button')).toHaveText(['Грецький салат']);
   await expectUiRules(page, listPanel(page));
 
