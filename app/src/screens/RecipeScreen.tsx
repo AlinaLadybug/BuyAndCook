@@ -15,12 +15,18 @@ type Props = {
   reloadPlan: () => void;
   onToggle: (add: boolean) => Promise<void>;
   onBack: () => void;
+  /** While true the screen must not be left. */
+  onBusy: (busy: boolean) => void;
+  onDeleted: () => void;
 };
 
-export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onToggle, onBack }: Props) {
+export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onToggle, onBack, onBusy, onDeleted }: Props) {
   const { data, error, reload } = useLoad(useCallback(() => client.recipe(id), [client, id]));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const site = sourceName(data?.sourceUrl ?? null);
   // Chosen on this screen; null: as the recipe is written.
   const [servings, setServings] = useState<number | null>(null);
@@ -62,6 +68,21 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
       setFailure(errorText(e));
     }
     setBusy(false);
+  }
+
+  async function remove() {
+    setDeleting(true);
+    onBusy(true);
+    setDeleteError('');
+    try {
+      await client.deleteRecipe(id);
+      onBusy(false);
+      onDeleted();
+    } catch {
+      onBusy(false);
+      setDeleting(false);
+      setDeleteError('Не вдалося видалити рецепт. Спробуй ще раз.');
+    }
   }
 
   return (
@@ -147,6 +168,18 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
           {site ? (
             <Button label={`Рецепт на ${site}`} tone="plain" onPress={() => Linking.openURL(data.sourceUrl!)} />
           ) : null}
+          {!data.isOwn ? null : confirming ? (
+            <View style={styles.confirm}>
+              <Text style={styles.text}>
+                Видалити «{data.name}»? Рецепт зникне також із плану, календаря та збережених. Повернути його не вийде.
+              </Text>
+              <Button label="Так, видалити" busy={deleting} onPress={remove} />
+              <Button label="Скасувати" tone="plain" disabled={deleting} onPress={() => setConfirming(false)} />
+              {deleteError ? <Note tone="beet">{deleteError}</Note> : null}
+            </View>
+          ) : (
+            <Button label="Видалити рецепт" tone="plain" onPress={() => setConfirming(true)} />
+          )}
         </>
       )}
     </ScrollView>
@@ -203,5 +236,6 @@ const styles = StyleSheet.create({
   amounts: { flexShrink: 0, maxWidth: '60%', alignItems: 'flex-end' },
   amount: { fontFamily: font.strong, fontSize: 15, color: color.ink },
   step: { flexDirection: 'row', gap: 12 },
+  confirm: { gap: 12, padding: 16, borderWidth: 2, borderColor: color.ink, borderRadius: 16, backgroundColor: color.card },
   number: { fontFamily: font.display, fontSize: 18, color: color.beet, minWidth: 24 },
 });
