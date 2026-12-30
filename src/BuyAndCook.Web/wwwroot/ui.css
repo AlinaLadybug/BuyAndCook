@@ -173,7 +173,13 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-panel-body h3 { margin: 24px 0 0; font-size: 24px; font-weight: 300; }
 .ui-panel-body > ul, .ui-panel-body > ol { align-self: stretch; }
 .ui .ui-rows li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 12px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); }
-.ui-rows li span { min-width: 0; overflow-wrap: anywhere; }
+.ui-rows li span, .ui-product { min-width: 0; overflow-wrap: anywhere; }
+.ui-product { flex: 1; }
+.ui-sources { display: flex; flex-wrap: wrap; column-gap: 16px; margin: -6px 0 -10px; font-size: 14px; }
+details.ui-sources { display: block; }
+.ui-sources summary { min-height: 44px; line-height: 44px; cursor: pointer; color: var(--muted); }
+.ui .ui-source { min-height: 44px; min-width: 44px; max-width: 100%; margin-right: 16px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-align: left; text-decoration: underline; text-underline-offset: 4px; }
+.ui div.ui-sources .ui-source { margin-right: 0; }
 .ui-rows li span:last-child { flex: none; max-width: 50%; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ui .ui-steps { counter-reset: step; }
 .ui-steps li { counter-increment: step; position: relative; padding-left: 48px; font-size: 17px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
