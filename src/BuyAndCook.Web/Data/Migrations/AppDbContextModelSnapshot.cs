@@ -22,6 +22,28 @@ namespace BuyAndCook.Web.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("BuyAndCook.Web.Data.CalendarEntry", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Meal")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RecipeId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Servings")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "Date", "Meal", "RecipeId");
+
+                    b.ToTable("CalendarEntries");
+                });
+
             modelBuilder.Entity("BuyAndCook.Web.Data.PlanItem", b =>
                 {
                     b.Property<string>("UserId")
@@ -295,6 +317,15 @@ namespace BuyAndCook.Web.Data.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("BuyAndCook.Web.Data.CalendarEntry", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("BuyAndCook.Web.Data.PlanItem", b =>

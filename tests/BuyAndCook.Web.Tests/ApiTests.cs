@@ -204,6 +204,86 @@ public sealed class ApiTests : IDisposable
         Assert.Empty(Ids(await JsonAsync(await first.GetAsync("/api/saved"))));
     }
 
+    private const string Week = "/api/calendar?from=2026-12-28&to=2027-01-03";
+
+    private static async Task<string[]> EntriesAsync(HttpClient client, string url = Week) =>
+        (await JsonAsync(await client.GetAsync(url))).GetProperty("entries").EnumerateArray()
+        .Select(entry => entry.GetRawText()).ToArray();
+
+    [Fact]
+    public async Task The_calendar_belongs_to_the_signed_in_user()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+        const string lunch = "/api/calendar/2026-12-31/lunch/plov-pork";
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsJsonAsync(lunch, new { servings = 2 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await first.PutAsJsonAsync(lunch, new { servings = 4 })).StatusCode);
+
+        Assert.Equal(new[] { """{"date":"2026-12-31","meal":"lunch","recipeId":"plov-pork","servings":4}""" }, await EntriesAsync(first));
+        Assert.Empty(await EntriesAsync(second));
+        Assert.Equal(HttpStatusCode.NoContent, (await second.DeleteAsync(lunch)).StatusCode);
+        Assert.Single(await EntriesAsync(first));
+
+        // A recipe that left the dataset.
+        var users = await first.GetFromJsonAsync<JsonElement>("/api/auth/manage/info");
+        await using (var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var id = (await db.Users.SingleAsync(user => user.Email == users.GetProperty("email").GetString())).Id;
+            await _app.Services.GetRequiredService<UserStore>().SetCalendarEntryAsync(id, new(2026, 12, 31), Meal.Lunch, "gone", 1);
+        }
+
+        Assert.Single(await EntriesAsync(first));
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync(lunch)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync(lunch)).StatusCode);
+        Assert.Empty(await EntriesAsync(first));
+        Assert.Empty(Ids(await JsonAsync(await first.GetAsync("/api/plan"))));
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/calendar", null, HttpStatusCode.BadRequest)]
+    [InlineData("GET", "/api/calendar?from=2026-12-28", null, HttpStatusCode.BadRequest)]
+    [InlineData("GET", "/api/calendar?from=2026-13-01&to=2027-01-03", null, HttpStatusCode.BadRequest)]
+    [InlineData("GET", "/api/calendar?from=2027-01-03&to=2027-01-02", null, HttpStatusCode.BadRequest)]
+    [InlineData("GET", "/api/calendar?from=2027-01-01&to=2027-02-01", null, HttpStatusCode.BadRequest)]
+    [InlineData("GET", "/api/calendar?from=2027-01-01&to=2027-01-31", null, HttpStatusCode.OK)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/lunch/nope", """{"servings":1}""", HttpStatusCode.NotFound)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/supper/plov-pork", """{"servings":1}""", HttpStatusCode.NotFound)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/1/plov-pork", """{"servings":1}""", HttpStatusCode.NotFound)]
+    [InlineData("PUT", "/api/calendar/01.01.2027/lunch/plov-pork", """{"servings":1}""", HttpStatusCode.BadRequest)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/lunch/plov-pork", """{"servings":0}""", HttpStatusCode.BadRequest)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/lunch/plov-pork", """{"servings":21}""", HttpStatusCode.BadRequest)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/lunch/plov-pork", "{}", HttpStatusCode.BadRequest)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/lunch/plov-pork", "{", HttpStatusCode.BadRequest)]
+    [InlineData("DELETE", "/api/calendar/2027-02-30/lunch/plov-pork", null, HttpStatusCode.BadRequest)]
+    [InlineData("DELETE", "/api/calendar/2027-01-01/supper/plov-pork", null, HttpStatusCode.NotFound)]
+    public async Task Calendar_input_is_checked(string method, string url, string? body, HttpStatusCode expected)
+    {
+        var (client, _) = await SignUpAsync("a@example.com");
+        var request = new HttpRequestMessage(new HttpMethod(method), url);
+        request.Content = body == null ? null : new StringContent(body, null, "application/json");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(expected, response.StatusCode);
+        Assert.NotEqual("text/html", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Deleting_the_account_removes_its_calendar()
+    {
+        var (first, _) = await SignUpAsync("a@example.com");
+        var (second, _) = await SignUpAsync("b@example.com");
+        await first.PutAsJsonAsync("/api/calendar/2027-01-01/dinner/plov-pork", new { servings = 1 });
+        await second.PutAsJsonAsync("/api/calendar/2027-01-01/dinner/plov-pork", new { servings = 1 });
+
+        Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/account")).StatusCode);
+
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var left = Assert.Single(await db.CalendarEntries.ToListAsync());
+        Assert.Equal((await db.Users.SingleAsync()).Id, left.UserId);
+    }
+
     [Fact]
     public async Task Deleting_the_account_removes_its_saved_recipes()
     {
@@ -242,6 +322,9 @@ public sealed class ApiTests : IDisposable
     [InlineData("GET", "/api/saved", HttpStatusCode.Unauthorized)]
     [InlineData("PUT", "/api/saved/plov-pork", HttpStatusCode.Unauthorized)]
     [InlineData("DELETE", "/api/saved/plov-pork", HttpStatusCode.Unauthorized)]
+    [InlineData("GET", "/api/calendar?from=2026-12-28&to=2027-01-03", HttpStatusCode.Unauthorized)]
+    [InlineData("PUT", "/api/calendar/2027-01-01/lunch/plov-pork", HttpStatusCode.Unauthorized)]
+    [InlineData("DELETE", "/api/calendar/2027-01-01/lunch/plov-pork", HttpStatusCode.Unauthorized)]
     [InlineData("GET", "/api/auth/manage/info", HttpStatusCode.Unauthorized)]
     [InlineData("GET", "/api/nope", HttpStatusCode.NotFound)]
     public async Task Errors_are_never_html(string method, string url, HttpStatusCode expected)
