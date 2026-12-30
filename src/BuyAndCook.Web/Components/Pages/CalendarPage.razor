@@ -175,6 +175,10 @@
             {
                 <a class="ui-link" href="@WeekUrl(Monday(moved.Date))">Відкрити той тиждень</a>
             }
+            if (moved.Message == _listedMessage)
+            {
+                <a class="ui-link" href="/?list=1">Відкрити список</a>
+            }
         }
     </div>
 
@@ -419,13 +423,16 @@
     private static readonly Meal[] Meals = { Meal.Breakfast, Meal.Lunch, Meal.Dinner };
     // The limits leave room for the whole week and its neighbours.
     private static readonly DateOnly FirstDate = new(1, 1, 8);
-    private static readonly DateOnly LastDate = new(9999, 12, 19);
-    // A year typed with two digits reads as year 27: a dish is not moved that far back.
-    private static readonly DateOnly FirstTargetDate = new(2000, 1, 1);
+    private static readonly DateOnly LastDate = UserStore.LastDate;
+    private static readonly DateOnly FirstTargetDate = UserStore.FirstTargetDate;
     // Not written into the markup: for type="date" Razor binds a DateTime only.
     private const string DateType = "date";
 
     [SupplyParameterFromQuery] private string? Week { get; set; }
+    // What adding a menu did, told once after it: see MenuCalendarEndpoints.
+    [SupplyParameterFromQuery] private string? Added { get; set; }
+    [SupplyParameterFromQuery] private string? There { get; set; }
+    [SupplyParameterFromQuery] private string? Listed { get; set; }
 
     // Read at every use: the tab may have been open since yesterday.
     private DateOnly _today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(Clock.GetUtcNow().UtcDateTime, "Europe/Kyiv"));
@@ -463,6 +470,7 @@
     private string _moveError = "";
     private bool _gone; // the dish was removed elsewhere while the dialog was open
     private (DateOnly Date, string Message)? _moved;
+    private string? _listedMessage; // the status that offers the shopping list
 
     // The week move dialog
     private DateOnly? _weekFrom; // the Monday of the week being moved
@@ -527,7 +535,7 @@
         _entries = null;
         _added = null;
         var arrived = _arrival?.Date == _monday;
-        _moved = arrived ? _arrival : null;
+        _moved = arrived ? _arrival : MenuMessage() is { } message ? (_monday, message) : null;
         _arrival = null;
         _error = "";
         // The back button can change the week under an open dialog.
@@ -562,6 +570,12 @@
             _module = module;
             _isInteractive = true;
             StateHasChanged();
+            // A reload or Back must not tell it again.
+            if (Added != null)
+            {
+                Navigation.NavigateTo(WeekUrl(_monday), replace: true);
+            }
+
             var returnsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/CalendarPage.razor.js");
             if (_left)
             {
@@ -1317,6 +1331,28 @@
 
     private static DateOnly Monday(DateOnly date) => UserStore.Monday(date);
 
+    private string? MenuMessage()
+    {
+        if (!int.TryParse(Added, NumberStyles.None, CultureInfo.InvariantCulture, out var added)
+            || !int.TryParse(There, NumberStyles.None, CultureInfo.InvariantCulture, out var there))
+        {
+            return null;
+        }
+
+        var message = added == 0 ? "Нових страв немає: усі вже в календарі." : $"Додано {Dishes(added, "страву")}.";
+        if (added > 0 && there > 0)
+        {
+            message += " " + Dishes(there, "страва") + (there % 10, there % 100) switch
+            {
+                (1, not 11) => " вже була.",
+                (>= 2 and <= 4, < 12 or > 14) => " вже були.",
+                _ => " уже було."
+            };
+        }
+
+        return Listed == null ? message : _listedMessage = message + " Дні меню є в списку покупок.";
+    }
+
     private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static string WeekUrl(DateOnly monday) => $"/calendar?week={Iso(monday)}";
@@ -1345,7 +1381,7 @@
     }
 
     // "one" is the form for 1, 21, 31: "страву" after a verb, "страва" on its own.
-    private static string Dishes(int count, string one) => $"{count} " + (count % 10, count % 100) switch
+    internal static string Dishes(int count, string one) => $"{count} " + (count % 10, count % 100) switch
     {
         (1, not 11) => one,
         (>= 2 and <= 4, < 12 or > 14) => "страви",
@@ -1359,11 +1395,11 @@
         _ => "Вечеря"
     };
 
-    private static string SlotName(DateOnly date, Meal meal) => $"{MealName(meal).ToLower(Ukrainian)}, {date.ToString("dddd d MMMM", Ukrainian)}";
+    internal static string SlotName(DateOnly date, Meal meal) => $"{MealName(meal).ToLower(Ukrainian)}, {date.ToString("dddd d MMMM", Ukrainian)}";
 
     private static string Capitalized(string text) => char.ToUpper(text[0], Ukrainian) + text[1..];
 
-    private static string Servings(int count) => $"{count} " + (count % 10, count % 100) switch
+    internal static string Servings(int count) => $"{count} " + (count % 10, count % 100) switch
     {
         (1, not 11) => "порція",
         (>= 2 and <= 4, < 12 or > 14) => "порції",
