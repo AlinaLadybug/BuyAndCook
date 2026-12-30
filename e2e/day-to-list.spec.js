@@ -64,11 +64,6 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await addDay(page, 'четвер 31 грудня').dblclick();
   await expect(listedDay(page, 'четвер 31 грудня')).toHaveAttribute('aria-pressed', 'true');
   await expectUiRules(page, page.locator('.ui'));
-  for (const width of [1440, 360]) {
-    await page.setViewportSize({ width, height: 900 });
-    await day(page, /30 грудня/).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `/tmp/st0501/calendar-${width}.png` });
-  }
 
   await page.reload();
   await ready(page);
@@ -113,11 +108,6 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await expect(product(page, 'Помідори')).toContainText('6 шт');
   await expect(product(page, 'Помідори').getByRole('button')).toHaveText(['Грецький салат']);
   await expectUiRules(page, listPanel(page));
-  for (const width of [1440, 360]) {
-    await page.setViewportSize({ width, height: 900 });
-    await listDays(page).first().scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `/tmp/st0501/list-${width}.png` });
-  }
 
   // The list follows the calendar.
   expect((await request.delete('/api/calendar/2026-12-30/dinner/syrnyky', { headers })).status()).toBe(204);
@@ -149,4 +139,24 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await page.goto(week);
   await ready(page);
   await expect(addDay(page, wednesday)).toHaveAttribute('aria-pressed', 'false');
+
+  // Added on another device: nothing is new here.
+  expect((await request.put('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+  await addDay(page, wednesday).click();
+  await expect(listedDay(page, wednesday)).toHaveAttribute('aria-pressed', 'true');
+  await expect(day(page, /30 грудня/).getByRole('status')).toHaveText('Список продуктів не змінився.');
+
+  // The panel reads the list again each time it is opened.
+  await page.goto('/');
+  await ready(page);
+  expect((await request.delete('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+  const open = page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' });
+  await open.click();
+  await expect(page.getByTestId('list-days')).toHaveCount(0);
+  await expect(product(page, 'Яйце')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  expect((await request.put('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+  await open.click();
+  await expect(listDays(page)).toHaveText(['Середа, 30 грудня: Сирники, Грецький салат']);
+  await expect(product(page, 'Яйце')).toContainText('1 шт');
 });

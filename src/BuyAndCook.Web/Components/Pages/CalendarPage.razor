@@ -357,11 +357,11 @@
         try
         {
             _recipes = (await RecipeProvider.GetRecipesAsync()).ToDictionary(recipe => recipe.Id);
-            var entries = await ReadAsync(_monday);
+            var read = await ReadAsync(_monday);
             // Another week may have been asked for meanwhile.
             if (load == _load)
             {
-                _entries = entries;
+                (_entries, _listDays) = read;
             }
         }
         catch (Exception ex)
@@ -375,11 +375,11 @@
     }
 
     // A recipe can leave the dataset; it is then skipped.
-    private async Task<List<CalendarEntry>> ReadAsync(DateOnly monday)
+    private async Task<(List<CalendarEntry> Entries, HashSet<DateOnly> ListDays)> ReadAsync(DateOnly monday)
     {
         var entries = await UserData.GetCalendarAsync(_userId, monday, monday.AddDays(6));
-        _listDays = (await UserData.GetListDaysAsync(_userId)).ToHashSet();
-        return entries.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
+        var listDays = (await UserData.GetListDaysAsync(_userId)).ToHashSet();
+        return (entries.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList(), listDays);
     }
 
     private async Task ReloadAfterFailureAsync()
@@ -387,10 +387,10 @@
         var load = _load;
         try
         {
-            var entries = await ReadAsync(_monday);
+            var read = await ReadAsync(_monday);
             if (load == _load)
             {
-                _entries = entries;
+                (_entries, _listDays) = read;
             }
         }
         catch (Exception ex)
@@ -527,8 +527,12 @@
             {
                 // Everything is read before the write, so that a failure leaves the list as it was.
                 var before = await UserData.GetToBuyAsync(_userId);
-                var after = before with { Days = before.Days.Concat(await UserData.GetCalendarAsync(_userId, day, day)).ToList() };
-                if (await UserData.AddListDayAsync(_userId, day))
+                var dishes = await UserData.GetCalendarAsync(_userId, day, day);
+                // Listed already, in another tab: nothing is new.
+                var after = before.Days.Any(entry => entry.Date == day) ? before
+                    : before with { Days = before.Days.Concat(dishes).ToList() };
+                // Dishes that left the dataset do not count, as in the API.
+                if (dishes.Any(entry => _recipes.ContainsKey(entry.RecipeId)) && await UserData.AddListDayAsync(_userId, day))
                 {
                     _listDays.Add(day);
                     // The product lines that are new, or whose amount changed, with this day.
@@ -539,6 +543,11 @@
                 {
                     _error = "У цьому дні вже немає страв.";
                     await ReloadAfterFailureAsync();
+                    // The pressed button is gone with the last dish: the focus goes to the day.
+                    if (_entries?.Any(entry => entry.Date == day) == false && day >= _monday && day <= _monday.AddDays(6))
+                    {
+                        await _daySections[day.DayNumber - _monday.DayNumber].FocusAsync();
+                    }
                 }
             }
         }
@@ -610,6 +619,11 @@
         try
         {
             await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings);
+            if (_added?.Date == slot.Date)
+            {
+                _added = null;
+            }
+
             if (_entries != null && slot.Date >= _monday && slot.Date <= _monday.AddDays(6))
             {
                 _entries.RemoveAll(entry => entry.Date == slot.Date && entry.Meal == slot.Meal && entry.RecipeId == recipeId);

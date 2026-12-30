@@ -199,6 +199,24 @@ public sealed class UserDataTests : IDisposable
     }
 
     [Fact]
+    public async Task A_day_added_while_its_last_dish_is_removed_does_not_stay_listed_empty()
+    {
+        var days = Enumerable.Range(0, 200).Select(i => Day.AddDays(i)).ToList();
+        foreach (var day in days)
+        {
+            await _store.SetCalendarEntryAsync("a", day, Meal.Lunch, "plov", 1);
+        }
+
+        await Task.WhenAll(days.SelectMany(day => new[]
+        {
+            Task.Run(() => _store.AddListDayAsync("a", day)),
+            Task.Run(() => _store.RemoveCalendarEntryAsync("a", day, Meal.Lunch, "plov"))
+        }));
+
+        Assert.Empty(await _store.GetListDaysAsync("a"));
+    }
+
+    [Fact]
     public async Task Every_occurrence_of_a_dish_is_bought_and_named_once()
     {
         await _store.AddToPlanAsync("a", "plov");

@@ -130,12 +130,14 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         await db.CalendarEntries
             .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
             .ExecuteDeleteAsync();
-        // A day without dishes leaves the shopping list.
-        await db.ListDays
-            .Where(day => day.UserId == userId && day.Date == date
-                && !db.CalendarEntries.Any(entry => entry.UserId == userId && entry.Date == date))
-            .ExecuteDeleteAsync();
+        await DropEmptyListDayAsync(db, userId, date);
     }
+
+    // A day without dishes leaves the shopping list.
+    private static Task<int> DropEmptyListDayAsync(AppDbContext db, string userId, DateOnly date) => db.ListDays
+        .Where(day => day.UserId == userId && day.Date == date
+            && !db.CalendarEntries.Any(entry => entry.UserId == userId && entry.Date == date))
+        .ExecuteDeleteAsync();
 
     public async Task<IReadOnlyList<DateOnly>> GetListDaysAsync(string userId)
     {
@@ -152,26 +154,25 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
             return false;
         }
 
-        if (await db.ListDays.FindAsync(userId, date) != null)
+        if (await db.ListDays.FindAsync(userId, date) == null)
         {
-            return true;
-        }
-
-        db.ListDays.Add(new ListDay { UserId = userId, Date = date });
-        try
-        {
-            await db.SaveChangesAsync();
-        }
-        catch (DbUpdateException)
-        {
-            // The same day was added twice at once and the other write was first.
-            if (!await db.ListDays.AnyAsync(day => day.UserId == userId && day.Date == date))
+            db.ListDays.Add(new ListDay { UserId = userId, Date = date });
+            try
             {
-                throw;
+                await db.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // The same day was added twice at once and the other write was first.
+                if (!await db.ListDays.AnyAsync(day => day.UserId == userId && day.Date == date))
+                {
+                    throw;
+                }
             }
         }
 
-        return true;
+        // The last dish may have been removed since the check above.
+        return await DropEmptyListDayAsync(db, userId, date) == 0;
     }
 
     public async Task RemoveListDayAsync(string userId, DateOnly date)
