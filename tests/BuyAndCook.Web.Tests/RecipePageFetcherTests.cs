@@ -22,6 +22,7 @@ public sealed class RecipePageFetcherTests : IDisposable
     private readonly Recorder _log = new();
     private readonly ConcurrentQueue<string> _resolved = new();
     private readonly ConcurrentQueue<IPEndPoint> _connected = new();
+    private readonly ConcurrentQueue<NetworkStream> _sockets = new();
     private Func<string, IPAddress[]> _dns = _ => [Public];
     private readonly List<RecipePageFetcher> _fetchers = [];
 
@@ -46,9 +47,13 @@ public sealed class RecipePageFetcherTests : IDisposable
                 _connected.Enqueue(endPoint);
                 var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
                 await socket.ConnectAsync(IPAddress.Loopback, _server.Port, cancellationToken);
-                return new NetworkStream(socket, ownsSocket: true);
+                var stream = new NetworkStream(socket, ownsSocket: true);
+                _sockets.Enqueue(stream);
+                return stream;
             },
-            _server.Trust);
+            _server.Root,
+            // The one real timer left would fail handshakes on a starved machine.
+            Timeout.InfiniteTimeSpan);
         _fetchers.Add(fetcher);
         return fetcher;
     }
@@ -242,7 +247,7 @@ public sealed class RecipePageFetcherTests : IDisposable
         {
             attempts.Enqueue(endPoint.Address);
             throw new SocketException((int)SocketError.NetworkUnreachable);
-        }, _server.Trust);
+        }, _server.Root);
         Assert.Equal(RecipeFetchError.Failed, (await fetcher.FetchAsync("user", "https://recipes.test/", default)).Error);
         Assert.Equal([Public, second], attempts);
     }
@@ -257,7 +262,7 @@ public sealed class RecipePageFetcherTests : IDisposable
     [Fact]
     public async Task The_production_fetcher_refuses_localhost()
     {
-        using var fetcher = new RecipePageFetcher(TimeProvider.System, _log);
+        using var fetcher = new RecipePageFetcher(_clock, _log);
         Assert.Equal(RecipeFetchError.NotAllowed, (await fetcher.FetchAsync("user", "https://localhost/", default)).Error);
     }
 
@@ -267,6 +272,76 @@ public sealed class RecipePageFetcherTests : IDisposable
         var result = await FetchAsync("https://stranger.test/");
         Assert.Equal(RecipeFetchError.Failed, result.Error);
         Assert.Empty(_server.Requests);
+    }
+
+    // Only Linux proves this one: macOS does not download through .NET's own client, so there it passes anyway.
+    [Fact]
+    public async Task A_missing_issuer_is_not_downloaded_from_the_certificate()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/issuer.cer";
+        var from = DateTimeOffset.UtcNow.AddDays(-1);
+        using var issuerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var issuerRequest = new CertificateRequest("CN=never sent", issuerKey, HashAlgorithmName.SHA256);
+        issuerRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var issuer = issuerRequest.CreateSelfSigned(from, from.AddDays(30));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=recipes.test", key, HashAlgorithmName.SHA256);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName(Site);
+        request.CertificateExtensions.Add(names.Build());
+        request.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(null, [url]));
+        using var issued = request.Create(issuer, from, from.AddDays(30), RandomNumberGenerator.GetBytes(8));
+        using var withKey = issued.CopyWithPrivateKey(key);
+        using var leaf = X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null);
+        // Offline, so that the server side does not follow the address itself.
+        _server.Context = SslStreamCertificateContext.Create(leaf, null, offline: true);
+
+        var result = await FetchAsync();
+        Assert.False(listener.Pending(), "The fetcher followed the address in the certificate.");
+        Assert.Equal(RecipeFetchError.Failed, result.Error);
+    }
+
+    [Fact]
+    public async Task A_dropped_body_is_not_read_on()
+    {
+        _server.Page = request => request.Path == "/next" ? Reply.Html("x") : Reply.Redirect("/next") with { Trickle = true };
+        Assert.Null((await FetchAsync()).Error);
+        // Draining would keep the socket open, and being read, for two seconds after this.
+        Assert.All(_sockets, socket => Assert.False(socket.CanRead));
+    }
+
+    [Theory]
+    [InlineData("https://\u2488.test/")]
+    [InlineData("https://a\u2100b.test/")]
+    [InlineData("https://\uD800.test/")]
+    [InlineData("https://xn--/")]
+    [InlineData("https://%/")]
+    public async Task An_odd_host_is_a_bad_address(string address) =>
+        Assert.Equal(RecipeFetchError.BadAddress, (await FetchAsync(address)).Error);
+
+    [Fact]
+    public void No_typed_host_makes_the_check_throw()
+    {
+        string[] pieces =
+        [
+            "a", "1", "0", "x", ".", "-", "_", "%", "%2e", "%00", "@", ":", "[", "]", "/", "\\", "?", "#", " ", "\t", "\0",
+            "xn--", "\u2488", "\u2100", "\u3002", "\uFF0E", "\uFF11", "\u00AD", "\u200D", "\u0301", "\u05D0", "\u0627",
+            "\u00DF", "\uD800", "\uDC00", "\U0001F35C", "\uFFFD", "\uFDFA"
+        ];
+        var random = new Random(1);
+        for (var i = 0; i < 200_000; i++)
+        {
+            var host = string.Concat(Enumerable.Range(0, random.Next(1, 12)).Select(_ => pieces[random.Next(pieces.Length)]));
+            var typed = "https://" + host + (i % 2 == 0 ? ".test/" : "");
+            if (RecipePageFetcher.TryNormalize(typed, out var address))
+            {
+                Assert.True(address is { Scheme: "https", Port: 443, UserInfo: "" }, typed);
+                Assert.Equal(UriHostNameType.Dns, address.HostNameType);
+                Assert.False(IPAddress.TryParse(address.Host, out _), typed);
+            }
+        }
     }
 
     [Fact]
@@ -351,6 +426,11 @@ public sealed class RecipePageFetcherTests : IDisposable
     [Theory]
     [InlineData("application/xhtml+xml", null)]
     [InlineData("TEXT/HTML; charset=utf-8", null)]
+    [InlineData("text/html;", null)]
+    [InlineData("text/html; charset=utf-8;", null)]
+    [InlineData("application/xhtml+xml ; ", null)]
+    [InlineData("text/plain;", RecipeFetchError.NotHtml)]
+    [InlineData("text/html, text/plain", RecipeFetchError.NotHtml)]
     [InlineData("text/plain", RecipeFetchError.NotHtml)]
     [InlineData("application/json", RecipeFetchError.NotHtml)]
     [InlineData("image/png", RecipeFetchError.NotHtml)]
@@ -408,19 +488,28 @@ public sealed class RecipePageFetcherTests : IDisposable
     [Fact]
     public async Task A_slow_body_times_out()
     {
-        _clock.Speed = 20;
         _server.Page = _ => Reply.Html("start") with { Stall = true };
-        Assert.Equal(RecipeFetchError.Timeout, (await FetchAsync()).Error);
+        var fetch = FetchAsync();
+        await _server.Stalled;
+        _clock.Expire(TimeSpan.FromSeconds(10));
+        Assert.Equal(RecipeFetchError.Timeout, (await fetch).Error);
     }
 
     [Fact]
     public async Task A_name_that_never_resolves_times_out()
     {
-        _clock.Speed = 20;
-        using var fetcher = new RecipePageFetcher(_clock, _log, (_, _) => new TaskCompletionSource<IPAddress[]>().Task,
-            (_, _) => throw new InvalidOperationException(), _server.Trust);
+        var asked = new TaskCompletionSource();
+        using var fetcher = new RecipePageFetcher(_clock, _log, (_, _) =>
+            {
+                asked.TrySetResult();
+                return new TaskCompletionSource<IPAddress[]>().Task;
+            },
+            (_, _) => throw new InvalidOperationException(), _server.Root);
         // robots.txt is asked first, and its own shorter limit ends the wait.
-        Assert.Equal(RecipeFetchError.Robots, (await fetcher.FetchAsync("user", "https://recipes.test/", default)).Error);
+        var fetch = fetcher.FetchAsync("user", "https://recipes.test/", default);
+        await asked.Task;
+        _clock.Expire(TimeSpan.FromSeconds(5));
+        Assert.Equal(RecipeFetchError.Robots, (await fetch).Error);
     }
 
     [Fact]
@@ -441,6 +530,7 @@ public sealed class RecipePageFetcherTests : IDisposable
     [Theory]
     [InlineData("text/html; charset=windows-1251", "")]
     [InlineData("text/html; charset=\"Windows-1251\"", "")]
+    [InlineData("text/html; charset=windows-1251;", "")]
     [InlineData("text/html", "<meta charset=\"windows-1251\">")]
     [InlineData("text/html", "<META http-equiv='Content-Type' content='text/html; charset=cp1251'>")]
     [InlineData("text/html; charset=nonsense", "<meta charset=windows-1251>")]
@@ -492,6 +582,25 @@ public sealed class RecipePageFetcherTests : IDisposable
     public void Robots_rules_are_read(string robots, bool allowed) =>
         Assert.Equal(allowed, RobotsRules.Allows(robots, "/recipe/%D0%B1%D0%BE%D1%80%D1%89?print=1"));
 
+    [Theory]
+    [InlineData("/a%2Fb", "/a/b", true)]
+    [InlineData("/a/b", "/a%2Fb", true)]
+    [InlineData("/a%2fb", "/a%2Fb", false)]
+    [InlineData("/a%2A", "/abc", true)]
+    [InlineData("/a%2A", "/a*", false)]
+    [InlineData("/a%2A", "/a%2a", false)]
+    [InlineData("/a%24", "/a", true)]
+    [InlineData("/a%24", "/a$b", false)]
+    [InlineData("/a$b", "/a$b", false)]
+    [InlineData("/%72ecipe", "/recipe", false)]
+    [InlineData("/recipe", "/%72ecipe", false)]
+    [InlineData("/~cook", "/%7Ecook", false)]
+    [InlineData("/борщ", "/%d0%b1%d0%be%d1%80%d1%89", false)]
+    [InlineData("/a b", "/a%20b", false)]
+    [InlineData("/a?x=1", "/a%3Fx=1", true)]
+    public void Only_unreserved_escapes_are_normalised(string rule, string path, bool allowed) =>
+        Assert.Equal(allowed, RobotsRules.Allows("User-agent: *\nDisallow: " + rule, path));
+
     [Fact]
     public async Task A_disallowed_page_is_not_requested()
     {
@@ -515,9 +624,11 @@ public sealed class RecipePageFetcherTests : IDisposable
     [Fact]
     public async Task A_stalled_robots_refuses()
     {
-        _clock.Speed = 20;
         _server.Robots = _ => Reply.Text("User-agent: *") with { Stall = true };
-        Assert.Equal(RecipeFetchError.Robots, (await FetchAsync()).Error);
+        var fetch = FetchAsync();
+        await _server.Stalled;
+        _clock.Expire(TimeSpan.FromSeconds(5));
+        Assert.Equal(RecipeFetchError.Robots, (await fetch).Error);
     }
 
     [Fact]
@@ -622,17 +733,67 @@ public sealed class RecipePageFetcherTests : IDisposable
         return output.ToArray();
     }
 
-    /// <summary>A clock moved by hand; timers are real, divided by <see cref="Speed"/>.</summary>
+    /// <summary>A clock moved by hand. Its timers fire only when a test says so, however slow the machine is.</summary>
     private sealed class Clock : TimeProvider
     {
-        public DateTimeOffset Now { get; set; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        private readonly List<Manual> _timers = [];
 
-        public int Speed { get; set; } = 1;
+        public DateTimeOffset Now { get; set; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
         public override DateTimeOffset GetUtcNow() => Now;
 
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
-            base.CreateTimer(callback, state, dueTime / Speed, period);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new Manual(this, () => callback(state), dueTime);
+            lock (_timers)
+            {
+                _timers.Add(timer);
+            }
+
+            return timer;
+        }
+
+        public void Expire(TimeSpan limit)
+        {
+            Manual[] due;
+            lock (_timers)
+            {
+                due = _timers.Where(timer => timer.Due == limit).ToArray();
+            }
+
+            Assert.NotEmpty(due);
+            foreach (var timer in due)
+            {
+                timer.Fire();
+            }
+        }
+
+        private sealed class Manual(Clock clock, Action fire, TimeSpan due) : ITimer
+        {
+            public TimeSpan Due { get; private set; } = due;
+
+            public Action Fire => fire;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                Due = dueTime;
+                return true;
+            }
+
+            public void Dispose()
+            {
+                lock (clock._timers)
+                {
+                    clock._timers.Remove(this);
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     private sealed class Recorder : ILogger<RecipePageFetcher>
@@ -661,6 +822,7 @@ public sealed class RecipePageFetcherTests : IDisposable
         public string? Encoding { get; init; }
         public bool DeclareLength { get; init; } = true;
         public bool Stall { get; init; }
+        public bool Trickle { get; init; }
         public Task? After { get; init; }
 
         public static Reply Html(string body) => new(200, "text/html; charset=utf-8", System.Text.Encoding.UTF8.GetBytes(body));
@@ -677,16 +839,10 @@ public sealed class RecipePageFetcherTests : IDisposable
         private static readonly Lazy<(X509Certificate2 Server, X509Certificate2 Root)> Certificates = new(Issue);
 
         private readonly X509Certificate2 _certificate = Certificates.Value.Server;
+        private readonly TaskCompletionSource _stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public TlsServer()
         {
-            Trust = new X509ChainPolicy
-            {
-                TrustMode = X509ChainTrustMode.CustomRootTrust,
-                RevocationMode = X509RevocationMode.NoCheck
-            };
-            Trust.CustomTrustStore.Add(Certificates.Value.Root);
-
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _ = AcceptAsync();
@@ -715,7 +871,9 @@ public sealed class RecipePageFetcherTests : IDisposable
         }
 
         public int Port { get; }
-        public X509ChainPolicy Trust { get; }
+        public X509Certificate2 Root => Certificates.Value.Root;
+        public SslStreamCertificateContext? Context { get; set; }
+        public Task Stalled => _stalled.Task;
         public ConcurrentQueue<Request> Requests { get; } = new();
         public Func<Request, Reply> Robots { get; set; } = _ => new Reply(404, null, []);
         public Func<Request, Reply> Page { get; set; } = _ => Reply.Html("<p>Борщ</p>");
@@ -724,6 +882,16 @@ public sealed class RecipePageFetcherTests : IDisposable
         {
             _stop.Cancel();
             _listener.Stop();
+        }
+
+        // A body that never ends, until writing to the closed connection fails.
+        private async Task TrickleAsync(SslStream stream)
+        {
+            while (true)
+            {
+                await stream.WriteAsync("x"u8.ToArray(), _stop.Token);
+                await Task.Delay(20, _stop.Token);
+            }
         }
 
         private async Task AcceptAsync()
@@ -746,7 +914,11 @@ public sealed class RecipePageFetcherTests : IDisposable
             {
                 using var owned = client;
                 await using var stream = new SslStream(client.GetStream());
-                await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = _certificate }, _stop.Token);
+                await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = Context is null ? _certificate : null,
+                    ServerCertificateContext = Context
+                }, _stop.Token);
                 var reader = new StreamReader(stream, System.Text.Encoding.ASCII, leaveOpen: true);
                 if (await reader.ReadLineAsync(_stop.Token) is not { } first)
                 {
@@ -768,17 +940,25 @@ public sealed class RecipePageFetcherTests : IDisposable
                     await reply.After;
                 }
 
-                var head = new StringBuilder($"HTTP/1.1 {reply.Status} X\r\nConnection: close\r\n");
+                var head = new StringBuilder($"HTTP/1.1 {reply.Status} X\r\n");
+                if (!reply.Trickle) head.Append("Connection: close\r\n");
                 if (reply.Type is not null) head.Append($"Content-Type: {reply.Type}\r\n");
                 if (reply.Location is not null) head.Append($"Location: {reply.Location}\r\n");
                 if (reply.Encoding is not null) head.Append($"Content-Encoding: {reply.Encoding}\r\n");
-                if (reply.Stall) head.Append($"Content-Length: {reply.Body.Length + 1}\r\n");
+                if (reply.Trickle) head.Append("Content-Length: 10000\r\n");
+                else if (reply.Stall) head.Append($"Content-Length: {reply.Body.Length + 1}\r\n");
                 else if (reply.DeclareLength && reply.Status != 204) head.Append($"Content-Length: {reply.Body.Length}\r\n");
                 await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(head.Append("\r\n").ToString()), _stop.Token);
                 await stream.WriteAsync(reply.Body, _stop.Token);
                 await stream.FlushAsync(_stop.Token);
+                if (reply.Trickle)
+                {
+                    await TrickleAsync(stream);
+                }
+
                 if (reply.Stall)
                 {
+                    _stalled.TrySetResult();
                     await Task.Delay(Timeout.Infinite, _stop.Token);
                 }
 

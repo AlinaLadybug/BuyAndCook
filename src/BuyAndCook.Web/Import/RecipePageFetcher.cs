@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -53,13 +54,14 @@ public sealed partial class RecipePageFetcher : IDisposable
     {
     }
 
-    /// <summary>For tests: names, sockets and trusted roots. The checks themselves cannot be replaced.</summary>
+    /// <summary>For tests: names, sockets, one extra root and the connect timer. The checks cannot be replaced.</summary>
     internal RecipePageFetcher(
         TimeProvider time,
         ILogger<RecipePageFetcher> logger,
         Func<string, CancellationToken, Task<IPAddress[]>> resolve,
         Func<IPEndPoint, CancellationToken, ValueTask<Stream>> connect,
-        X509ChainPolicy? trust)
+        X509Certificate2? testRoot,
+        TimeSpan? connectTimeout = null)
     {
         _time = time;
         _logger = logger;
@@ -75,16 +77,38 @@ public sealed partial class RecipePageFetcher : IDisposable
             // No trace identifiers of our own requests in what a stranger's server receives.
             ActivityHeadersPropagator = null,
             AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TotalTime,
+            // Bounds a connection attempt that outlives its request. A real timer: the handler takes no TimeProvider.
+            ConnectTimeout = connectTimeout ?? TotalTime,
             PooledConnectionLifetime = TimeSpan.FromMinutes(1),
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
-            MaxResponseDrainSize = 64 * 1024,
-            SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = trust },
+            // A response we drop is closed at once: draining would read on after the slot and the deadline.
+            MaxResponseDrainSize = 0,
+            ResponseDrainTimeout = TimeSpan.Zero,
+            SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = ChainPolicy(testRoot) },
             ConnectCallback = (context, cancellationToken) => ConnectCheckedAsync(context.DnsEndPoint, cancellationToken)
         });
     }
 
     public void Dispose() => _http.Dispose();
+
+    // By default .NET downloads a missing issuer from an address written in the server's certificate, and
+    // revocation lists too, through its own client and past ConnectCheckedAsync.
+    private static X509ChainPolicy ChainPolicy(X509Certificate2? testRoot)
+    {
+        var policy = new X509ChainPolicy
+        {
+            DisableCertificateDownloads = true,
+            RevocationMode = X509RevocationMode.NoCheck,
+            VerificationTimeIgnored = true
+        };
+        if (testRoot is not null)
+        {
+            policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            policy.CustomTrustStore.Add(testRoot);
+        }
+
+        return policy;
+    }
 
     public async Task<RecipeFetchResult> FetchAsync(string userId, string address, CancellationToken cancellationToken)
     {
@@ -138,7 +162,7 @@ public sealed partial class RecipePageFetcher : IDisposable
                     return Refuse(page, RecipeFetchError.Failed);
                 }
 
-                var type = response.Content.Headers.ContentType;
+                var type = ContentType(response.Content);
                 if (!string.Equals(type?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase)
                     && !string.Equals(type?.MediaType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
                 {
@@ -163,6 +187,14 @@ public sealed partial class RecipePageFetcher : IDisposable
                 : RecipeFetchError.Failed);
         }
     }
+
+    // .NET refuses a trailing ";", which real servers send.
+    private static MediaTypeHeaderValue? ContentType(HttpContent content) =>
+        content.Headers.ContentType
+        ?? (content.Headers.NonValidated.TryGetValues("Content-Type", out var raw)
+            && MediaTypeHeaderValue.TryParse(raw.ToString().TrimEnd(';', ' ', '\t'), out var parsed)
+                ? parsed
+                : null);
 
     private async Task<RecipeFetchError?> CheckRobotsAsync(Uri page, CancellationToken cancellationToken)
     {
@@ -263,34 +295,38 @@ public sealed partial class RecipePageFetcher : IDisposable
     internal static bool TryNormalize(string? address, out Uri normalized)
     {
         normalized = null!;
-        if (address is null || address.Length > MaxAddressLength
-            || !Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri)
-            || uri.Scheme != Uri.UriSchemeHttps || uri.Port != 443 || uri.UserInfo.Length > 0
-            || uri.HostNameType != UriHostNameType.Dns)
+        if (address is null || address.Length > MaxAddressLength)
         {
             return false;
         }
 
-        string host;
+        // Uri and IdnMapping throw for some odd hosts, at construction or later at a property.
         try
         {
-            host = new IdnMapping().GetAscii(uri.IdnHost.TrimEnd('.')).ToLowerInvariant();
+            if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri)
+                || uri.Scheme != Uri.UriSchemeHttps || uri.Port != 443 || uri.UserInfo.Length > 0
+                || uri.HostNameType != UriHostNameType.Dns)
+            {
+                return false;
+            }
+
+            var host = new IdnMapping().GetAscii(uri.IdnHost.TrimEnd('.')).ToLowerInvariant();
+
+            // Checked again after the mapping: full-width digits and dots turn into an IP literal.
+            if (!HostName().IsMatch(host) || IPAddress.TryParse(host, out _)
+                || !Uri.TryCreate("https://" + host + uri.PathAndQuery, UriKind.Absolute, out var result)
+                || result.HostNameType != UriHostNameType.Dns || result.AbsoluteUri.Length > MaxAddressLength)
+            {
+                return false;
+            }
+
+            normalized = result;
+            return true;
         }
-        catch (ArgumentException)
+        catch (Exception exception) when (exception is UriFormatException or ArgumentException or InvalidOperationException)
         {
             return false;
         }
-
-        // Checked again after the mapping: full-width digits and dots turn into an IP literal.
-        if (!HostName().IsMatch(host) || IPAddress.TryParse(host, out _)
-            || !Uri.TryCreate("https://" + host + uri.PathAndQuery, UriKind.Absolute, out var result)
-            || result.HostNameType != UriHostNameType.Dns || result.AbsoluteUri.Length > MaxAddressLength)
-        {
-            return false;
-        }
-
-        normalized = result;
-        return true;
     }
 
     private static bool TryFollow(Uri from, Uri location, out Uri next)

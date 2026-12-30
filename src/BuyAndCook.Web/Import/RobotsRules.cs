@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace BuyAndCook.Web.Import;
 
 /// <summary>The part of RFC 9309 needed to ask about one path: our group or "*", longest rule wins.</summary>
@@ -42,7 +44,7 @@ internal static class RobotsRules
                     continue;
                 }
 
-                var rule = (key == "allow", Uri.UnescapeDataString(value));
+                var rule = (key == "allow", Pattern(value));
                 if (forUs)
                 {
                     ours.Add(rule);
@@ -55,13 +57,55 @@ internal static class RobotsRules
             }
         }
 
-        var path = Uri.UnescapeDataString(pathAndQuery);
+        var path = Normalize(pathAndQuery);
         var best = (named ? ours : everyone)
             .Where(rule => Matches(rule.Pattern, path))
             .OrderByDescending(rule => rule.Pattern.Length)
             .ThenByDescending(rule => rule.Allow)
             .FirstOrDefault();
         return best.Pattern is null || best.Allow;
+    }
+
+    // "*" and a final "$" stay wildcards; everything between them is compared like a path.
+    private static string Pattern(string value)
+    {
+        var anchored = value.EndsWith('$');
+        var parts = (anchored ? value[..^1] : value).Split('*').Select(Normalize);
+        return string.Join('*', parts) + (anchored ? "$" : "");
+    }
+
+    // RFC 9309: only escapes of unreserved characters are decoded, so "%2F" never becomes "/".
+    // What a path cannot hold as it is, and a literal "*" or "$", is escaped.
+    private static string Normalize(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var result = new StringBuilder(bytes.Length);
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            var value = bytes[i];
+            var escaped = value == '%' && i + 2 < bytes.Length
+                && char.IsAsciiHexDigit((char)bytes[i + 1]) && char.IsAsciiHexDigit((char)bytes[i + 2]);
+            if (escaped)
+            {
+                value = Convert.ToByte(new string([(char)bytes[i + 1], (char)bytes[i + 2]]), 16);
+                i += 2;
+            }
+
+            var character = (char)value;
+            var plain = escaped
+                ? char.IsAsciiLetterOrDigit(character) || "-._~".Contains(character)
+                : character is > ' ' and < '\x7f' && !"*$%\"<>\\^`{|}".Contains(character);
+            if (plain)
+            {
+                result.Append(character);
+            }
+            else
+            {
+                result.Append('%').Append(value.ToString("X2"));
+            }
+        }
+
+        return result.ToString();
     }
 
     // "*" is any run of characters and a final "$" is the end. No regex: the pattern comes from a stranger.
