@@ -1,0 +1,119 @@
+@page "/help"
+@layout ShopLayout
+@using Microsoft.AspNetCore.Components.Authorization
+
+<PageTitle>Допомога · BuyAndCook</PageTitle>
+<HeadContent>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+</HeadContent>
+
+<div class="ui">
+    <header class="ui-header">
+        <nav class="ui-header-nav" aria-label="Розділи">
+            <a class="ui-navlink" href="/">Рецепти</a>
+            <a class="ui-navlink" href="/calendar" target="@Target">Календар</a>
+            <a class="ui-navlink" href="@ListUrl" target="@Target">Список</a>
+            <a class="ui-navlink" href="/saved" target="@Target">Збережені</a>
+        </nav>
+        <span class="ui-wordmark">BuyAndCook</span>
+        @if (_guest)
+        {
+            @* target="_top" makes the browser load the login page instead of the interactive router. *@
+            <a class="ui-btn ui-btn-outline ui-btn-small ui-logout" href="@LoginUrl" target="_top">Увійти</a>
+        }
+        else
+        {
+            <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
+                <AntiforgeryToken />
+                <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
+            </form>
+        }
+    </header>
+
+    <main>
+        <div class="ui-wrap">
+            <div class="ui-finder">
+                <h1 class="ui-display">Допомога</h1>
+            </div>
+
+            <div class="ui-help">
+                <section>
+                    <h2>Як знайти рецепт</h2>
+                    <p>Напиши в пошуку назву страви або продукт. Категорії над рецептами звужують список. Натисни на страву, щоб побачити інгредієнти.</p>
+                    <a class="ui-link" href="/">До рецептів</a>
+                </section>
+
+                <section>
+                    <h2>Коли потрібен акаунт</h2>
+                    <p>Без входу видно інгредієнти й посилання на джерело. Кроки приготування відкриваються після входу. План, календар, список покупок і збережені рецепти теж потребують акаунта, бо зберігаються в ньому.</p>
+                    @if (_guest)
+                    {
+                        <a class="ui-link" href="@LoginUrl" target="_top">Увійти або зареєструватися</a>
+                    }
+                </section>
+
+                <section>
+                    <h2>План і календар</h2>
+                    <p>Кнопка «Додати» кладе страву в план. У календарі кожен день має сніданок, обід і вечерю, а для страви можна задати від 1 до 20 порцій. Кількість продуктів від порцій не залежить.</p>
+                    <a class="ui-link" href="/calendar" target="@Target">Відкрити календар</a>
+                </section>
+
+                <section>
+                    <h2>Список покупок</h2>
+                    <p>У списку є продукти для страв із плану та з днів календаря, доданих кнопкою «Додати день у список». Кількість однакових продуктів сумується, зокрема грами з кілограмами та мілілітри з літрами. «За смаком» стоїть окремо лише тоді, коли жодна страва не називає кількості цього продукту. Якщо страва трапляється двічі, продукти для неї рахуються двічі.</p>
+                    <a class="ui-link" href="@ListUrl" target="@Target">Відкрити список</a>
+                </section>
+
+                <section>
+                    <h2>Кошик Сільпо</h2>
+                    <p>У списку покупок натисни «Зібрати кошик у Сільпо» та увійди у свій акаунт Сільпо. Перевір товари й кількість, перш ніж додати їх. Те, що вже є в кошику, не зникає. Замовлення оплачуєш на сайті Сільпо.</p>
+                    @if (!_guest)
+                    {
+                        <a class="ui-link" href="/silpo">Відкрити кошик Сільпо</a>
+                    }
+                </section>
+
+                <section>
+                    <h2>Звідки рецепти</h2>
+                    <p>Рецепти взято з інших сайтів. У рецепті є посилання на оригінал, а якщо автор відомий, то і його ім'я.</p>
+                </section>
+            </div>
+
+            <HelpFooter Current="true" />
+        </div>
+    </main>
+
+    <nav class="ui-tabbar" aria-label="Розділи">
+        <a href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM9 3v4M15 3v4" /></svg>
+            Рецепти
+        </a>
+        <a href="/calendar" target="@Target">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5ZM5 10h14M9 3v4M15 3v4" /></svg>
+            Календар
+        </a>
+        <a href="@ListUrl" target="@Target">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>
+            Список
+        </a>
+        <a href="/saved" target="@Target">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+            Збережені
+        </a>
+    </nav>
+</div>
+
+@code {
+    private const string LoginUrl = "/login?returnUrl=%2Fhelp";
+
+    [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
+
+    private bool _guest;
+
+    // A guest's links to pages with an account load in full, so the login page keeps the return address.
+    private string? Target => _guest ? "_top" : null;
+    private string ListUrl => _guest ? "/login?returnUrl=%2F" : "/?list=1";
+
+    protected override async Task OnInitializedAsync() =>
+        _guest = (await Authentication).User.Identity?.IsAuthenticated != true;
+}

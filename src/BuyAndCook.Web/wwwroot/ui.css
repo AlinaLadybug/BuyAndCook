@@ -230,6 +230,13 @@ details.ui-sources { display: block; }
 .ui-queries { align-self: stretch; padding: 12px; border-radius: 8px; background: #fff; color: var(--muted); font-size: 14px; white-space: pre-line; }
 .ui-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 
+/* Help, and the footer that leads to it. The footer is inside main, so the fixed bars never cover it. */
+.ui-help { max-width: 720px; }
+.ui-help section { margin-top: 40px; }
+.ui .ui-help h2 { margin: 0 0 8px; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui-help p { margin: 0; }
+.ui-footer { display: flex; justify-content: center; align-self: stretch; margin-top: 40px; }
+
 @keyframes ui-from-right { from { transform: translateX(40px); opacity: 0; } }
 @keyframes ui-from-bottom { from { transform: translateY(40px); opacity: 0; } }
 
