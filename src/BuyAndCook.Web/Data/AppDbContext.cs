@@ -49,6 +49,28 @@ public sealed class ListTick
     public required double Quantity { get; set; }
 }
 
+/// <summary>A recipe a person added for themselves. No one else sees it.</summary>
+public sealed class OwnRecipe
+{
+    private const string IdPrefix = "own-";
+
+    public required string UserId { get; set; }
+    public required string Id { get; set; }
+    public required string Name { get; set; }
+    public string? SourceUrl { get; set; }
+    public string? Author { get; set; }
+    public int? Servings { get; set; }
+    public int? TotalMinutes { get; set; }
+    public required string IngredientsJson { get; set; }
+    public required string StepsJson { get; set; }
+    public required DateTime CreatedAt { get; set; } // UTC
+
+    public static string NewId() => IdPrefix + Guid.NewGuid().ToString("N");
+
+    // No catalogue id starts like this.
+    public static bool IsOwnId(string id) => id.StartsWith(IdPrefix, StringComparison.Ordinal);
+}
+
 public sealed class SearchWord
 {
     public required string UserId { get; set; }
@@ -70,6 +92,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
     public DbSet<CalendarEntry> CalendarEntries => Set<CalendarEntry>();
     public DbSet<ListDay> ListDays => Set<ListDay>();
     public DbSet<ListTick> ListTicks => Set<ListTick>();
+    public DbSet<OwnRecipe> OwnRecipes => Set<OwnRecipe>();
     public DbSet<SearchWord> SearchWords => Set<SearchWord>();
     public DbSet<SilpoSecret> SilpoSecrets => Set<SilpoSecret>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
@@ -103,6 +126,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
         {
             tick.HasKey(x => new { x.UserId, x.Product, x.Unit });
             tick.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+        builder.Entity<OwnRecipe>(own =>
+        {
+            own.HasKey(x => new { x.UserId, x.Id });
+            own.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
         });
         builder.Entity<SearchWord>(word =>
         {

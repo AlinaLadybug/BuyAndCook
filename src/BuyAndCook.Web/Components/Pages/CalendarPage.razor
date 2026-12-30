@@ -10,13 +10,14 @@
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using System.Globalization
-@inject IRecipeProvider RecipeProvider
+@inject RecipeLibrary Library
 @inject UserStore UserData
 @inject ShoppingListGenerator ShoppingListGenerator
 @inject AuthenticationStateProvider Authentication
 @inject IJSRuntime JS
 @inject ILogger<CalendarPage> Logger
 @inject NavigationManager Navigation
+@inject TimeProvider Clock
 
 <PageTitle>Календар · BuyAndCook</PageTitle>
 <HeadContent>
@@ -54,12 +55,12 @@
                 @if (_entries != null && !_loadFailed && _today >= _monday && _today <= _monday.AddDays(6))
                 {
                     <button type="button" class="ui-btn ui-btn-outline ui-btn-small ui-to-today" disabled="@(!_isInteractive)"
-                            @onclick="async () => await TodaySection.FocusAsync()">До сьогодні</button>
+                            @onclick="FocusTodayAsync">До сьогодні</button>
                 }
             </div>
             <nav class="ui-actions ui-weeks" aria-label="Тижні">
                 <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(-7))" aria-label="Попередній тиждень"><span>Попередній<span> тиждень</span></span></a>
-                <a class="ui-btn ui-btn-outline ui-btn-small" href="/calendar" aria-label="Поточний тиждень"><span>Поточний<span> тиждень</span></span></a>
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="/calendar" aria-label="Поточний тиждень" @onclick="ShowCurrentWeekAsync"><span>Поточний<span> тиждень</span></span></a>
                 <a class="ui-btn ui-btn-outline ui-btn-small" href="@WeekUrl(_monday.AddDays(7))" aria-label="Наступний тиждень"><span>Наступний<span> тиждень</span></span></a>
             </nav>
 
@@ -426,7 +427,8 @@
 
     [SupplyParameterFromQuery] private string? Week { get; set; }
 
-    private DateOnly _today;
+    // Read at every use: the tab may have been open since yesterday.
+    private DateOnly _today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(Clock.GetUtcNow().UtcDateTime, "Europe/Kyiv"));
     private DateOnly _monday;
     private DateOnly? _shownMonday;
     private Dictionary<string, Recipe> _recipes = new();
@@ -478,6 +480,9 @@
     private sealed record WeekPreview(DateOnly To, List<CalendarEntry> Moving, List<CalendarEntry> Staying, bool FromListedDay, List<DateOnly> Unlisted);
 
     private IJSObjectReference? _module;
+    private IJSObjectReference? _returnsModule;
+    private IJSObjectReference? _returns; // tells when the person is back at the tab
+    private DotNetObjectReference<CalendarPage>? _self;
     private bool _left; // the page was left
     private ElementReference _dialog;
     private ElementReference _moveDialog;
@@ -486,14 +491,28 @@
     private readonly ElementReference[] _daySections = new ElementReference[7];
     private readonly Dictionary<(DateOnly, Meal), ElementReference> _addButtons = new();
 
-    private ElementReference TodaySection => _daySections[_today.DayNumber - _monday.DayNumber];
+    // The button may be from before midnight: on a Monday today is no longer in the shown week.
+    private async Task FocusTodayAsync()
+    {
+        var index = _today.DayNumber - _monday.DayNumber;
+        if (index is >= 0 and < 7)
+        {
+            await _daySections[index].FocusAsync();
+        }
+    }
+
+    // Over a Sunday night the address stays the same, so following the link alone would change nothing.
+    private Task ShowCurrentWeekAsync() => Week == null ? OnParametersSetAsync() : Task.CompletedTask;
+
+    // Draws the page with the current day. Nothing is read: an idle or returning tab costs no queries.
+    [JSInvokable]
+    public void Returned() => StateHasChanged();
 
     protected override async Task OnInitializedAsync() =>
         _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
 
     protected override async Task OnParametersSetAsync()
     {
-        _today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "Europe/Kyiv"));
         var date = DateOnly.TryParseExact(Week, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var asked)
             && asked >= FirstDate && asked <= LastDate ? asked : _today;
         _monday = Monday(date);
@@ -532,23 +551,62 @@
     {
         if (firstRender)
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
+            // The page may be left during each await: what arrives late is let go at once.
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Home.razor.js");
+            if (_left)
+            {
+                await UnlessLeftAsync(() => module.DisposeAsync());
+                return;
+            }
+
+            _module = module;
             _isInteractive = true;
             StateHasChanged();
+            var returnsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/CalendarPage.razor.js");
+            if (_left)
+            {
+                await UnlessLeftAsync(() => returnsModule.DisposeAsync());
+                return;
+            }
+
+            _returnsModule = returnsModule;
+            _self = DotNetObjectReference.Create(this);
+            var returns = await returnsModule.InvokeAsync<IJSObjectReference>("watch", _self);
+            if (_left)
+            {
+                await UnlessLeftAsync(async () =>
+                {
+                    await returns.InvokeVoidAsync("stop");
+                    await returns.DisposeAsync();
+                });
+                return;
+            }
+
+            _returns = returns;
         }
     }
 
     public async ValueTask DisposeAsync()
     {
         _left = true;
-        if (_module == null)
-        {
-            return;
-        }
-
+        _self?.Dispose();
         try
         {
-            await _module.DisposeAsync();
+            if (_returns != null)
+            {
+                await _returns.InvokeVoidAsync("stop");
+                await _returns.DisposeAsync();
+            }
+
+            if (_returnsModule != null)
+            {
+                await _returnsModule.DisposeAsync();
+            }
+
+            if (_module != null)
+            {
+                await _module.DisposeAsync();
+            }
         }
         catch (JSDisconnectedException)
         {
@@ -561,7 +619,7 @@
         var load = ++_load;
         try
         {
-            _recipes = (await RecipeProvider.GetRecipesAsync()).ToDictionary(recipe => recipe.Id);
+            _recipes = (await Library.GetAsync(_userId)).ToDictionary(recipe => recipe.Id);
             var read = await ReadAsync(_monday);
             // Another week may have been asked for meanwhile.
             if (load == _load)
@@ -696,7 +754,7 @@
             await FocusAddAsync(entry);
             // Whether the day is still listed: another device may have changed it, so it is not guessed.
             await ReloadWeekAsync();
-            await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+            await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
         }
     }
 
@@ -732,7 +790,7 @@
             {
                 await UserData.RemoveListDayAsync(_userId, day);
                 _listDays.Remove(day);
-                await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+                await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
             }
             else
             {
@@ -1002,7 +1060,7 @@
             // Shown even if the week cannot be read again.
             _entries?.RemoveAll(other => SameDish(other, dish));
             await ReloadWeekAsync();
-            await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+            await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
             if (opening != _opening)
             {
                 return;
@@ -1143,7 +1201,7 @@
             var stayed = result.Stayed.Count(entry => _recipes.ContainsKey(entry.RecipeId));
             if (result.Moved.Count > 0)
             {
-                await UserData.ForgetStaleTicksAsync(_userId, RecipeProvider, Logger);
+                await UserData.ForgetStaleTicksAsync(_userId, Library, Logger);
             }
 
             // The store found nothing to move: the calendar changed after the preview.
@@ -1250,6 +1308,9 @@
         {
         }
         catch (JSException) when (_left)
+        {
+        }
+        catch (JSDisconnectedException)
         {
         }
     }

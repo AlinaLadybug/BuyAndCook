@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { register } = require('./account');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const plov = recipes.find((recipe) => recipe.id === 'plov-pork');
@@ -217,4 +218,30 @@ test('a guest signs in and plans the week', async ({ page, request }) => {
   await page.keyboard.press('Escape');
   // The reload after the failure shows what the store has now: nothing.
   await expect(page.locator('.ui-meal li')).toHaveCount(0);
+});
+
+// The new day itself is covered by the unit tests: a browser cannot move the server's clock.
+test('tells the page that the person is back at the tab, and nothing while it is left alone', async ({ page }) => {
+  const sent = [];
+  page.on('websocket', (socket) => socket.on('framesent', (frame) => sent.push(String(frame.payload))));
+  await register(page);
+  await page.goto('/calendar');
+  await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
+  const returns = () => sent.filter((frame) => frame.includes('Returned')).length;
+  const told = async (fire) => {
+    const before = returns();
+    await page.evaluate(fire);
+    await expect.poll(returns, { timeout: 1000 }).toBeGreaterThan(before);
+  };
+
+  // The listeners come a moment after the page is ready.
+  await expect(() => told(() => document.dispatchEvent(new Event('visibilitychange')))).toPass();
+
+  const before = returns();
+  await page.waitForTimeout(1000);
+  expect(returns()).toBe(before);
+
+  // The connection came back after the person did: the reconnect dialog says so.
+  await told(() => document.getElementById('components-reconnect-modal')
+    .dispatchEvent(new CustomEvent('components-reconnect-state-changed', { detail: { state: 'hide' } })));
 });

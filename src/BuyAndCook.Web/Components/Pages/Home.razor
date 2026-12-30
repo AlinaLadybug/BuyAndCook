@@ -15,6 +15,7 @@
 @using System.Globalization
 @using System.Linq
 @inject IRecipeProvider RecipeProvider
+@inject RecipeLibrary Library
 @inject ShoppingListGenerator ShoppingListGenerator
 @inject IGroceryProviderRegistry GroceryProviderRegistry
 @inject IExternalLinkService ExternalLinkService
@@ -132,6 +133,10 @@
                 @if (SavedUnknown)
                 {
                     <p class="ui-error" role="alert">@SavedLoadError</p>
+                }
+                @if (_ownFailed)
+                {
+                    <p class="ui-error" role="alert">Не вдалося завантажити твої рецепти. Онови сторінку.</p>
                 }
                 <div class="ui-filters">
                     <div class="ui-tabs" role="group" aria-label="Категорії">
@@ -326,7 +331,11 @@
                         <div class="ui-share ui-noprint" @key="_opening">
                             @{ var link = RecipeLink(active.Id); }
                             <div class="ui-actions">
-                                <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-share data-title="@active.Name" data-url="@link">Поділитися</button>
+                                @* The address of an own recipe opens for its owner only. *@
+                                @if (!active.IsOwn)
+                                {
+                                    <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-share data-title="@active.Name" data-url="@link">Поділитися</button>
+                                }
                                 <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-print>Надрукувати</button>
                             </div>
                             <p class="ui-muted" role="status" data-share-status></p>
@@ -631,6 +640,7 @@
     private MetroCart? _metroCart;
     private string? _userId; // null for a guest
     private bool _loadFailed;
+    private bool _ownFailed; // the own recipes did not load: only the catalogue is shown
     private IJSObjectReference? _module;
     private bool _left; // the page was left
     private ElementReference _recipeDialog;
@@ -746,10 +756,11 @@
     private async Task LoadAsync()
     {
         _loadFailed = false;
-        List<Recipe> recipes;
+        _ownFailed = false;
+        List<Recipe> catalogue;
         try
         {
-            recipes = (await RecipeProvider.GetRecipesAsync()).ToList();
+            catalogue = (await RecipeProvider.GetRecipesAsync()).ToList();
         }
         catch (Exception ex)
         {
@@ -758,11 +769,26 @@
             return;
         }
 
+        var recipes = catalogue.ToList();
         if (_userId != null)
         {
             try
             {
-                await ReadListAsync(recipes);
+                recipes.AddRange(await UserData.GetOwnRecipesAsync(_userId));
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Own recipes loading failed");
+                _ownFailed = true;
+            }
+
+            try
+            {
+                if (!await ReadListAsync(recipes))
+                {
+                    _planFailed = true;
+                    _mealPlanError = PlanLoadFailed;
+                }
             }
             catch (Exception ex)
             {
@@ -782,7 +808,7 @@
         }
 
         _categories = CategoryTable.Where(category => recipes.Any(category.Matches)).ToList();
-        _dish = DishOfTheDay(recipes);
+        _dish = DishOfTheDay(catalogue);
         _hasTimes = recipes.Any(recipe => recipe.TotalMinutes is > 0);
         _recipes = recipes;
         GenerateShoppingList();
@@ -790,9 +816,28 @@
     }
 
     // A recipe can leave the dataset; its plan and calendar entries are then ignored.
-    private async Task ReadListAsync(List<Recipe> recipes)
+    // False when the list names an own recipe that could not be loaded.
+    private async Task<bool> ReadListAsync(List<Recipe> recipes)
     {
         var toBuy = await UserData.GetToBuyAsync(_userId!);
+        var complete = true;
+        // An own recipe added since the page was loaded, or one that did not load then.
+        if (toBuy.RecipeIds.Any(id => OwnRecipe.IsOwnId(id) && recipes.All(recipe => recipe.Id != id)))
+        {
+            try
+            {
+                var own = await UserData.GetOwnRecipesAsync(_userId!);
+                recipes.RemoveAll(recipe => recipe.IsOwn);
+                recipes.AddRange(own);
+                _ownFailed = false;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Own recipes loading failed");
+                complete = false;
+            }
+        }
+
         var known = recipes.Select(recipe => recipe.Id).ToHashSet();
         var plan = toBuy.Plan.Where(known.Contains).ToHashSet();
         foreach (var id in _toggled ?? Enumerable.Empty<string>())
@@ -804,7 +849,8 @@
         _selectedIds.UnionWith(plan);
         _listDays = toBuy.Days.Where(entry => known.Contains(entry.RecipeId) && !_removedDays.Contains(entry.Date)).ToList();
         // By what is stored: a change not yet saved must not cost a tick.
-        await UserData.ForgetStaleTicksAsync(_userId!, RecipeProvider, Logger, toBuy);
+        await UserData.ForgetStaleTicksAsync(_userId!, Library, Logger, toBuy);
+        return complete;
     }
 
     // The plan or a listed day may have changed in another tab or on the phone since the page was opened.
@@ -819,9 +865,12 @@
         _removedDays.Clear();
         try
         {
-            await ReadListAsync(_recipes);
-            _planFailed = false;
-            if (_mealPlanError == PlanLoadFailed)
+            _planFailed = !await ReadListAsync(_recipes);
+            if (_planFailed)
+            {
+                _mealPlanError = PlanLoadFailed;
+            }
+            else if (_mealPlanError == PlanLoadFailed)
             {
                 _mealPlanError = string.Empty;
             }
@@ -1179,7 +1228,7 @@
 
     private async Task ForgetTicksOfRemovedAsync()
     {
-        await UserData.ForgetStaleTicksAsync(_userId!, RecipeProvider, Logger);
+        await UserData.ForgetStaleTicksAsync(_userId!, Library, Logger);
         // The products shown hold the ticks they read earlier.
         if (_products != null)
         {

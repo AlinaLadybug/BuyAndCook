@@ -46,8 +46,10 @@ Creating a two-factor key through `/api/auth/manage/2fa` changes the account's s
 | POST /api/auth/login | no | {email,password} | 200 {tokenType,accessToken,expiresIn,refreshToken} |
 | POST /api/auth/refresh | no | {refreshToken} | 200, same as login |
 | DELETE /api/account | yes | | 204 |
-| GET /api/recipes | no | | 200 [{id,name,imageUrl,ingredientCount}] |
-| GET /api/recipes/{id} | no | | 200 full recipe as above (`servings` and `totalMinutes` are null when the dataset has none), `steps` empty unless signed in (bearer or website cookie); 401 rejected token; 404 |
+| GET /api/recipes | no | | 200 [{id,name,imageUrl,ingredientCount,isOwn}]; signed in (bearer or website cookie) the person's own recipes follow the catalogue; 401 rejected token |
+| GET /api/recipes/{id} | no | | 200 full recipe as above plus `isOwn` (`servings` and `totalMinutes` are null when unknown), `steps` empty unless signed in (bearer or website cookie); 401 rejected token; 404, also for someone else's own recipe |
+| POST /api/own-recipes | yes | {name,sourceUrl?,author?,servings?,totalMinutes?,ingredients:[{name,quantity,unit}],steps:[""]} | 201 {id}; 400; 409 `TooManyRecipes` |
+| DELETE /api/own-recipes/{id} | yes | | 204, also when there is no such recipe |
 | GET /api/plan | yes | | 200 {recipeIds:[]} |
 | PUT /api/plan/{recipeId} | yes | | 204; 404 unknown |
 | DELETE /api/plan/{recipeId} | yes | | 204 |
@@ -66,11 +68,15 @@ Creating a two-factor key through `/api/auth/manage/2fa` changes the account's s
 
 Calendar: `date`, `from`, `to` are `yyyy-MM-dd`; `meal` is `breakfast`, `lunch` or `dinner`; `from`..`to` is inclusive, at most 31 days; entries are ordered by date, meal, recipe. `servings` is 1..20 and is only stored: amounts are not scaled. PUT adds the recipe to the meal or replaces its servings. Recipes no longer in the dataset are left out. The calendar is separate from the plan. Move changes the date and meal of an entry and keeps its servings; an entry is never lost or doubled; an old day left without dishes leaves the list days, the new day is not added to them. Moving to the same place is 204.
 
+Both GET recipes routes always answer with `Cache-Control: no-store`.
+
+Own recipes: a person's own, seen by no one else; for others the id is unknown. Ids are `own-` and 32 hex digits, never a catalogue id. Wherever a signed-in route takes or returns a recipe id, own recipes count like catalogue ones. They have no `imageUrl`; `sourceUrl` is empty without a source. Text is trimmed and control characters removed (line breaks become spaces), empty steps are dropped. Limits: 200 recipes; `name` 1..200; at most 100 ingredients, each with a `name` of 1..200, a `unit` of at most 50 and a `quantity` of 0..1000000; at most 60 steps of 2000 characters; 64 KB of stored text in total; `servings` 1..100; `totalMinutes` 1..10080; `sourceUrl` http or https. Error codes: `TooManyRecipes`, `InvalidName`, `InvalidSourceUrl`, `InvalidServings`, `InvalidTotalMinutes`, `TooManyIngredients`, `InvalidIngredient`, `TooManySteps`, `StepTooLong`, `TooLarge`. Deleting a recipe removes it from the plan, saved and the calendar, days left without dishes leave the list days. Deleting the account removes them.
+
 Week move: both `date`s are any day of their week (Monday to Sunday). Every dish of the source week goes to the same weekday and meal of the target week and keeps its servings; one whose recipe is already there stays. All or nothing. `moved` has the new dates, `stayed` what is still in the source week, entries shaped as in GET. List days follow the rule of a single move.
 
 List days: the calendar days whose dishes are on the shopping list, `yyyy-MM-dd`, ordered. The shopping list is every planned recipe once plus every calendar entry of every listed day, each occurrence counted; servings do not scale amounts. Dishes are not copied: a later change of the day changes the list. PUT and DELETE are idempotent; a day whose last dish is removed leaves the list; past days stay until removed.
 
-Errors: 400 `{errors:{Code:[..]}}` on registration, the calendar and list days (the same body with 409 `EmptyDay` and `Occupied`), 401, 429 on rate limit. `/api` never returns HTML.
+Errors: 400 `{errors:{Code:[..]}}` on registration, the calendar, list days and own recipes (the same body with 409 `EmptyDay`, `Occupied` and `TooManyRecipes`), 401, 429 on rate limit. `/api` never returns HTML.
 Client: on 401 refresh once and retry, then show login. The app keeps ticked items on the device; the website keeps its own per account, there is no API for them.
 
 ## Web pages
