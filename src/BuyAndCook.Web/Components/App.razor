@@ -44,6 +44,27 @@
     <Routes @rendermode="PageRenderMode" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
+    <script>
+        // Firefox leaves an element that is already partly on screen where it is, even under the fixed bars.
+        // Only for Tab: a click or a tap never scrolls, and dialogs and the bars themselves are left alone.
+        (() => {
+            const bars = '.ui-tabbar, .ui-planbar';
+            let tabbing = false;
+            addEventListener('keydown', event => tabbing = event.key === 'Tab', true);
+            addEventListener('keyup', () => tabbing = false, true);
+            addEventListener('focusin', ({ target }) => {
+                if (!tabbing || !target.matches(':focus-visible') || target.closest(`dialog, ${bars}`)) return;
+                // Two frames: the browser's own scrolling comes first, and where it is enough nothing happens here.
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (document.activeElement !== target) return;
+                    const box = target.getBoundingClientRect();
+                    const covered = [...document.querySelectorAll(bars)].map(bar => bar.getBoundingClientRect())
+                        .some(bar => bar.height && box.bottom > bar.top + 0.5 && box.left < bar.right && box.right > bar.left);
+                    if (covered) target.scrollIntoView({ block: 'nearest' });
+                }));
+            });
+        })();
+    </script>
 </body>
 
 </html>

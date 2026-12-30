@@ -217,8 +217,6 @@ test('a blocked localStorage breaks nothing', async ({ page }) => {
 });
 
 test('copies the open lines, or shows them when the browser refuses', async ({ page, context, browserName }) => {
-  // Safari lets a page copy only inside the click itself, and this button asks the server first.
-  test.fail(browserName === 'webkit', 'Product defect: "Скопіювати" in the list never copies in WebKit');
   // Only Chromium can grant the clipboard; elsewhere keep what the real call managed to write.
   if (browserName === 'chromium') {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -253,7 +251,7 @@ test('copies the open lines, or shows them when the browser refuses', async ({ p
   expect(flat).not.toContain('Овочі та фрукти');
   expect(flat.split('\n')).toHaveLength(open);
 
-  // Blazor keeps the function it called first: a reload, then a clipboard that refuses.
+  // A clipboard that refuses, on a fresh page.
   await reopen(page);
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); });
   await copy.click();

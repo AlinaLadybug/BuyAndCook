@@ -38,6 +38,8 @@ async function expectFocusClear(page, state) {
   const covered = [];
   for (let step = 0; step < 300; step++) {
     await page.keyboard.press(tab);
+    // The app looks at a focused element two frames after Tab (App.razor).
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const focus = await page.evaluate(() => {
       const el = document.activeElement;
       if (el.closest('.ui-tabbar')) return { end: true };
@@ -55,9 +57,7 @@ async function expectFocusClear(page, state) {
   throw new Error(`${state}: the tab bar was never reached`);
 }
 
-test('keyboard focus stays clear of the fixed bars on a phone', async ({ page, browserName }) => {
-  // Firefox does not scroll to a focused element that is already partly on screen.
-  test.fail(browserName === 'firefox', 'Product defect: a focused recipe card stays partly under the plan bar in Firefox');
+test('keyboard focus stays clear of the fixed bars on a phone', async ({ page }) => {
   page.setDefaultTimeout(10000);
   await page.setViewportSize({ width: 360, height: 720 });
   await register(page);
