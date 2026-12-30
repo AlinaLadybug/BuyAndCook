@@ -226,6 +226,9 @@ public sealed class ListTickTests : IDisposable
     [InlineData("Часникова сіль", "Спеції та приправи")]
     [InlineData("Перець червоний солодкий", "Овочі та фрукти")]
     [InlineData("Перець червоний солодкий мелений", "Спеції та приправи")]
+    [InlineData("Мелений солодкий перець", "Спеції та приправи")]
+    [InlineData("Перець солодкий мелений", "Спеції та приправи")]
+    [InlineData("Сушений солодкий перець", "Спеції та приправи")]
     [InlineData("", "Інше")]
     public void A_product_has_its_group(string name, string group) =>
         Assert.Equal(group, ShoppingGroups.Of(new Ingredient(name, 1, "г")));

@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BuyAndCook.Application.Abstractions;
+using BuyAndCook.Domain.Models;
 using BuyAndCook.Infrastructure.Services;
 using BuyAndCook.Web.Data;
 using Microsoft.AspNetCore.Hosting;
@@ -328,6 +329,38 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/list-days/2027-01-01")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await first.DeleteAsync("/api/list-days/2027-01-01")).StatusCode);
         Assert.Equal("3", await TomatoesAsync(first));
+    }
+
+    [Theory]
+    [InlineData("DELETE", "/api/plan/greek-salad", null)]
+    [InlineData("POST", "/api/calendar/2027-01-01/lunch/greek-salad/move", """{"date":"2027-01-02","meal":"lunch"}""")]
+    [InlineData("DELETE", "/api/calendar/2027-01-01/lunch/greek-salad", null)]
+    [InlineData("DELETE", "/api/list-days/2027-01-01", null)]
+    public async Task A_removal_forgets_the_ticks_of_what_left_the_list(string method, string url, string? body)
+    {
+        var (client, _) = await SignUpAsync("a@example.com");
+        // The dish is on the list once: through the plan, or through a listed day.
+        if (url.StartsWith("/api/plan/"))
+        {
+            await client.PutAsync(url, null);
+        }
+        else
+        {
+            await client.PutAsJsonAsync("/api/calendar/2027-01-01/lunch/greek-salad", new { servings = 1 });
+            await client.PutAsync("/api/list-days/2027-01-01", null);
+        }
+
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var userId = (await db.Users.SingleAsync()).Id;
+        var store = _app.Services.GetRequiredService<UserStore>();
+        await store.SetTickAsync(userId, new Ingredient("Помідори", 1, "шт"));
+        Assert.Single(await store.GetTicksAsync(userId));
+        var request = new HttpRequestMessage(new HttpMethod(method), url);
+        request.Content = body == null ? null : new StringContent(body, null, "application/json");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(request)).StatusCode);
+
+        Assert.Empty(await store.GetTicksAsync(userId));
     }
 
     private static async Task<string[]> DatesAsync(HttpClient client) =>
