@@ -24,7 +24,7 @@ Auth: ASP.NET Core Identity `MapIdentityApi` under `/api/auth`; `Authorization: 
 | POST /api/auth/refresh | no | {refreshToken} | 200, same as login |
 | DELETE /api/account | yes | | 204 |
 | GET /api/recipes | no | | 200 [{id,name,imageUrl,ingredientCount}] |
-| GET /api/recipes/{id} | no | | 200 full recipe as above; 404 |
+| GET /api/recipes/{id} | no | | 200 full recipe as above, `steps` empty unless signed in (bearer or website cookie); 401 rejected token; 404 |
 | GET /api/plan | yes | | 200 {recipeIds:[]} |
 | PUT /api/plan/{recipeId} | yes | | 204; 404 unknown |
 | DELETE /api/plan/{recipeId} | yes | | 204 |

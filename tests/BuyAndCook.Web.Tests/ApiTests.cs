@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -47,6 +48,9 @@ public sealed class ApiTests : IDisposable
         return (client, tokens);
     }
 
+    private static async Task<int> StepsAsync(HttpClient client) =>
+        (await JsonAsync(await client.GetAsync("/api/recipes/plov-pork"))).GetProperty("steps").GetArrayLength();
+
     private static string[] Ids(JsonElement plan) => plan.GetProperty("recipeIds").EnumerateArray().Select(id => id.GetString()!).ToArray();
 
     [Fact]
@@ -84,8 +88,39 @@ public sealed class ApiTests : IDisposable
         Assert.True(first.GetProperty("ingredientCount").GetInt32() > 0);
         Assert.True(first.TryGetProperty("imageUrl", out _));
         Assert.True(recipe.GetProperty("ingredients")[0].TryGetProperty("unit", out _));
-        Assert.True(recipe.GetProperty("steps").GetArrayLength() > 0);
+        Assert.NotEqual("", recipe.GetProperty("sourceUrl").GetString());
+        Assert.Equal(0, recipe.GetProperty("steps").GetArrayLength());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/recipes/nope")).StatusCode);
+
+        var (signedIn, _) = await SignUpAsync("a@example.com");
+        Assert.True(await StepsAsync(signedIn) > 0);
+        Assert.Equal(0, await StepsAsync(client));
+        Assert.True(await StepsAsync(signedIn) > 0);
+    }
+
+    [Fact]
+    public async Task A_rejected_token_is_not_a_guest()
+    {
+        var client = _app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/recipes/plov-pork")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_website_cookie_also_shows_the_steps()
+    {
+        var client = _app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var page = await client.GetStringAsync("/login");
+        var registered = await client.PostAsync("/account/register", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["email"] = "a@example.com",
+            ["password"] = Password,
+            ["__RequestVerificationToken"] = Regex.Match(page, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, registered.StatusCode);
+
+        Assert.True(await StepsAsync(client) > 0);
     }
 
     [Fact]

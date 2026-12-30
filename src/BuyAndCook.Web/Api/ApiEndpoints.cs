@@ -2,6 +2,7 @@ using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Silpo;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 
 namespace BuyAndCook.Web.Api;
@@ -17,10 +18,32 @@ public static class ApiEndpoints
         api.MapGet("/recipes", async (IRecipeProvider recipes) => (await recipes.GetRecipesAsync())
             .Select(recipe => new { recipe.Id, recipe.Name, recipe.ImageUrl, IngredientCount = recipe.Ingredients.Count }));
 
-        api.MapGet("/recipes/{id}", async (string id, IRecipeProvider recipes) =>
-            (await recipes.GetRecipesAsync()).FirstOrDefault(recipe => recipe.Id == id) is { } recipe
-                ? Results.Ok(recipe)
-                : Results.NotFound());
+        api.MapGet("/recipes/{id}", async (string id, HttpContext context, IRecipeProvider recipes) =>
+        {
+            if ((await recipes.GetRecipesAsync()).FirstOrDefault(recipe => recipe.Id == id) is not { } recipe)
+            {
+                return Results.NotFound();
+            }
+
+            // Under /api the default scheme reads only the bearer token, so the website cookie is asked for by name.
+            var isSignedIn = context.User.Identity?.IsAuthenticated == true
+                || (await context.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded;
+            // A rejected token must not pass as a guest: the app refreshes on 401.
+            if (!isSignedIn && context.Request.Headers.Authorization.Count > 0)
+            {
+                return Results.Unauthorized();
+            }
+
+            // Guests get no cooking steps. A copy: the recipe itself is shared by all requests.
+            return Results.Ok(isSignedIn ? recipe : new Domain.Models.Recipe
+            {
+                Id = recipe.Id,
+                Name = recipe.Name,
+                ImageUrl = recipe.ImageUrl,
+                SourceUrl = recipe.SourceUrl,
+                Ingredients = recipe.Ingredients
+            });
+        });
 
         var signedIn = api.MapGroup("").RequireAuthorization();
         // A bearer token outlives a deleted account by up to an hour.
