@@ -572,7 +572,8 @@
     private Task SearchRowAsync(Row row) => string.IsNullOrWhiteSpace(row.Query) ? Task.CompletedTask : RunAsync("Шукаю товар…", async () =>
     {
         row.Need = row.Need with { Rule = IngredientNeeds.WithQuery(row.Need.Rule, row.Query) };
-        row.Show((await Shop.FindProductsAsync(_userId!, _cart!, new[] { row.Need }))[0], true);
+        // A search alone does not choose what is already bought.
+        row.Show((await Shop.FindProductsAsync(_userId!, _cart!, new[] { row.Need }))[0], row.Include || !row.Need.Bought);
         if (row.Choice != null)
         {
             // Only the guest's own words are remembered; Silpo's terms forbid storing product data.

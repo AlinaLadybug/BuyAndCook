@@ -25,6 +25,9 @@
     }
     @* One list in both views: the lines only move, so an open "Для N страв" stays open. *@
     <ul class="ui-rows" data-testid="shopping-list">
+        @{
+            var number = 0; // names are not ids, and two lines can share one
+        }
         @foreach (var group in Groups())
         {
             if (_grouped)
@@ -34,18 +37,19 @@
             foreach (var (item, dishes) in group.Lines)
             {
                 var ticked = IsTicked(item);
+                var amount = $"ui-amount-{number++}";
                 <li class="@(ticked ? "ui-ticked" : null)" @key="ShoppingListGenerator.KeyOf(item)">
                     <div class="ui-product">
                         @* The click a label passes to its box does not say it was a double one; the press does. *@
-                        <label class="ui-tick" @onmousedown="press => _double = press.Detail > 1">
+                        <label class="ui-tick" @onmousedown="MarkPress">
                             @* preventDefault: the box changes only when the page says the store has the change. *@
-                            <input type="checkbox" checked="@ticked" disabled="@(_ticks == null || _readFailed)"
+                            <input type="checkbox" aria-describedby="@amount" checked="@ticked" disabled="@(_ticks == null || _readFailed)"
                                    @onclick="() => ToggleAsync(item)" @onclick:preventDefault="true" />
                             <span>@item.Name</span>
                         </label>
                         @Sources(dishes)
                     </div>
-                    <span>@Home.Amount(item)</span>
+                    <span id="@amount">@Home.Amount(item)</span>
                 </li>
             }
         }
@@ -150,6 +154,15 @@
         }
 
         StateHasChanged();
+    }
+
+    // The main button only: a double right click must not swallow the next Space.
+    private void MarkPress(MouseEventArgs press)
+    {
+        if (press.Button == 0)
+        {
+            _double = press.Detail > 1;
+        }
     }
 
     private async Task ToggleAsync(Ingredient item)

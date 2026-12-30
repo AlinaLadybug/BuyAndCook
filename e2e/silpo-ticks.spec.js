@@ -35,6 +35,13 @@ test('products ticked as bought stay out of the cart until chosen', async ({ pag
   await expect(page.getByText('Усе зі списку вже куплено.')).toHaveCount(0);
   await expect(page.getByText('Не вдалося завантажити позначки')).toHaveCount(0);
 
+  // Searching differently does not choose it either. Another product shows that the search has finished.
+  await row(page, 'Рис').getByText('Шукати інакше').click();
+  await row(page, 'Рис').getByLabel('Пошук: Рис').fill('бринза тестова');
+  await row(page, 'Рис').getByRole('button', { name: 'Шукати', exact: true }).click();
+  await expect(row(page, 'Рис').getByRole('combobox')).toContainText('Бринза');
+  await expect(row(page, 'Рис').getByRole('checkbox')).not.toBeChecked();
+
   await page.getByRole('button', { name: 'Додати в кошик' }).click();
   await expect(page.getByTestId('silpo-result')).toContainText('Готово');
   await page.reload();
@@ -48,7 +55,7 @@ test('products ticked as bought stay out of the cart until chosen', async ({ pag
   await page.getByRole('button', { name: 'Додати в кошик' }).click();
   await expect(page.getByTestId('silpo-result')).toContainText('Додано в кошик позицій: 1.');
   await page.reload();
-  await expect(row(page, 'Рис')).toContainText('Уже в кошику: 1');
+  await expect(row(page, 'Рис')).toContainText('Уже в кошику: 3');
   await expect(row(page, 'Родзинки')).not.toContainText('Уже в кошику');
 
   // With the whole list ticked the page says so and keeps the rows.

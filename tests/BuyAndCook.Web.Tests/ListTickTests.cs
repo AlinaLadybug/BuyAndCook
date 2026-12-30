@@ -79,6 +79,22 @@ public sealed class ListTickTests : IDisposable
     }
 
     [Fact]
+    public async Task A_smaller_amount_from_an_older_tab_does_not_lower_the_tick()
+    {
+        await _store.SetTickAsync("a", Flour(600));
+        await _store.SetTickAsync("a", Flour(200));
+        await _store.SetTickAsync("a", Flour(0));
+
+        Assert.True(await TickedAsync("a", Flour(600)));
+
+        await _store.RemoveTickAsync("a", ShoppingListGenerator.KeyOf(Flour(600)));
+        await _store.SetTickAsync("a", Flour(0));
+        Assert.False(await TickedAsync("a", Flour(200)));
+        await _store.SetTickAsync("a", Flour(200));
+        Assert.True(await TickedAsync("a", Flour(200)));
+    }
+
+    [Fact]
     public async Task An_unknown_amount_stays_ticked_while_it_stays_unknown()
     {
         await _store.SetTickAsync("a", Line(new Ingredient("Сіль", 0, "г")));
@@ -204,6 +220,12 @@ public sealed class ListTickTests : IDisposable
     [InlineData("Томатний сік", "Бакалія")]
     [InlineData("Солодкий перець", "Овочі та фрукти")]
     [InlineData("Квашені огірки", "Овочі та фрукти")]
+    [InlineData("Картопляний крохмаль", "Бакалія")]
+    [InlineData("Кукурудзяне борошно", "Бакалія")]
+    [InlineData("Зелений чай", "Бакалія")]
+    [InlineData("Часникова сіль", "Спеції та приправи")]
+    [InlineData("Перець червоний солодкий", "Овочі та фрукти")]
+    [InlineData("Перець червоний солодкий мелений", "Спеції та приправи")]
     [InlineData("", "Інше")]
     public void A_product_has_its_group(string name, string group) =>
         Assert.Equal(group, ShoppingGroups.Of(new Ingredient(name, 1, "г")));

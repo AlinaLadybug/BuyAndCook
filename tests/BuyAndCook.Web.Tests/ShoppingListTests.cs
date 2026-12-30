@@ -161,7 +161,8 @@ public sealed class ShoppingListTests
         var needs = Needs(List(new Ingredient("Морква", 100, "г")), new("Рис", 300, "г"), new("Яйця", 2, "шт"));
 
         Assert.Equal(new[] { ("Морква", false), ("Рис", true), ("Яйця", true) }, needs.Select(need => (need.Name, need.Bought)));
-        Assert.All(Needs(new(), new Ingredient("Рис", 300, "г")), need => Assert.Equal(((decimal?)300, true), (need.Amount, need.Bought)));
+        var only = Assert.Single(Needs(new(), new Ingredient("Рис", 300, "г")));
+        Assert.Equal(((decimal?)300, true), (only.Amount, only.Bought));
     }
 
     [Theory]
