@@ -3,7 +3,7 @@
 @* Static on a direct request: the search is a plain form that works without a circuit. *@
 @attribute [ExcludeFromInteractiveRouting]
 
-<PageTitle>Такої сторінки немає · BuyAndCook</PageTitle>
+<PageTitle>@Title · BuyAndCook</PageTitle>
 
 <div class="ui">
     <header class="ui-header">
@@ -11,16 +11,33 @@
     </header>
 
     <main class="ui-wrap ui-auth">
-        <h1 class="ui-display">Такої сторінки немає</h1>
-        <p>Знайди страву в пошуку або повернися до каталогу.</p>
-        <form class="ui-auth-form" method="get" action="/" role="search">
-            <label class="ui-label">Страва або продукт
-                <input class="ui-input" type="search" name="q" autocomplete="off" enterkeyhint="search" />
-            </label>
-            <button class="ui-btn ui-btn-lime">Шукати</button>
-        </form>
+        <h1 class="ui-display">@Title</h1>
+        @if (Stale)
+        {
+            <p>Онови сторінку й спробуй ще раз.</p>
+            <a class="ui-link" href="/login">Увійти</a>
+        }
+        else
+        {
+            <p>Знайди страву в пошуку або повернися до каталогу.</p>
+            <form class="ui-auth-form" method="get" action="/" role="search">
+                <label class="ui-label">Страва або продукт
+                    <input class="ui-input" type="search" name="q" autocomplete="off" enterkeyhint="search" />
+                </label>
+                <button class="ui-btn ui-btn-lime">Шукати</button>
+            </form>
+        }
         <a class="ui-link" href="/">До рецептів</a>
 
         <HelpFooter />
     </main>
 </div>
+
+@code {
+    // Null inside a circuit, where only an unknown address leads here.
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    // A 400 is a form sent from a page that is out of date.
+    private bool Stale => HttpContext?.Response.StatusCode == StatusCodes.Status400BadRequest;
+    private string Title => Stale ? "Сторінка застаріла" : "Такої сторінки немає";
+}

@@ -95,6 +95,16 @@ if (!app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+// The error page is read with GET: a re-executed POST would fail the antiforgery check there.
+app.Use((context, next) =>
+{
+    if (context.Features.Get<IStatusCodeReExecuteFeature>() != null)
+    {
+        context.Request.Method = HttpMethods.Get;
+    }
+
+    return next(context);
+});
 app.UseApi();
 
 app.UseAuthentication();
