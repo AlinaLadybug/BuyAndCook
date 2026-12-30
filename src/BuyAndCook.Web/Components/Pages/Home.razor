@@ -97,7 +97,7 @@
                                @bind="_query" @bind:event="oninput" @bind:after="OnQueryChanged" />
                         @if (_query.Length > 0)
                         {
-                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" @onclick="ClearQuery">
+                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" disabled="@(!_isInteractive)" @onclick="ClearQuery">
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                             </button>
                         }
@@ -499,7 +499,8 @@
         });
         try
         {
-            await JS.InvokeVoidAsync("history.replaceState", null, "", url);
+            // Without the origin: behind a TLS proxy the scheme may differ, and the browser would refuse.
+            await JS.InvokeVoidAsync("history.replaceState", null, "", new Uri(url).PathAndQuery);
         }
         catch (JSException)
         {

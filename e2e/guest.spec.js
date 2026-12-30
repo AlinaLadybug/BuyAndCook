@@ -128,18 +128,20 @@ test('a late address write does not bring the old search back', async ({ page })
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(null);
 });
 
-test('a long plain dish of the day keeps its label inside the hero', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 800 });
-  await openHome(page);
-  const hero = page.getByTestId('hero');
-  await hero.evaluate((el) => {
-    el.classList.add('ui-hero-plain');
-    el.querySelector('img')?.remove();
-    el.querySelector('h2').textContent = 'Дуже довга назва страви дня '.repeat(8);
+for (const width of [360, 1440]) {
+  test(`a long plain dish of the day keeps its label inside the hero at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openHome(page);
+    const hero = page.getByTestId('hero');
+    await hero.evaluate((el) => {
+      el.classList.add('ui-hero-plain');
+      el.querySelector('img')?.remove();
+      el.querySelector('h2').textContent = 'Дуже довга назва страви дня '.repeat(8);
+    });
+    const top = (locator) => locator.evaluate((el) => el.getBoundingClientRect().top);
+    expect(await top(hero.getByText('Страва дня', { exact: true }))).toBeGreaterThanOrEqual(await top(hero));
   });
-  const top = (locator) => locator.evaluate((el) => el.getBoundingClientRect().top);
-  expect(await top(hero.getByText('Страва дня', { exact: true }))).toBeGreaterThanOrEqual(await top(hero));
-});
+}
 
 test('guest sees a recipe without the cooking steps', async ({ page }) => {
   await openHome(page);
