@@ -525,10 +525,12 @@
             {
                 // Everything is read before the write, so that a failure leaves the list as it was.
                 var before = await UserData.GetToBuyAsync(_userId);
+                var dishes = await UserData.GetCalendarAsync(_userId, day, day);
                 // Listed already, in another tab: nothing is new.
                 var after = before.Days.Any(entry => entry.Date == day) ? before
-                    : before with { Days = before.Days.Concat(await UserData.GetCalendarAsync(_userId, day, day)).ToList() };
-                if (await UserData.AddListDayAsync(_userId, day))
+                    : before with { Days = before.Days.Concat(dishes).ToList() };
+                // Dishes that left the dataset do not count, as in the API.
+                if (dishes.Any(entry => _recipes.ContainsKey(entry.RecipeId)) && await UserData.AddListDayAsync(_userId, day))
                 {
                     _listDays.Add(day);
                     // The product lines that are new, or whose amount changed, with this day.
@@ -615,6 +617,11 @@
         try
         {
             await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings);
+            if (_added?.Date == slot.Date)
+            {
+                _added = null;
+            }
+
             if (_entries != null && slot.Date >= _monday && slot.Date <= _monday.AddDays(6))
             {
                 _entries.RemoveAll(entry => entry.Date == slot.Date && entry.Meal == slot.Meal && entry.RecipeId == recipeId);

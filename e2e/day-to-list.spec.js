@@ -64,11 +64,6 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await addDay(page, 'четвер 31 грудня').dblclick();
   await expect(listedDay(page, 'четвер 31 грудня')).toHaveAttribute('aria-pressed', 'true');
   await expectUiRules(page, page.locator('.ui'));
-  for (const width of [1440, 360]) {
-    await page.setViewportSize({ width, height: 900 });
-    await day(page, /30 грудня/).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `/tmp/st0501/calendar-${width}.png` });
-  }
 
   await page.reload();
   await ready(page);
@@ -113,11 +108,6 @@ test('puts a calendar day on the shopping list and takes it off', async ({ page,
   await expect(product(page, 'Помідори')).toContainText('6 шт');
   await expect(product(page, 'Помідори').getByRole('button')).toHaveText(['Грецький салат']);
   await expectUiRules(page, listPanel(page));
-  for (const width of [1440, 360]) {
-    await page.setViewportSize({ width, height: 900 });
-    await listDays(page).first().scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `/tmp/st0501/list-${width}.png` });
-  }
 
   // The list follows the calendar.
   expect((await request.delete('/api/calendar/2026-12-30/dinner/syrnyky', { headers })).status()).toBe(204);
