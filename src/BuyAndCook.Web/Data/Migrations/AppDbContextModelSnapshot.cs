@@ -76,6 +76,46 @@ namespace BuyAndCook.Web.Data.Migrations
                     b.ToTable("ListTicks");
                 });
 
+            modelBuilder.Entity("BuyAndCook.Web.Data.OwnRecipe", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Author")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IngredientsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Servings")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StepsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("TotalMinutes")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "Id");
+
+                    b.ToTable("OwnRecipes");
+                });
+
             modelBuilder.Entity("BuyAndCook.Web.Data.PlanItem", b =>
                 {
                     b.Property<string>("UserId")
@@ -370,6 +410,15 @@ namespace BuyAndCook.Web.Data.Migrations
                 });
 
             modelBuilder.Entity("BuyAndCook.Web.Data.ListTick", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BuyAndCook.Web.Data.OwnRecipe", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
                         .WithMany()

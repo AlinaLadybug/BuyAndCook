@@ -93,6 +93,7 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
         .AddSingleton(new UserStore(this))
         .AddSingleton<ShoppingListGenerator>()
         .AddSingleton<IRecipeProvider, NoRecipes>()
+        .AddSingleton<RecipeLibrary>()
         .AddSingleton<IMenuProvider, NoMenus>()
         .AddSingleton<AuthenticationStateProvider, SignedIn>()
         .AddSingleton<AntiforgeryStateProvider, NoAntiforgery>()
