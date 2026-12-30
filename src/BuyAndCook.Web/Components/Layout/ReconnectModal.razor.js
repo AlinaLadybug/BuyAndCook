@@ -22,7 +22,34 @@ function announceState() {
     announced = text;
     // The dialog has only just appeared: a live region filled at once may be skipped.
     setTimeout(() => announcement.textContent = text, 100);
-    [retryButton, resumeButton].find(button => button.offsetParent)?.focus();
+    // Closed with Escape it is a card beside the page: the reader keeps their place.
+    if (reconnectModal.open) {
+        [retryButton, resumeButton].find(button => button.offsetParent)?.focus();
+    }
+}
+
+// The framework shows the error bar by its style. The bar is redrawn with the layout, so the body is watched.
+let errorShown = false;
+new MutationObserver(records => records.forEach(record => handleErrorBar(record.target)))
+    .observe(document.body, { subtree: true, attributeFilter: ["style"] });
+
+function handleErrorBar(bar) {
+    if (bar.id !== "blazor-error-ui" || errorShown === (bar.style.display === "block")) {
+        return;
+    }
+    errorShown = !errorShown;
+    if (!errorShown) {
+        return;
+    }
+    // A panel would cover the bar. While reconnecting, the circuit can still come back with the panel.
+    if (!reconnectModal.classList.contains("components-reconnect-show")) {
+        document.querySelectorAll("dialog.ui-panel[open]").forEach(panel => panel.close());
+    }
+    // A live region revealed by display may not be read: write the text again once it is shown.
+    const message = bar.querySelector("p");
+    const text = message.textContent;
+    message.textContent = "";
+    setTimeout(() => message.textContent = text, 100);
 }
 
 function handleReconnectStateChanged(event) {
@@ -30,6 +57,8 @@ function handleReconnectStateChanged(event) {
         reconnectModal.showModal();
     } else if (event.detail.state === "hide") {
         reconnectModal.close();
+        // A failed attempt may have shown the error bar, and the page works again.
+        document.getElementById("blazor-error-ui")?.style.setProperty("display", "none");
     } else if (event.detail.state === "failed") {
         document.addEventListener("visibilitychange", retryWhenDocumentBecomesVisible);
     } else if (event.detail.state === "rejected") {

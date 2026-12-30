@@ -445,6 +445,7 @@ details.ui-sources { display: block; }
 /* "Надрукувати": the paper gets the open recipe, or else the title, groups and lines of the open list, and nothing else.
    A recipe opened from the list lies over it, so it wins. */
 @media print {
+    #blazor-error-ui, #components-reconnect-modal { display: none !important; }
     html:has(:is(.ui-list-panel, .ui-recipe-panel)[open]) { overflow: visible; }
     body:has(:is(.ui-list-panel, .ui-recipe-panel)[open]) { background: #fff; }
     .ui:has(:is(.ui-list-panel, .ui-recipe-panel)[open]) { min-height: 0; background: #fff; }

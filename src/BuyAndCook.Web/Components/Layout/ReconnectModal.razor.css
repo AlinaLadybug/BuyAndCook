@@ -6,7 +6,9 @@
 
 #components-reconnect-modal.components-reconnect-show:not(.components-reconnect-retrying) .components-reconnect-first-attempt-visible,
 #components-reconnect-modal.components-reconnect-show .components-rejoining-animation,
+#components-reconnect-modal.components-reconnect-paused,
 #components-reconnect-modal.components-reconnect-paused .components-pause-visible,
+#components-reconnect-modal.components-reconnect-resume-failed,
 #components-reconnect-modal.components-reconnect-resume-failed .components-resume-failed-visible,
 #components-reconnect-modal.components-reconnect-retrying,
 #components-reconnect-modal.components-reconnect-retrying .components-reconnect-repeated-attempt-visible,
@@ -24,6 +26,21 @@
     border-radius: 24px;
     background: var(--cream);
     box-shadow: var(--shadow);
+}
+
+/* Closed with Escape: a card where the error bar stands, over the fixed bars, and the page stays usable. */
+#components-reconnect-modal:not([open]) {
+    position: fixed;
+    z-index: 1001;
+    inset: auto 0 calc(12px + env(safe-area-inset-bottom));
+    width: min(560px, calc(100% - 24px));
+    margin: 0 auto;
+    padding: 16px;
+    border: 1px solid var(--forest);
+}
+
+#components-reconnect-modal:not([open]) .components-rejoining-animation {
+    display: none;
 }
 
 /* No hidden start state: with reduced motion the animation is off and the dialog must still be seen. */
