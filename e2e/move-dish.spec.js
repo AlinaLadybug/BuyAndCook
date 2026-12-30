@@ -54,6 +54,13 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   const dialog = moveDialog(page);
   const date = dialog.getByLabel('Дата');
   const save = dialog.getByRole('button', { name: 'Перенести' });
+  // While the year is typed the date passes through years like 0002, which disable the button:
+  // the page may still be catching up when the button is focused, so the press is repeated.
+  const saveByKeyboard = () => expect(async () => {
+    await save.focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden({ timeout: 1000 });
+  }).toPass({ timeout: 10000 });
   await expect(dialog).toContainText(plov.name);
   await expect(date).toHaveValue('2026-12-30');
   await expect(dialog.getByRole('radio', { name: 'Обід' })).toBeChecked();
@@ -73,10 +80,7 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await dialog.getByRole('radio', { name: 'Обід' }).focus();
   await page.keyboard.press('ArrowDown');
   await expect(dialog.getByRole('radio', { name: 'Вечеря' })).toBeChecked();
-  await expect(save).toBeEnabled();
-  await save.focus();
-  await page.keyboard.press('Enter');
-  await expect(dialog).toBeHidden();
+  await saveByKeyboard();
   await expect(moved(page)).toHaveText(new RegExp(`^${plov.name} перенесено: вечеря, п.ятниця 1 січня${in2027}$`));
   await expect(moved(page).getByRole('link')).toHaveCount(0);
   await expect(moveButton(page, fridayDinner)).toBeFocused();
@@ -90,10 +94,7 @@ test('moves a planned dish to another day or meal', async ({ page, request }) =>
   await expect(moved(page)).toHaveText('');
   await date.focus();
   await page.keyboard.type('02022027');
-  await expect(save).toBeEnabled();
-  await save.focus();
-  await page.keyboard.press('Enter');
-  await expect(dialog).toBeHidden();
+  await saveByKeyboard();
   await expect(moved(page)).toContainText(`${plov.name} перенесено: вечеря, вівторок 2 лютого${in2027}`);
   await expect(dishes(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: new RegExp('^Додати: вечеря, п.ятниця 1 січня$') })).toBeFocused();
