@@ -150,6 +150,15 @@ public sealed class ApiTests : IDisposable
         Assert.True(await StepsAsync(client) > 0);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/recipes/plov-pork")).StatusCode);
+
+        var app = _app.CreateClient();
+        var tokens = await JsonAsync(await app.PostAsJsonAsync("/api/auth/login", new { email = "a@example.com", password = Password }));
+        app.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("accessToken").GetString());
+        Assert.Equal(HttpStatusCode.NoContent, (await app.DeleteAsync("/api/account")).StatusCode);
+
+        // The same cookie, now without an account: a guest.
+        client.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(0, await StepsAsync(client));
     }
 
     [Fact]

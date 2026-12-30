@@ -34,7 +34,9 @@ public static class ApiEndpoints
                 return Results.Unauthorized();
             }
 
-            var isSignedIn = hasHeader || (await context.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded;
+            // The cookie of a deleted account still authenticates for a while: such a visitor is a guest.
+            var cookie = hasHeader ? null : (await context.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal;
+            var isSignedIn = hasHeader || (cookie != null && await users.GetUserAsync(cookie) != null);
 
             // Guests get no cooking steps. A copy: the recipe itself is shared by all requests.
             return Results.Ok(isSignedIn ? recipe : new Domain.Models.Recipe
