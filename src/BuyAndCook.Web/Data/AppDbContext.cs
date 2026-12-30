@@ -33,6 +33,13 @@ public sealed class CalendarEntry
     public required int Servings { get; set; }
 }
 
+/// <summary>A calendar day whose dishes are on the shopping list.</summary>
+public sealed class ListDay
+{
+    public required string UserId { get; set; }
+    public required DateOnly Date { get; set; }
+}
+
 public sealed class SearchWord
 {
     public required string UserId { get; set; }
@@ -52,6 +59,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
     public DbSet<PlanItem> PlanItems => Set<PlanItem>();
     public DbSet<SavedRecipe> SavedRecipes => Set<SavedRecipe>();
     public DbSet<CalendarEntry> CalendarEntries => Set<CalendarEntry>();
+    public DbSet<ListDay> ListDays => Set<ListDay>();
     public DbSet<SearchWord> SearchWords => Set<SearchWord>();
     public DbSet<SilpoSecret> SilpoSecrets => Set<SilpoSecret>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
@@ -75,6 +83,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
             // By name, so that reordering the enum does not change stored rows.
             entry.Property(x => x.Meal).HasConversion<string>();
             entry.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+        builder.Entity<ListDay>(day =>
+        {
+            day.HasKey(x => new { x.UserId, x.Date });
+            day.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.UserId);
         });
         builder.Entity<SearchWord>(word =>
         {

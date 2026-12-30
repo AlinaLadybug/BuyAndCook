@@ -173,10 +173,41 @@ public static class ApiEndpoints
             return Results.NoContent();
         });
 
+        signedIn.MapGet("/list-days", async (HttpContext context, UserStore store) =>
+            new { Dates = await store.GetListDaysAsync(UserId(context)) });
+
+        signedIn.MapPut("/list-days/{date}", async (string date, HttpContext context, UserStore store, IRecipeProvider recipes) =>
+        {
+            if (!TryDate(date, out var day))
+            {
+                return InvalidDate();
+            }
+
+            var known = (await recipes.GetRecipesAsync()).Select(recipe => recipe.Id).ToHashSet();
+            if ((await store.GetCalendarAsync(UserId(context), day, day)).All(entry => !known.Contains(entry.RecipeId))
+                || !await store.AddListDayAsync(UserId(context), day))
+            {
+                return Invalid("EmptyDay", "the day has no dishes.", StatusCodes.Status409Conflict);
+            }
+
+            return Results.NoContent();
+        });
+
+        signedIn.MapDelete("/list-days/{date}", async (string date, HttpContext context, UserStore store) =>
+        {
+            if (!TryDate(date, out var day))
+            {
+                return InvalidDate();
+            }
+
+            await store.RemoveListDayAsync(UserId(context), day);
+            return Results.NoContent();
+        });
+
         signedIn.MapGet("/shopping-list", async (HttpContext context, UserStore store, IRecipeProvider recipes, ShoppingListGenerator generator) =>
             new
             {
-                Items = generator.GenerateShoppingList(await PlannedAsync(context, store, recipes))
+                Items = generator.GenerateShoppingList((await store.GetToBuyAsync(UserId(context))).Of(await recipes.GetRecipesAsync()))
                     .Select(item => new { item.Name, item.Quantity, item.Unit })
             });
     }
@@ -195,8 +226,8 @@ public static class ApiEndpoints
         _ => null
     };
 
-    private static IResult Invalid(string code, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [code] = [message] });
+    private static IResult Invalid(string code, string message, int? status = null) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [code] = [message] }, statusCode: status);
 
     private static IResult InvalidDate() => Invalid("InvalidDate", "date must be yyyy-MM-dd.");
 

@@ -67,15 +67,17 @@ public sealed class ShoppingPanelTests : IDisposable
         Assert.Contains("data-testid=\"metro-card\"", html);
     }
 
-    [Fact]
-    public async Task A_plan_that_did_not_load_is_not_shown_as_empty()
+    [Theory]
+    [InlineData("PlanItems")]
+    [InlineData("ListDays")]
+    public async Task A_list_that_did_not_load_is_not_shown_as_empty_or_shorter(string table)
     {
         var client = await CookAsync();
         await using (var db = new SqliteConnection($"Data Source={_path}"))
         {
             await db.OpenAsync();
             var drop = db.CreateCommand();
-            drop.CommandText = "DROP TABLE PlanItems";
+            drop.CommandText = $"DROP TABLE {table}";
             await drop.ExecuteNonQueryAsync();
         }
 
@@ -83,6 +85,7 @@ public sealed class ShoppingPanelTests : IDisposable
 
         Assert.Contains("Не вдалося завантажити план.", html);
         Assert.DoesNotContain("Додай страву, і ми складемо список.", html);
+        Assert.DoesNotContain("data-testid=\"plan-dishes\"", html);
         Assert.DoesNotContain("Metro", html);
     }
 }

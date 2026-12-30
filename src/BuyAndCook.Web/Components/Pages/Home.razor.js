@@ -21,6 +21,11 @@ export function isOpen(dialog) {
     return dialog?.open === true;
 }
 
+// The button that opened a recipe may be gone by the time it closes.
+export function keepFocusIn(dialog, target) {
+    if (dialog?.open && !dialog.contains(document.activeElement)) target.focus();
+}
+
 // Checked here, at the moment of writing: a queued write must not rewrite the address of another page.
 export function replaceAddress(address) {
     if (location.pathname !== new URL(address, location.origin).pathname) return;

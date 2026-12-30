@@ -3,6 +3,7 @@
 @attribute [Authorize]
 @implements IAsyncDisposable
 @using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Application.Services
 @using BuyAndCook.Domain.Models
 @using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Silpo
@@ -11,6 +12,7 @@
 @using System.Globalization
 @inject IRecipeProvider RecipeProvider
 @inject UserStore UserData
+@inject ShoppingListGenerator ShoppingListGenerator
 @inject AuthenticationStateProvider Authentication
 @inject IJSRuntime JS
 @inject ILogger<CalendarPage> Logger
@@ -90,37 +92,49 @@
                                 {
                                     <span class="ui-today">Сьогодні</span>
                                 }
+                                @if (_entries.Any(entry => entry.Date == day))
+                                {
+                                    var listed = _listDays.Contains(day);
+                                    var label = listed ? "День у списку" : "Додати день у список";
+                                    <button type="button" class="ui-btn ui-btn-small @(listed ? "ui-btn-forest" : "ui-btn-outline")" disabled="@(!_isInteractive)"
+                                            aria-pressed="@(listed ? "true" : "false")" aria-label="@($"{label}: {day.ToString("dddd d MMMM", Ukrainian)}")"
+                                            @onclick="e => ToggleListDayAsync(day, e)">@label</button>
+                                    <span class="ui-muted" role="status">@(_added?.Date == day ? _added?.Message : null)</span>
+                                }
                             </div>
                             @foreach (var meal in Meals)
                             {
                                 var slot = _entries.Where(entry => entry.Date == day && entry.Meal == meal).ToList();
                                 <div class="ui-meal">
                                     <h3>@MealName(meal)</h3>
-                                    <ul>
-                                        @foreach (var entry in slot)
-                                        {
-                                            var recipe = _recipes[entry.RecipeId];
-                                            var about = $"{recipe.Name}, {SlotName(day, meal)}";
-                                            <li @key="entry.RecipeId">
-                                                <a class="ui-link" href="@($"/?recipe={Uri.EscapeDataString(recipe.Id)}")">@recipe.Name</a>
-                                                <div class="ui-stepper">
-                                                    <button type="button" class="ui-icon-btn" disabled="@(!_isInteractive)" aria-disabled="@(entry.Servings <= 1 ? "true" : null)"
-                                                            aria-label="@($"Менше порцій: {about}")" @onclick="() => ChangeServingsAsync(entry, -1)">
-                                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
-                                                    </button>
-                                                    <span aria-live="polite">@Servings(entry.Servings)</span>
-                                                    <button type="button" class="ui-icon-btn" disabled="@(!_isInteractive)" aria-disabled="@(entry.Servings >= 20 ? "true" : null)"
-                                                            aria-label="@($"Більше порцій: {about}")" @onclick="() => ChangeServingsAsync(entry, 1)">
-                                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
-                                                    </button>
-                                                    <button type="button" class="ui-icon-btn ui-remove" disabled="@(!_isInteractive)"
-                                                            aria-label="@($"Прибрати: {about}")" @onclick="() => RemoveAsync(entry)">
-                                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></svg>
-                                                    </button>
-                                                </div>
-                                            </li>
-                                        }
-                                    </ul>
+                                    @if (slot.Count > 0)
+                                    {
+                                        <ul>
+                                            @foreach (var entry in slot)
+                                            {
+                                                var recipe = _recipes[entry.RecipeId];
+                                                var about = $"{recipe.Name}, {SlotName(day, meal)}";
+                                                <li @key="entry.RecipeId">
+                                                    <a class="ui-link" href="@($"/?recipe={Uri.EscapeDataString(recipe.Id)}")">@recipe.Name</a>
+                                                    <div class="ui-stepper">
+                                                        <button type="button" class="ui-icon-btn" disabled="@(!_isInteractive)" aria-disabled="@(entry.Servings <= 1 ? "true" : null)"
+                                                                aria-label="@($"Менше порцій: {about}")" @onclick="() => ChangeServingsAsync(entry, -1)">
+                                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
+                                                        </button>
+                                                        <span aria-live="polite">@Servings(entry.Servings)</span>
+                                                        <button type="button" class="ui-icon-btn" disabled="@(!_isInteractive)" aria-disabled="@(entry.Servings >= 20 ? "true" : null)"
+                                                                aria-label="@($"Більше порцій: {about}")" @onclick="() => ChangeServingsAsync(entry, 1)">
+                                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
+                                                        </button>
+                                                        <button type="button" class="ui-icon-btn ui-remove" disabled="@(!_isInteractive)"
+                                                                aria-label="@($"Прибрати: {about}")" @onclick="() => RemoveAsync(entry)">
+                                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></svg>
+                                                        </button>
+                                                    </div>
+                                                </li>
+                                            }
+                                        </ul>
+                                    }
                                     <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @ref="_addButtons[(day, meal)]" disabled="@(!_isInteractive)"
                                             aria-label="@($"Додати: {SlotName(day, meal)}")" @onclick="() => OpenAsync(day, meal)">Додати</button>
                                 </div>
@@ -258,6 +272,9 @@
     private bool _isInteractive;
     private readonly HashSet<(DateOnly, Meal, string)> _busy = new();
     private readonly Dictionary<(DateOnly, Meal, string), int> _wanted = new(); // servings still being written
+    private HashSet<DateOnly> _listDays = new(); // the days on the shopping list
+    private readonly HashSet<DateOnly> _listing = new();
+    private (DateOnly Date, string Message)? _added;
 
     // The add dialog
     private (DateOnly Date, Meal Meal)? _slot;
@@ -292,7 +309,9 @@
         }
 
         _shownMonday = _monday;
+        _load++; // a load of the previous week must not show while the dialog closes
         _entries = null;
+        _added = null;
         _error = "";
         // The back button can change the week under an open dialog.
         if (_module != null)
@@ -336,11 +355,11 @@
         try
         {
             _recipes = (await RecipeProvider.GetRecipesAsync()).ToDictionary(recipe => recipe.Id);
-            var entries = await ReadAsync(_monday);
+            var read = await ReadAsync(_monday);
             // Another week may have been asked for meanwhile.
             if (load == _load)
             {
-                _entries = entries;
+                (_entries, _listDays) = read;
             }
         }
         catch (Exception ex)
@@ -354,18 +373,22 @@
     }
 
     // A recipe can leave the dataset; it is then skipped.
-    private async Task<List<CalendarEntry>> ReadAsync(DateOnly monday) =>
-        (await UserData.GetCalendarAsync(_userId, monday, monday.AddDays(6))).Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
+    private async Task<(List<CalendarEntry> Entries, HashSet<DateOnly> ListDays)> ReadAsync(DateOnly monday)
+    {
+        var entries = await UserData.GetCalendarAsync(_userId, monday, monday.AddDays(6));
+        var listDays = (await UserData.GetListDaysAsync(_userId)).ToHashSet();
+        return (entries.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList(), listDays);
+    }
 
     private async Task ReloadAfterFailureAsync()
     {
         var load = _load;
         try
         {
-            var entries = await ReadAsync(_monday);
+            var read = await ReadAsync(_monday);
             if (load == _load)
             {
-                _entries = entries;
+                (_entries, _listDays) = read;
             }
         }
         catch (Exception ex)
@@ -416,9 +439,10 @@
         }
 
         _wanted[key] = servings;
+        var written = entry.Servings;
         if (!writing && !await ChangeAsync(entry, async () =>
         {
-            while (_wanted[key] != entry.Servings)
+            while (_wanted[key] != written)
             {
                 var next = _wanted[key];
                 // Never an insert: the dish may have been removed in another tab or through the API.
@@ -426,10 +450,16 @@
                 {
                     await ReloadAfterFailureAsync();
                     _error = "Страву вже прибрано.";
+                    await FocusAddAsync(entry);
                     break;
                 }
 
-                entry.Servings = next;
+                written = next;
+                // A reload may have replaced the entries meanwhile.
+                if (_entries?.Find(other => SameDish(other, entry)) is { } shown)
+                {
+                    shown.Servings = next;
+                }
             }
 
             _wanted.Remove(key);
@@ -443,14 +473,103 @@
     {
         if (await ChangeAsync(entry, () => UserData.RemoveCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId), "Не вдалося прибрати страву."))
         {
-            _entries?.Remove(entry);
-            // The pressed button is gone: the focus goes to the same meal.
-            if (_addButtons.TryGetValue((entry.Date, entry.Meal), out var add) && entry.Date >= _monday && entry.Date <= _monday.AddDays(6))
+            _entries?.RemoveAll(other => SameDish(other, entry));
+            // The store takes a day without dishes off the list.
+            if (_entries?.Any(other => other.Date == entry.Date) == false)
             {
-                await add.FocusAsync();
+                _listDays.Remove(entry.Date);
             }
+
+            if (_added?.Date == entry.Date)
+            {
+                _added = null;
+            }
+
+            await FocusAddAsync(entry);
         }
     }
+
+    // The pressed button is gone: the focus goes to the same meal.
+    private async Task FocusAddAsync(CalendarEntry entry)
+    {
+        if (_addButtons.TryGetValue((entry.Date, entry.Meal), out var add) && entry.Date >= _monday && entry.Date <= _monday.AddDays(6))
+        {
+            await add.FocusAsync();
+        }
+    }
+
+    private static bool SameDish(CalendarEntry one, CalendarEntry other) =>
+        one.Date == other.Date && one.Meal == other.Meal && one.RecipeId == other.RecipeId;
+
+    // The button shows the new state only after the store has accepted it. Not disabled meanwhile:
+    // a disabled button loses the keyboard focus.
+    private async Task ToggleListDayAsync(DateOnly day, MouseEventArgs press)
+    {
+        // The second click of a double click would undo the first.
+        if (press.Detail > 1 || !_listing.Add(day))
+        {
+            return;
+        }
+
+        var add = !_listDays.Contains(day);
+        _added = null;
+        _error = "";
+        try
+        {
+            if (!add)
+            {
+                await UserData.RemoveListDayAsync(_userId, day);
+                _listDays.Remove(day);
+            }
+            else
+            {
+                // Everything is read before the write, so that a failure leaves the list as it was.
+                var before = await UserData.GetToBuyAsync(_userId);
+                var dishes = await UserData.GetCalendarAsync(_userId, day, day);
+                // Listed already, in another tab: nothing is new.
+                var after = before.Days.Any(entry => entry.Date == day) ? before
+                    : before with { Days = before.Days.Concat(dishes).ToList() };
+                // Dishes that left the dataset do not count, as in the API.
+                if (dishes.Any(entry => _recipes.ContainsKey(entry.RecipeId)) && await UserData.AddListDayAsync(_userId, day))
+                {
+                    _listDays.Add(day);
+                    // The product lines that are new, or whose amount changed, with this day.
+                    var count = ProductLines(after).Except(ProductLines(before)).Count();
+                    _added = (day, count == 0 ? "Список продуктів не змінився." : $"До списку додано {Products(count)}");
+                }
+                else
+                {
+                    _error = "У цьому дні вже немає страв.";
+                    await ReloadAfterFailureAsync();
+                    // The pressed button is gone with the last dish: the focus goes to the day.
+                    if (_entries?.Any(entry => entry.Date == day) == false && day >= _monday && day <= _monday.AddDays(6))
+                    {
+                        await _daySections[day.DayNumber - _monday.DayNumber].FocusAsync();
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "List day change failed");
+            _error = add ? "Не вдалося додати день у список." : "Не вдалося прибрати день зі списку.";
+            await ReloadAfterFailureAsync();
+        }
+        finally
+        {
+            _listing.Remove(day);
+        }
+    }
+
+    private IEnumerable<(string, double, string)> ProductLines(ToBuy toBuy) =>
+        ShoppingListGenerator.GenerateShoppingList(toBuy.Of(_recipes.Values)).Select(item => (item.Name, item.Quantity, item.Unit));
+
+    private static string Products(int count) => $"{count} " + (count % 10, count % 100) switch
+    {
+        (1, not 11) => "продукт",
+        (>= 2 and <= 4, < 12 or > 14) => "продукти",
+        _ => "продуктів"
+    };
 
     private async Task OpenAsync(DateOnly date, Meal meal)
     {
@@ -498,6 +617,11 @@
         try
         {
             await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings);
+            if (_added?.Date == slot.Date)
+            {
+                _added = null;
+            }
+
             if (_entries != null && slot.Date >= _monday && slot.Date <= _monday.AddDays(6))
             {
                 _entries.RemoveAll(entry => entry.Date == slot.Date && entry.Meal == slot.Meal && entry.RecipeId == recipeId);
