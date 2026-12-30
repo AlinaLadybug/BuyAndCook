@@ -2,12 +2,14 @@
 @layout ShopLayout
 @attribute [Authorize]
 @using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Import
 @using BuyAndCook.Web.Silpo
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @inject UserStore UserData
 @inject AuthenticationStateProvider Authentication
 @inject NavigationManager Navigation
+@inject IRecipePageSource Pages
 
 <PageTitle>Додати свій рецепт · BuyAndCook</PageTitle>
 <HeadContent>
@@ -37,7 +39,7 @@
             <p class="ui-muted ui-lead">Його бачиш лише ти.</p>
             <RecipeForm Model="_model" DraftKey="@($"own-recipe:{_userId}")"
                         Save="(draft, id) => UserData.AddOwnRecipeAsync(_userId, draft, id)"
-                        Saved="ShowSaved" />
+                        Saved="ShowSaved" Fetch="(address, token) => Pages.FetchAsync(_userId, address, token)" />
             <HelpFooter />
         </div>
     </main>

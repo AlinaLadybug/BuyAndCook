@@ -43,6 +43,9 @@ public sealed class RecipeFormModel
     public string SourceUrl { get; set; } = "";
     public string Author { get; set; } = "";
     public int LastId { get; set; } = 2;
+    public string Link { get; set; } = ""; // of the page to import: not a part of the recipe
+    public RecipeCut? Imported { get; set; } // null: not filled from a page
+    public string ImportedFrom { get; set; } = ""; // the site of that page
 
     // Sent with every save of this form, so that a repeated one does not add a second recipe.
     public string SubmissionId { get; set; } = NewSubmissionId();
@@ -80,20 +83,94 @@ public sealed class RecipeFormModel
             Ingredients.RemoveAll(row => row.IsEmpty());
         }
 
-        foreach (var line in lines.Select(IngredientLine.Parse))
+        foreach (var line in lines)
         {
-            var row = AddRow();
-            row.Name = line.Name;
-            row.Unrecognised = !line.Recognised;
-            if (line.Recognised)
-            {
-                row.Amount = line.Quantity > 0 ? line.Quantity.ToString("0.###", CultureInfo.GetCultureInfo("uk-UA")) : "";
-                row.Unit = line.Unit;
-            }
+            AddLine(line);
         }
 
         Paste = "";
         return true;
+    }
+
+    private void AddLine(string text)
+    {
+        var line = IngredientLine.Parse(text);
+        var row = AddRow();
+        row.Name = line.Name;
+        row.Unrecognised = !line.Recognised;
+        if (line.Recognised)
+        {
+            row.Amount = line.Quantity > 0 ? line.Quantity.ToString("0.###", CultureInfo.GetCultureInfo("uk-UA")) : "";
+            row.Unit = line.Unit;
+        }
+    }
+
+    /// <summary>Replaces the recipe in the form with the one of a page: a new recipe, so a new submission id.</summary>
+    public void Fill(RecipeDraft recipe, Uri source)
+    {
+        Name = recipe.Name;
+        Ingredients = [];
+        foreach (var line in recipe.Ingredients)
+        {
+            AddLine(line);
+        }
+
+        Steps = [];
+        foreach (var text in recipe.Steps)
+        {
+            AddStep().Text = text;
+        }
+
+        if (Steps.Count == 0)
+        {
+            AddStep();
+        }
+
+        Paste = "";
+        Servings = recipe.Servings?.ToString(CultureInfo.InvariantCulture) ?? "";
+        Hours = recipe.TotalMinutes >= 60 ? (recipe.TotalMinutes.Value / 60).ToString(CultureInfo.InvariantCulture) : "";
+        Minutes = recipe.TotalMinutes % 60 > 0 ? (recipe.TotalMinutes.Value % 60).ToString(CultureInfo.InvariantCulture) : "";
+        SourceUrl = source.AbsoluteUri;
+        Author = recipe.Author ?? "";
+        Imported = recipe.Cut;
+        ImportedFrom = source.Host;
+        SubmissionId = NewSubmissionId();
+    }
+
+    public const string NoRecipe = "На цій сторінці немає даних рецепта. Додай рецепт вручну нижче.";
+
+    /// <summary>The words for every reason why a page was not read, with a way on.</summary>
+    public static string Explain(RecipeFetchError error) => error switch
+    {
+        RecipeFetchError.BadAddress => "Це не схоже на посилання: потрібна адреса, що починається з https://.",
+        RecipeFetchError.NotAllowed => "Цю адресу відкрити не можна.",
+        RecipeFetchError.Robots => "Сайт не дозволяє читати цю сторінку.",
+        RecipeFetchError.NotFound => "Такої сторінки немає. Перевір посилання.",
+        RecipeFetchError.NotHtml => "За цим посиланням не вебсторінка.",
+        RecipeFetchError.TooLarge => "Сторінка завелика, щоб її прочитати.",
+        RecipeFetchError.Timeout => "Сайт не відповів вчасно.",
+        RecipeFetchError.Limit => "Забагато запитів поспіль. Спробуй ще раз за кілька хвилин.",
+        _ => "Не вдалося відкрити сторінку."
+    } + " Додай рецепт вручну нижче.";
+
+    /// <summary>What a page had and the form did not get.</summary>
+    public static IEnumerable<string> Notes(RecipeCut cut)
+    {
+        (RecipeCut Cut, string Text)[] notes =
+        [
+            (RecipeCut.Page, "Сторінка завелика: прочитано лише її початок. Перевір, чи є всі інгредієнти й кроки."),
+            (RecipeCut.Name, "Назву рецепта скорочено. Перевір її."),
+            (RecipeCut.Author, "Ім'я автора скорочено. Перевір його."),
+            (RecipeCut.IngredientText, "Деякі інгредієнти скорочено: порівняй їх зі сторінкою."),
+            (RecipeCut.Ingredients, $"Взято лише перші {UserStore.MaxIngredients} інгредієнтів, решти у формі немає."),
+            (RecipeCut.StepText, "Деякі кроки скорочено: порівняй їх зі сторінкою."),
+            (RecipeCut.Steps, $"Взято лише перші {UserStore.MaxSteps} кроків, решти у формі немає."),
+            (RecipeCut.Unread, "Частину інгредієнтів або кроків не вдалося прочитати: порівняй зі сторінкою."),
+            (RecipeCut.ServingsUnread, "Порції на сторінці не вдалося прочитати: впиши їх вручну."),
+            (RecipeCut.TimeUnread, "Час приготування на сторінці не вдалося прочитати: впиши його вручну."),
+            (RecipeCut.AuthorUnread, "Автора на сторінці не вдалося прочитати: впиши його вручну.")
+        ];
+        return notes.Where(note => cut.HasFlag(note.Cut)).Select(note => note.Text);
     }
 
     /// <summary>"1,5", "1.5", "1/2", "½", "1 1/2"; empty is 0, an unknown amount. Null when it is not a number.</summary>
