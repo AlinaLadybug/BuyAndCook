@@ -129,11 +129,7 @@ public static class ApiEndpoints
 
             var known = (await recipes.GetRecipesAsync()).Select(recipe => recipe.Id).ToHashSet();
             var entries = await store.GetCalendarAsync(UserId(context), first, last);
-            return Results.Ok(new
-            {
-                Entries = entries.Where(entry => known.Contains(entry.RecipeId))
-                    .Select(entry => new { entry.Date, Meal = entry.Meal.ToString().ToLowerInvariant(), entry.RecipeId, entry.Servings })
-            });
+            return Results.Ok(new { Entries = entries.Where(entry => known.Contains(entry.RecipeId)).Select(EntryView) });
         });
 
         signedIn.MapPut("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, ServingsRequest body,
@@ -183,6 +179,38 @@ public static class ApiEndpoints
                 CalendarMove.Missing => Results.NotFound(),
                 _ => Invalid("Occupied", "the meal already has this dish.", StatusCodes.Status409Conflict)
             };
+        });
+
+        signedIn.MapPost("/calendar/weeks/{date}/move", async (string date, WeekMoveRequest body,
+            HttpContext context, UserStore store, IRecipeProvider recipes, ILogger<UserStore> logger) =>
+        {
+            // The last week has no seven days left in the calendar type.
+            var max = DateOnly.MaxValue.AddDays(-7);
+            if (!TryDate(date, out var day) || !TryDate(body.Date, out var newDay) || day > max || newDay > max)
+            {
+                return InvalidDate();
+            }
+
+            if (UserStore.Monday(day) == UserStore.Monday(newDay))
+            {
+                return Invalid("SameWeek", "the new date must be in another week.");
+            }
+
+            var result = await store.MoveCalendarWeekAsync(UserId(context), day, newDay);
+            if (result.Moved.Count == 0)
+            {
+                return result.Stayed.Count == 0
+                    ? Results.NotFound()
+                    : Invalid("Occupied", "every dish is already in that week.", StatusCodes.Status409Conflict);
+            }
+
+            await store.ForgetStaleTicksAsync(UserId(context), recipes, logger);
+            var known = (await recipes.GetRecipesAsync()).Select(recipe => recipe.Id).ToHashSet();
+            return Results.Ok(new
+            {
+                Moved = result.Moved.Where(entry => known.Contains(entry.RecipeId)).Select(EntryView),
+                Stayed = result.Stayed.Where(entry => known.Contains(entry.RecipeId)).Select(EntryView)
+            });
         });
 
         signedIn.MapDelete("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, HttpContext context, UserStore store,
@@ -246,6 +274,11 @@ public static class ApiEndpoints
     private sealed record ServingsRequest(int Servings);
 
     private sealed record MoveRequest(string? Date, string? Meal);
+
+    private sealed record WeekMoveRequest(string? Date);
+
+    private static object EntryView(CalendarEntry entry) =>
+        new { entry.Date, Meal = entry.Meal.ToString().ToLowerInvariant(), entry.RecipeId, entry.Servings };
 
     private static bool TryDate(string? value, out DateOnly date) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
