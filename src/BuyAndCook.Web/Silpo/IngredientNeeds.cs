@@ -132,7 +132,7 @@ public static class IngredientNeeds
     };
 
     public static string Normalize(string text) =>
-        text.Trim().ToLowerInvariant().Replace('’', '\'').Replace('ʼ', '\'').Replace('`', '\'');
+        text.Trim().ToLowerInvariant().Replace('’', '\'').Replace('ʼ', '\'').Replace('‘', '\'').Replace('`', '\'');
 
     public static IReadOnlyList<string> SplitWords(string text) =>
         Words.Matches(Normalize(text)).Select(match => match.Value).ToList();
@@ -164,7 +164,7 @@ public static class IngredientNeeds
             "кг" or "л" => (quantity * 1000, false),
             "чл" => (quantity * 5, false),
             "стл" => (quantity * 15, false),
-            _ when unit.StartsWith("щіпк") => (quantity, false),
+            _ when unit.StartsWith("щіп") => (quantity, false),
             _ when unit == "шт" || unit.StartsWith("зубч") => rule.PieceGrams is { } grams
                 ? (quantity * grams, false)
                 : (quantity, true),

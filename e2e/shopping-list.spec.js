@@ -1,0 +1,72 @@
+const { test, expect } = require('@playwright/test');
+const { register } = require('./account');
+
+const card = (page, name) => page.getByTestId('recipe-card').filter({ hasText: name });
+const listPanel = (page) => page.getByRole('dialog', { name: 'Список покупок' });
+const products = (page) => page.getByTestId('shopping-list').getByRole('listitem');
+
+// DESIGN.md: no sideways scrolling, targets from 44px.
+async function expectUiRules(page) {
+  for (const width of [360, 768, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const area of [page.locator('html'), listPanel(page).locator('.ui-panel-scroll')]) {
+      expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    }
+
+    const targets = listPanel(page).locator('button, a, summary').filter({ visible: true });
+    expect(await targets.count()).toBeGreaterThan(0);
+    const small = await targets.evaluateAll((elements) => elements
+      .filter((el) => el.getBoundingClientRect().height < 43.9 || el.getBoundingClientRect().width < 43.9)
+      .map((el) => `${el.textContent.trim()}: ${el.getBoundingClientRect().height}`));
+    expect(small).toEqual([]);
+  }
+}
+
+test('shows the dishes a product is for, and opens them', async ({ page }) => {
+  await register(page);
+
+  for (const name of ['Борщ', 'Плов', 'Грецький салат']) {
+    await card(page, name).getByRole('button', { name: /^Додати: / }).click();
+  }
+  await page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' }).click();
+
+  // Raisins are only in the pilaf; the carrot is in both the borscht and the pilaf.
+  const carrot = products(page).filter({ hasText: 'Морква' });
+  await expect(carrot).toContainText('450 г');
+  await expect(carrot.getByRole('button')).toHaveText(['Борщ "Наш"', 'Плов']);
+  await expect(products(page).filter({ hasText: 'Родзинки' }).getByRole('button')).toHaveText(['Плов']);
+  await expect(products(page).filter({ hasText: 'Часник' })).toContainText('7 зубчиків');
+  await expectUiRules(page);
+
+  const link = carrot.getByRole('button', { name: 'Плов', exact: true });
+  await link.click();
+  const recipe = page.getByRole('dialog', { name: 'Плов' });
+  await expect(recipe).toContainText('Інгредієнти');
+  await page.keyboard.press('Escape');
+  await expect(recipe).toBeHidden();
+  await expect(listPanel(page)).toBeVisible();
+  await expect(link).toBeFocused();
+});
+
+test('collapses the dishes of a product used by more than three', async ({ page }) => {
+  await register(page);
+
+  for (const name of ['Борщ', 'Плов', 'Сирники', 'Млинці', 'Грецький салат']) {
+    await card(page, name).getByRole('button', { name: /^Додати: / }).click();
+  }
+  await page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' }).click();
+
+  // Salt by the spoon is in four of the five; the syrnyky take a pinch.
+  const salt = products(page).filter({ hasText: 'Сіль' }).filter({ has: page.locator('details') });
+  await expect(salt.locator('summary')).toHaveText('Для 4 страв');
+  await expect(salt.getByRole('button', { name: 'Плов' })).toBeHidden();
+  await salt.locator('summary').click();
+  await expect(salt.getByRole('button', { name: 'Плов' })).toBeVisible();
+  await expectUiRules(page);
+
+  await listPanel(page).getByRole('button', { name: 'Прибрати: Сирники' }).click();
+  await expect(products(page).filter({ hasText: 'Сирники' })).toHaveCount(0);
+  await expect(salt).toContainText('Сіль');
+  await expect(salt.locator('details')).toHaveAttribute('open', '');
+  await expect(salt.getByRole('button', { name: 'Плов' })).toBeVisible();
+});

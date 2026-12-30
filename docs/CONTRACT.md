@@ -10,7 +10,7 @@ Path: `artifacts/recipes.json` (gitignored; the repo is public, never commit rec
 - `id`: from the source's own id, never the array index.
 - `author`: optional string (may be absent or null), here and in the API response.
 - `quantity`: number. `½` = 0.5; a range takes the upper bound; unknown amount = 0.
-- `unit`: `г кг мл л ч. л. ст. л. шт зубчик щіпка`, `за смаком`, or a passthrough (`пучок`, `банка`). `склянка` = 250 `мл` for liquids, grams for dry goods.
+- `unit`: `г кг мл л ч. л. ст. л. шт зубчик щіпка`, `за смаком`, or a passthrough (`пучок`, `банка`, `головка`, `пакетик`, `мг`). `склянка` = 250 `мл` for liquids, grams for dry goods.
 - `name`: nominative, capitalised, no preparation notes ("Олія", not "олії").
 - Lines that cannot be parsed are never dropped silently: print them.
 - quantity 0: show only the unit; the shopping list merges an unknown amount into a known one of the same name.
