@@ -30,6 +30,9 @@ public enum CalendarMove
 /// <summary>What a week move did: the dishes it moved, on their new days, and those still in the week they were in.</summary>
 public sealed record WeekMove(IReadOnlyList<CalendarEntry> Moved, IReadOnlyList<CalendarEntry> Stayed);
 
+/// <summary>What adding a menu did: the dishes it added and those that were in their meal already.</summary>
+public sealed record MenuAdd(IReadOnlyList<CalendarEntry> Added, IReadOnlyList<CalendarEntry> AlreadyThere);
+
 /// <summary>What each account keeps: the recipe plan, saved recipes, the calendar, the days and ticks of the shopping list and its own product search words.</summary>
 public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
 {
@@ -180,6 +183,54 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
         }
     }
 
+    /// <summary>
+    /// Puts the dishes into the calendar and, when asked, their days on the shopping list. Nothing is replaced: a dish
+    /// that is in its meal already keeps its servings. All or nothing.
+    /// </summary>
+    public Task<MenuAdd> AddDishesAsync(string userId, IReadOnlyCollection<(DateOnly Date, Meal Meal, string RecipeId)> dishes,
+        int servings, bool listDays)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(servings, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(servings, 20);
+        return SerializableAsync(async db =>
+        {
+            var dates = dishes.Select(dish => dish.Date).Distinct().ToList();
+            var stored = await db.CalendarEntries.AsNoTracking()
+                .Where(entry => entry.UserId == userId && dates.Contains(entry.Date)).ToListAsync();
+            var added = new List<CalendarEntry>();
+            var there = new List<CalendarEntry>();
+            // The same order in every call, so that two of them wait for each other instead of deadlocking.
+            foreach (var (date, meal, recipeId) in dishes.Distinct().OrderBy(dish => dish.Date).ThenBy(dish => dish.Meal)
+                .ThenBy(dish => dish.RecipeId, StringComparer.Ordinal))
+            {
+                if (stored.Find(entry => entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId) is { } found)
+                {
+                    there.Add(found);
+                    continue;
+                }
+
+                var entry = new CalendarEntry { UserId = userId, Date = date, Meal = meal, RecipeId = recipeId, Servings = servings };
+                db.CalendarEntries.Add(entry);
+                added.Add(entry);
+            }
+
+            if (listDays)
+            {
+                var listed = await db.ListDays.Where(day => day.UserId == userId && dates.Contains(day.Date))
+                    .Select(day => day.Date).ToListAsync();
+                db.ListDays.AddRange(dates.Except(listed).Order().Select(date => new ListDay { UserId = userId, Date = date }));
+            }
+
+            await db.SaveChangesAsync();
+            return new MenuAdd(added, there);
+        }, retryTaken: true);
+    }
+
+    // The days a dish or a week can be put on. A year typed with two digits reads as year 27: nothing goes that far
+    // back. The last one leaves room for the whole week and its neighbours.
+    public static readonly DateOnly FirstTargetDate = new(2000, 1, 1);
+    public static readonly DateOnly LastDate = new(9999, 12, 19);
+
     public static DateOnly Monday(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
 
     /// <summary>
@@ -270,9 +321,9 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
     }
 
     /// <summary>False, and nothing stored, when the day has no dishes.</summary>
-    public async Task<bool> AddListDayAsync(string userId, DateOnly date)
+    // One transaction, so that the last dish cannot leave between the check and the insert.
+    public Task<bool> AddListDayAsync(string userId, DateOnly date) => SerializableAsync(async db =>
     {
-        await using var db = await contexts.CreateDbContextAsync();
         if (!await db.CalendarEntries.AnyAsync(entry => entry.UserId == userId && entry.Date == date))
         {
             return false;
@@ -281,23 +332,11 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
         if (await db.ListDays.FindAsync(userId, date) == null)
         {
             db.ListDays.Add(new ListDay { UserId = userId, Date = date });
-            try
-            {
-                await db.SaveChangesAsync();
-            }
-            catch (DbUpdateException)
-            {
-                // The same day was added twice at once and the other write was first.
-                if (!await db.ListDays.AnyAsync(day => day.UserId == userId && day.Date == date))
-                {
-                    throw;
-                }
-            }
+            await db.SaveChangesAsync();
         }
 
-        // The last dish may have been removed since the check above.
-        return await DropEmptyListDayAsync(db, userId, date) == 0;
-    }
+        return true;
+    }, retryTaken: true);
 
     public async Task RemoveListDayAsync(string userId, DateOnly date)
     {

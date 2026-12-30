@@ -1,0 +1,266 @@
+@page "/menus/{Id}/calendar"
+@layout ShopLayout
+@attribute [Authorize]
+@* Static, as the menu pages: a form to choose, a preview, a form to add. *@
+@attribute [ExcludeFromInteractiveRouting]
+@using System.Globalization
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Components
+@using BuyAndCook.Web.Data
+@using BuyAndCook.Web.Services
+@using BuyAndCook.Web.Silpo
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@inject IMenuProvider MenuProvider
+@inject IRecipeProvider RecipeProvider
+@inject RecipeLibrary Library
+@inject UserStore UserData
+@inject NavigationManager Navigation
+@inject TimeProvider Clock
+@inject ILogger<MenuCalendarPage> Logger
+
+<PageTitle>Додати меню в календар · BuyAndCook</PageTitle>
+
+<MenuFrame>
+    <div class="ui-finder">
+        <h1 class="ui-display">Додати в календар</h1>
+    </div>
+    @if (_failed)
+    {
+        <div class="ui-empty">
+            <p role="alert">Не вдалося завантажити меню та календар.</p>
+            <a class="ui-btn ui-btn-outline" href="@(new Uri(Navigation.Uri).PathAndQuery)">Спробувати ще</a>
+        </div>
+    }
+    else if (_menu != null)
+    {
+        <div class="ui-menu-about">
+            <p>Меню «@_menu.Title»</p>
+            <a class="ui-link" href="@($"/menus/{_menu.Id}")">Повернутися до меню</a>
+        </div>
+
+        @* One form: what is added is what the fields say, and only once it has been shown. *@
+        <form method="post" action="@($"/menus/{_menu.Id}/calendar/add")" data-enhance="false">
+            <AntiforgeryToken />
+            <div class="ui-menu-search">
+                <label class="ui-label">
+                    Будь-яка дата тижня
+                    <input class="ui-input" type="date" name="week" min="@Iso(UserStore.FirstTargetDate)" max="@Iso(UserStore.LastDate)"
+                           value="@_week" required />
+                </label>
+                <label class="ui-label">
+                    Порції для всіх страв
+                    <input class="ui-input" type="number" name="servings" inputmode="numeric" min="1" max="20" value="@_servings" required />
+                </label>
+                @* The first button: Enter in a field presses it. *@
+                <button class="ui-btn ui-btn-outline" name="show" value="1">Показати, що зміниться</button>
+            </div>
+
+            @if (Error == "save")
+            {
+                <p class="ui-error" role="alert">Не вдалося додати меню. Нічого не змінено. Спробуй ще раз.</p>
+            }
+
+            @if (_problem != null)
+            {
+                <p class="ui-error" role="alert">@_problem</p>
+            }
+            else
+            {
+                <input type="hidden" name="shownWeek" value="@_week" />
+                <input type="hidden" name="shownServings" value="@_servings" />
+                <div class="ui-menu-add">
+                    @if (Changed != null && _added.Count > 0)
+                    {
+                        <p class="ui-error" role="alert" tabindex="-1" autofocus>Тиждень або порції змінилися, тому ще нічого не додано. Перевір і натисни «Додати в календар» ще раз.</p>
+                    }
+                    <div class="ui-preview">
+                        <h2 class="ui-panel-title">@WeekName()</h2>
+                        <p>@CalendarPage.Servings(_count) на кожну страву.</p>
+                        @if (_added.Count > 0)
+                        {
+                            <div>
+                                <p>Додамо @CalendarPage.Dishes(_added.Count, "страву"):</p>
+                                <ul>
+                                    @foreach (var (date, meal, recipeId) in _added)
+                                    {
+                                        <li>@Line(date, meal, recipeId)</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                        @if (_there.Count > 0)
+                        {
+                            <div>
+                                <p>Уже є в цьому прийомі їжі, порції не зміняться:</p>
+                                <ul>
+                                    @foreach (var entry in _there)
+                                    {
+                                        <li>@Line(entry.Date, entry.Meal, entry.RecipeId), @CalendarPage.Servings(entry.Servings)</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                        @if (_others.Count > 0)
+                        {
+                            <div>
+                                <p>У цих прийомах їжі вже є інша страва, залишаться обидві:</p>
+                                <ul>
+                                    @foreach (var entry in _others)
+                                    {
+                                        <li>@Line(entry.Date, entry.Meal, entry.RecipeId)</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                        @if (_gone.Count > 0)
+                        {
+                            <div>
+                                <p>Пропустимо, бо рецепт недоступний:</p>
+                                <ul>
+                                    @foreach (var (date, meal) in _gone)
+                                    {
+                                        <li>@CalendarPage.SlotName(date, meal)</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                        @if (_listed.Count > 0 && _added.Count > 0)
+                        {
+                            <p>Уже в списку покупок: @string.Join(", ", _listed.Select(DayName)). Нові страви цих днів потраплять у список самі.</p>
+                        }
+                    </div>
+
+                    <label class="ui-tick">
+                        <input type="checkbox" name="list" value="1" checked="@(List != null && _added.Count > 0)" disabled="@(_added.Count == 0)"
+                               aria-describedby="@(_added.Count > 0 ? "menu-days" : null)" />
+                        <span>Додати ці дні до списку покупок</span>
+                    </label>
+                    @if (_added.Count > 0)
+                    {
+                        <p class="ui-muted" id="menu-days">Ці дні: @string.Join(", ", _days.Select(DayName)).</p>
+                    }
+                    @if (_otherDishes && _added.Count > 0)
+                    {
+                        <p class="ui-muted">У ці дні є й інші страви. Вони теж потраплять у список, бо список працює цілими днями.</p>
+                    }
+                    <p class="ui-muted">Продукти рахуємо на весь рецепт, незалежно від порцій.</p>
+                    @if (_added.Count == 0)
+                    {
+                        <p id="menu-nothing" tabindex="@(Changed != null ? "-1" : null)" autofocus="@(Changed != null)">@(_there.Count > 0 ? "Додавати нічого: усі доступні страви меню вже є в цьому тижні." : "Додавати нічого: у меню немає доступних страв.")</p>
+                    }
+                    <button class="ui-btn ui-btn-lime" disabled="@(_added.Count == 0)" aria-describedby="@(_added.Count == 0 ? "menu-nothing" : null)">Додати в календар</button>
+                </div>
+            }
+        </form>
+    }
+</MenuFrame>
+
+@code {
+    private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
+
+    [Parameter] public string Id { get; set; } = "";
+    [SupplyParameterFromQuery] private string? Week { get; set; }
+    [SupplyParameterFromQuery] private string? Servings { get; set; }
+    [SupplyParameterFromQuery] private string? Error { get; set; }
+    [SupplyParameterFromQuery] private string? List { get; set; }
+    [SupplyParameterFromQuery] private string? Changed { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
+
+    private Menu? _menu;
+    private bool _failed;
+    private string? _problem; // why the asked week or servings cannot be shown
+    private string _week = "";
+    private string _servings = "";
+    private DateOnly _today;
+    private DateOnly _monday;
+    private int _count;
+    private List<(DateOnly Date, Meal Meal, string RecipeId)> _added = new();
+    private List<DateOnly> _days = new(); // what the checkbox puts on the list
+    private bool _otherDishes; // the menu's days hold dishes that are not the menu's
+    private List<CalendarEntry> _there = new();
+    private List<CalendarEntry> _others = new(); // in a meal that gets a dish
+    private List<(DateOnly, Meal)> _gone = new();
+    private List<DateOnly> _listed = new();
+    private Dictionary<string, Recipe> _recipes = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(Clock.GetUtcNow().UtcDateTime, "Europe/Kyiv"));
+        // Next week and two servings unless the address says otherwise.
+        _week = Week ?? Iso(UserStore.Monday(_today).AddDays(7));
+        _servings = Servings ?? "2";
+        try
+        {
+            _menu = (await MenuProvider.GetMenusAsync()).FirstOrDefault(menu => menu.Id == Id);
+            if (_menu != null)
+            {
+                await PreviewAsync(_menu);
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Menu preview failed");
+            _failed = true;
+            return;
+        }
+
+        if (_menu == null)
+        {
+            Navigation.NotFound();
+        }
+    }
+
+    private async Task PreviewAsync(Menu menu)
+    {
+        if (!MenuCalendarEndpoints.TryWeek(_week, out var date))
+        {
+            _problem = "Вибери дату тижня, починаючи з 2000 року.";
+            return;
+        }
+
+        if (!MenuCalendarEndpoints.TryServings(_servings, out _count))
+        {
+            _problem = "Порцій має бути від 1 до 20.";
+            return;
+        }
+
+        _monday = UserStore.Monday(date);
+        var userId = SilpoSignInEndpoints.UserId((await Authentication).User)!;
+        var dishes = MenuCalendarEndpoints.Dishes(menu, await RecipeProvider.GetRecipesAsync(), _monday);
+        // The person's own recipes too: the meals may hold them.
+        _recipes = (await Library.GetAsync(userId)).ToDictionary(recipe => recipe.Id);
+        // A dish whose recipe is gone is not shown in the calendar either.
+        var stored = (await UserData.GetCalendarAsync(userId, _monday, _monday.AddDays(6)))
+            .Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
+        var coming = dishes.Where(dish => dish.Available).Select(dish => (dish.Date, dish.Meal, dish.RecipeId)).ToHashSet();
+        var days = coming.Select(dish => dish.Date).ToHashSet();
+        var rest = stored.Where(entry => days.Contains(entry.Date) && !coming.Contains((entry.Date, entry.Meal, entry.RecipeId))).ToList();
+
+        _there = stored.Where(entry => coming.Contains((entry.Date, entry.Meal, entry.RecipeId))).ToList();
+        _added = coming.Except(_there.Select(entry => (entry.Date, entry.Meal, entry.RecipeId)))
+            .OrderBy(dish => dish.Date).ThenBy(dish => dish.Meal).ToList();
+        _days = days.Order().ToList();
+        var meals = _added.Select(dish => (dish.Date, dish.Meal)).ToHashSet();
+        _others = rest.Where(entry => meals.Contains((entry.Date, entry.Meal))).ToList();
+        _otherDishes = rest.Count > 0;
+        _gone = dishes.Where(dish => !dish.Available).Select(dish => (dish.Date, dish.Meal)).Order().ToList();
+        _listed = (await UserData.GetListDaysAsync(userId)).Where(days.Contains).ToList();
+    }
+
+    private string Line(DateOnly date, Meal meal, string recipeId) => $"{CalendarPage.SlotName(date, meal)}: {_recipes[recipeId].Name}";
+
+    private static string DayName(DateOnly date) => date.ToString("dddd d MMMM", Ukrainian);
+
+    private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private string WeekName()
+    {
+        var sunday = _monday.AddDays(6);
+        var first = _monday.ToString(_monday.Year == sunday.Year ? "d MMMM" : "d MMMM yyyy", Ukrainian);
+        var year = _monday.Year == sunday.Year && sunday.Year == _today.Year ? "d MMMM" : "d MMMM yyyy";
+        return $"{first} – {sunday.ToString(year, Ukrainian)}";
+    }
+}
