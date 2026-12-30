@@ -503,7 +503,7 @@ details.ui-sources { display: block; }
     .ui-list-panel[open] .ui-close,
     .ui-list-panel[open] .ui-panel-foot,
     .ui-list-panel[open] .ui-panel-body > :not(.ui-panel-title, .ui-products),
-    .ui-list-panel[open] .ui-products > :not(.ui-rows),
+    .ui-list-panel[open] .ui-products > :not(.ui-rows, .ui-list-note),
     .ui-list-panel[open] .ui-sources { display: none; }
     .ui dialog:is(.ui-list-panel, .ui-recipe-panel)[open] { display: block; position: absolute; inset: 0 0 auto; width: auto; max-width: none; height: auto; max-height: none; border-radius: 0; background: #fff; overflow: visible; box-shadow: none; animation: none; }
     :is(.ui-list-panel, .ui-recipe-panel)::backdrop { display: none; }
