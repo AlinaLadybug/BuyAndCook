@@ -22,6 +22,7 @@ public sealed class ShoppingPanelTests : IDisposable
             builder.UseSetting("Database:Path", _path);
             builder.UseSetting("Recipes:Path", _recipes);
             builder.UseSetting("SilpoMcp:UseStub", "true");
+            builder.UseSetting("MetroApi:Enabled", "true");
         });
     }
 
@@ -50,16 +51,20 @@ public sealed class ShoppingPanelTests : IDisposable
         return client;
     }
 
-    private static async Task<string> HomeAsync(HttpClient client) => WebUtility.HtmlDecode(await client.GetStringAsync("/"));
+    // Only the list dialog: the page has alerts of its own.
+    private static async Task<string> ListPanelAsync(HttpClient client) => Regex.Match(
+        WebUtility.HtmlDecode(await client.GetStringAsync("/")),
+        "<dialog[^>]*aria-labelledby=\"ui-list-title\".*?</dialog>", RegexOptions.Singleline).Value;
 
     [Fact]
     public async Task A_recipe_without_ingredients_says_so()
     {
-        var html = await HomeAsync(await CookAsync());
+        var html = await ListPanelAsync(await CookAsync());
 
         Assert.Contains("data-testid=\"plan-dishes\"", html);
-        Assert.Contains("У рецепті не вказано інгредієнтів.", html);
+        Assert.Contains("Для вибраних страв не вказано інгредієнтів.", html);
         Assert.DoesNotContain("data-testid=\"shopping-list\"", html);
+        Assert.Contains("data-testid=\"metro-card\"", html);
     }
 
     [Theory]
@@ -76,10 +81,11 @@ public sealed class ShoppingPanelTests : IDisposable
             await drop.ExecuteNonQueryAsync();
         }
 
-        var html = await HomeAsync(client);
+        var html = await ListPanelAsync(client);
 
         Assert.Contains("Не вдалося завантажити план.", html);
         Assert.DoesNotContain("Додай страву, і ми складемо список.", html);
         Assert.DoesNotContain("data-testid=\"plan-dishes\"", html);
+        Assert.DoesNotContain("Metro", html);
     }
 }

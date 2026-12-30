@@ -132,7 +132,7 @@ public static class IngredientNeeds
     };
 
     public static string Normalize(string text) =>
-        text.Trim().ToLowerInvariant().Replace('’', '\'').Replace('ʼ', '\'').Replace('`', '\'');
+        text.Trim().ToLowerInvariant().Replace('’', '\'').Replace('ʼ', '\'').Replace('‘', '\'').Replace('`', '\'');
 
     public static IReadOnlyList<string> SplitWords(string text) =>
         Words.Matches(Normalize(text)).Select(match => match.Value).ToList();

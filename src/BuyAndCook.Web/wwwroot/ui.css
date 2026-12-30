@@ -235,6 +235,10 @@ details.ui-sources { display: block; }
 @media (min-width: 1000px) {
     .ui .ui-hero h2 { max-width: 680px; }
     .ui .ui-finder h1, .ui .ui-auth h1 { max-width: none; font-size: 56px; }
+}
+
+/* The day beside its three meals: from here each column holds the servings controls, a scrollbar included. */
+@media (min-width: 1100px) {
     .ui-day { grid-template-columns: 240px repeat(3, minmax(0, 1fr)); }
     .ui-day-head { grid-column: 1; flex-direction: column; align-items: flex-start; }
 }
@@ -247,7 +251,7 @@ details.ui-sources { display: block; }
     /* Three meals side by side are narrow here: the servings controls close up. */
     .ui-day { gap: 8px; padding-left: 8px; padding-right: 8px; }
     .ui-meal .ui-stepper { gap: 0; }
-    .ui-meal .ui-stepper > span { min-width: 68px; }
+    .ui-meal .ui-stepper > span { min-width: 68px; font-size: 14px; }
     .ui-meal .ui-remove { margin-left: 0; }
 }
 
@@ -309,6 +313,12 @@ details.ui-sources { display: block; }
     .ui-meal ul { grid-column: 1 / -1; }
     .ui-meal ul:not(:has(li)) { display: none; }
     .ui-meal li:last-child { padding-bottom: 8px; }
+}
+
+/* 320px: the three week links need less padding to stay in one row. */
+@media (max-width: 339px) {
+    .ui-weeks { gap: 4px; }
+    .ui .ui-weeks .ui-btn { padding-left: 2px; padding-right: 2px; }
 }
 
 /* Very narrow phones: the thumbnails make way for the text. */

@@ -107,6 +107,21 @@ public sealed class UserDataTests : IDisposable
         }, await CalendarAsync("a", Day, Day.AddDays(2)));
     }
 
+    [Fact]
+    public async Task Changing_the_servings_never_brings_a_removed_dish_back()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+
+        Assert.True(await _store.UpdateCalendarServingsAsync("a", Day, Meal.Lunch, "plov", 3));
+        Assert.False(await _store.UpdateCalendarServingsAsync("b", Day, Meal.Lunch, "plov", 5));
+        Assert.Equal(new[] { "12-31 Lunch plov 3" }, await CalendarAsync("a", Day, Day));
+
+        await _store.RemoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov");
+
+        Assert.False(await _store.UpdateCalendarServingsAsync("a", Day, Meal.Lunch, "plov", 4));
+        Assert.Empty(await CalendarAsync("a", Day, Day));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(21)]

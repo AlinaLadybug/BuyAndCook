@@ -38,12 +38,6 @@ test('shows the dishes a product is for, and opens them', async ({ page }) => {
   await expect(products(page).filter({ hasText: 'Часник' })).toContainText('7 зубчиків');
   await expectUiRules(page);
 
-  for (const width of [1440, 360]) {
-    await page.setViewportSize({ width, height: 900 });
-    await products(page).first().scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `/tmp/st0502/list-${width}.png` });
-  }
-
   const link = carrot.getByRole('button', { name: 'Плов', exact: true });
   await link.click();
   const recipe = page.getByRole('dialog', { name: 'Плов' });
@@ -52,4 +46,27 @@ test('shows the dishes a product is for, and opens them', async ({ page }) => {
   await expect(recipe).toBeHidden();
   await expect(listPanel(page)).toBeVisible();
   await expect(link).toBeFocused();
+});
+
+test('collapses the dishes of a product used by more than three', async ({ page }) => {
+  await register(page);
+
+  for (const name of ['Борщ', 'Плов', 'Сирники', 'Млинці', 'Грецький салат']) {
+    await card(page, name).getByRole('button', { name: /^Додати: / }).click();
+  }
+  await page.getByTestId('plan-bar').getByRole('button', { name: 'Відкрити список' }).click();
+
+  // Salt by the spoon is in four of the five; the syrnyky take a pinch.
+  const salt = products(page).filter({ hasText: 'Сіль' }).filter({ has: page.locator('details') });
+  await expect(salt.locator('summary')).toHaveText('Для 4 страв');
+  await expect(salt.getByRole('button', { name: 'Плов' })).toBeHidden();
+  await salt.locator('summary').click();
+  await expect(salt.getByRole('button', { name: 'Плов' })).toBeVisible();
+  await expectUiRules(page);
+
+  await listPanel(page).getByRole('button', { name: 'Прибрати: Сирники' }).click();
+  await expect(products(page).filter({ hasText: 'Сирники' })).toHaveCount(0);
+  await expect(salt).toContainText('Сіль');
+  await expect(salt.locator('details')).toHaveAttribute('open', '');
+  await expect(salt.getByRole('button', { name: 'Плов' })).toBeVisible();
 });

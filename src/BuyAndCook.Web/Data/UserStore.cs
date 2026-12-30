@@ -90,19 +90,25 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         .OrderBy(entry => entry.Date).ThenBy(entry => entry.Meal)
         .ThenBy(entry => entry.RecipeId, StringComparer.Ordinal).ToList();
 
-    public async Task SetCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
+    /// <summary>Changes the servings of a dish that is still in the calendar; false when it is not.</summary>
+    public async Task<bool> UpdateCalendarServingsAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(servings, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(servings, 20);
         await using var db = await contexts.CreateDbContextAsync();
-        var existing = db.CalendarEntries.Where(entry =>
-            entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId);
-        Task<int> UpdateAsync() => existing.ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Servings, servings));
-        if (await UpdateAsync() > 0)
+        return await db.CalendarEntries
+            .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
+            .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Servings, servings)) > 0;
+    }
+
+    public async Task SetCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
+    {
+        if (await UpdateCalendarServingsAsync(userId, date, meal, recipeId, servings))
         {
             return;
         }
 
+        await using var db = await contexts.CreateDbContextAsync();
         db.CalendarEntries.Add(new CalendarEntry { UserId = userId, Date = date, Meal = meal, RecipeId = recipeId, Servings = servings });
         try
         {
@@ -111,7 +117,7 @@ public sealed class UserStore(IDbContextFactory<AppDbContext> contexts)
         catch (DbUpdateException)
         {
             // Another write added the row first: this one still sets the servings.
-            if (await UpdateAsync() == 0)
+            if (!await UpdateCalendarServingsAsync(userId, date, meal, recipeId, servings))
             {
                 throw;
             }
