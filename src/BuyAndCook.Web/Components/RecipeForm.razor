@@ -640,9 +640,20 @@
     /// Asked by the browser when a lost connection is back: true while the fields are to stay locked. A press or an
     /// answer may have been lost with the connection.
     /// </summary>
+    /// <param name="asking">Whether the question about leaving is on the screen.</param>
     [JSInvokable]
-    public bool IsBusy()
+    public bool IsBusy(bool asking)
     {
+        // The dialog and the navigation that waits agree again: an Escape, "ask" or "close" may have been lost.
+        if (!asking)
+        {
+            _leave?.TrySetResult(false);
+        }
+        else if (_leave == null)
+        {
+            _ = CloseAsync();
+        }
+
         if (_saving && !_unlocking)
         {
             return true;
@@ -954,7 +965,8 @@
         // The navigation waits here; for Back, Blazor itself puts the history right.
         var answer = _leave = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var superseded = context.CancellationToken.Register(() => answer.TrySetResult(false));
-        await _module!.InvokeVoidAsync("ask", _leaveDialog);
+        // Not awaited: the browser's reply may be lost with the connection, and the answer must still be taken.
+        _ = AskAsync(answer);
         var leave = await answer.Task;
         // A newer navigation asks now, or the form is gone: the dialog is not this one's to close.
         if (_leave != answer)
@@ -963,8 +975,9 @@
         }
 
         _leave = null;
-        await _module.InvokeVoidAsync("close", _leaveDialog);
-        if (leave)
+        _ = CloseAsync();
+        // A newer navigation may have begun right after the answer: it asks anew, and the draft is still needed.
+        if (leave && !context.CancellationToken.IsCancellationRequested)
         {
             _dirty = false;
             await ForgetAsync();
@@ -976,6 +989,32 @@
     }
 
     private void AnswerLeave(bool leave) => _leave?.TrySetResult(leave);
+
+    // A question that could not be shown means stay.
+    private async Task AskAsync(TaskCompletionSource<bool> answer)
+    {
+        try
+        {
+            await _module!.InvokeVoidAsync("ask", _leaveDialog);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Leave question could not be shown");
+            answer.TrySetResult(false);
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        try
+        {
+            await _module!.InvokeVoidAsync("close", _leaveDialog);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Leave question could not be closed");
+        }
+    }
 
     // After every failure: the browser locked the fields itself, so no render gives them back.
     // Still "saving" until the browser has opened them: a press before that is locked there and ignored here,

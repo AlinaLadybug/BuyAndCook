@@ -13,6 +13,12 @@ export function open(dialog) {
             if (link?.href === location.href) event.preventDefault();
             else if (link && event.detail > 0) dropRepeat(event);
         });
+        // A phone's double tap: the question scrolls under the finger, and WebKit counts each tap as the first.
+        dialog.addEventListener('click', event => {
+            if (event.detail > 0 && event.target.closest('[data-ask-delete]')) dropRepeat(event, '[data-ask-delete]');
+            // The panel closes with the recipe: a second press must not reach what was behind it.
+            if (event.detail > 0 && event.target.closest('[data-delete]')) dropRepeat(event);
+        });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
             const button = event.target.closest('[data-share], [data-copy], [data-print]');
@@ -27,9 +33,11 @@ export function open(dialog) {
 
 // The panel closes under a double press: one repeat near the same point must not reach what was behind.
 // A second tap has detail 1, so time and distance tell. A key press (detail 0) is never such a repeat.
-function dropRepeat(first) {
+// "harmless": where a repeat may still arrive.
+function dropRepeat(first, harmless) {
     const drop = event => {
         if (event.detail === 0 || Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) > 30) return;
+        if (harmless && event.target.closest(harmless)) return;
         event.preventDefault();
         event.stopPropagation();
         stop();

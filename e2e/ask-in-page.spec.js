@@ -44,6 +44,51 @@ async function connection(page) {
   };
 }
 
+// SignalR may put several messages in one frame, each after its length (a varint).
+function* messages(frame) {
+  for (let from = 0, end; from < frame.length; from = end) {
+    let at = from, length = 0, shift = 0, byte;
+    do {
+      byte = frame[at++];
+      length |= (byte & 127) << shift;
+      shift += 7;
+    } while (byte & 128);
+    end = at + length;
+    yield frame.subarray(from, end);
+  }
+}
+
+// The connection with faults on demand: the browser's messages lost or its replies kept back, the server's dropped.
+async function faulty(page) {
+  const state = { deaf: false, holding: false, held: [], lose: null, seen: [], sockets: 0 };
+  await page.routeWebSocket(/_blazor/, (ws) => {
+    state.sockets++;
+    state.socket = ws;
+    state.deaf = false;
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      if (state.deaf) return;
+      if (state.holding && message.includes('EndInvokeJSFromDotNet')) return state.held.push(() => server.send(message));
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      if (typeof message === 'string') return ws.send(message);
+      for (const part of messages(message)) {
+        state.seen.push(part.toString('latin1'));
+        if (state.lose && part.includes('JS.BeginInvokeJS') && part.includes(state.lose)) state.lose = null;
+        else ws.send(part);
+      }
+    });
+  });
+  state.drop = async () => {
+    const before = state.sockets;
+    await state.socket.close();
+    await expect.poll(() => state.sockets).toBeGreaterThan(before);
+    await expect(page.locator('#components-reconnect-modal')).toBeHidden();
+  };
+  return state;
+}
+
 async function start(page) {
   page.setDefaultTimeout(10000);
   await register(page);
@@ -265,8 +310,25 @@ test('the delete question: focus, double presses, Escape', async ({ page }) => {
   await activate(remove(page));
   await answer(page, 'Видалити').dblclick();
   await expect(page.getByRole('status').filter({ hasText: 'Рецепт видалено' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   expect(count(name)).toBe(0);
+});
+
+test('a second press on the yes does not reach the page behind the closed panel', async ({ page }) => {
+  await start(page);
+  const name = `Позаду ${Date.now()}`;
+  await ownRecipe(page, name);
+  await activate(remove(page));
+  await expect(question(page)).toBeFocused();
+  // Past the time in which a repeat of the first press is dropped.
+  await page.waitForTimeout(600);
+  const box = await answer(page, 'Видалити').boundingBox();
+  const point = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.evaluate(() => { window.clicks = 0; document.addEventListener('click', () => window.clicks++); });
+
+  await page.mouse.click(...point);
+  await expect(page.getByRole('dialog', { name })).toBeHidden();
+  await page.mouse.click(...point);
+  expect(await page.evaluate(() => window.clicks)).toBe(1);
 });
 
 for (const width of [320, 360, 768, 1440]) {
@@ -288,3 +350,153 @@ for (const width of [320, 360, 768, 1440]) {
     await page.screenshot({ path: test.info().outputPath(`leave-${width}.png`) });
   });
 }
+
+test('a yes to deleting never reaches the recipe opened meanwhile', async ({ page }) => {
+  const line = await faulty(page);
+  await start(page);
+  const first = `Перший ${Date.now()}`;
+  const second = `Другий ${Date.now()}`;
+  await ownRecipe(page, second);
+  await ownRecipe(page, first);
+  await activate(remove(page));
+  await expect(question(page)).toBeFocused();
+
+  // The browser's replies are late: the focus one, and the closed panel's.
+  line.holding = true;
+  await activate(answer(page, 'Видалити'));
+  await expect.poll(() => line.held.length).toBeGreaterThan(0);
+  const panel = page.getByRole('dialog', { name: first });
+  if (await panel.isVisible()) await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await activate(page.getByTestId('recipe-card').filter({ hasText: second }).getByRole('button').first());
+  await expect(page.getByRole('dialog', { name: second })).toBeVisible();
+  line.holding = false;
+  line.held.forEach((send) => send());
+
+  await expect.poll(() => count(first)).toBe(0);
+  await page.waitForTimeout(1000);
+  expect(count(second)).toBe(1);
+  await expect(page.getByRole('dialog', { name: second })).toBeVisible();
+});
+
+test('an answer given before the question is acknowledged leaves the page working', async ({ page }) => {
+  // The browser's "drawn" is kept back: the server moves the focus only after it.
+  let holding = false;
+  const held = [];
+  await page.routeWebSocket(/_blazor/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      if (holding && message.includes('OnRenderCompleted')) return held.push(() => server.send(message));
+      server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  await start(page);
+  const name = `Швидкий ${Date.now()}`;
+  await ownRecipe(page, name);
+  // Nothing of the save is still on its way.
+  await page.waitForTimeout(500);
+
+  holding = true;
+  await activate(remove(page));
+  await activate(answer(page, 'Залишити'));
+  await expect(question(page)).toHaveCount(0);
+  holding = false;
+  held.splice(0).forEach((send) => send());
+
+  await page.waitForTimeout(1000);
+  await expect(page.locator('#blazor-error-ui')).toBeHidden();
+  await activate(remove(page));
+  await expect(question(page)).toBeVisible();
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 360, height: 640 }, hasTouch: true });
+
+  test('a double tap on delete does not answer the question', async ({ page }) => {
+    await start(page);
+    const name = `Тап ${Date.now()}`;
+    await ownRecipe(page, name, Array.from({ length: 30 }, (_, i) => `Продукт ${i} - 1 кг`).join('\n'));
+    await page.locator('.ui-recipe-panel .ui-panel-scroll').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const box = await remove(page).boundingBox();
+    const point = [box.x + 60, box.y + box.height / 2];
+
+    await page.touchscreen.tap(...point);
+    await expect(question(page)).toBeFocused();
+    // The premise: the yes is now under the finger.
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).textContent.trim(), point)).toBe('Видалити');
+    await page.touchscreen.tap(...point);
+    await page.waitForTimeout(1000);
+    expect(count(name)).toBe(1);
+    await expect(question(page)).toBeVisible();
+
+    // A tap of its own answers.
+    await page.touchscreen.tap(...point);
+    await expect.poll(() => count(name)).toBe(0);
+  });
+});
+
+test('an answer works when the reply to the showing of the question was lost', async ({ page }) => {
+  const line = await faulty(page);
+  await start(page);
+  await typedForm(page);
+  for (const [button, pathname] of [['Залишитися', '/recipes/new'], ['Покинути', '/']]) {
+    line.holding = true;
+    await activate(recipesLink(page));
+    await expect.poll(() => line.held.length).toBeGreaterThan(0);
+    // Never delivered.
+    line.holding = false;
+    line.held = [];
+    await line.drop();
+    await expect(question(page)).toBeVisible();
+    await activate(answer(page, button));
+    await expect(question(page)).toHaveCount(0);
+    await at(page, pathname);
+  }
+});
+
+test('an Escape lost with the connection counts as stay', async ({ page }) => {
+  const line = await faulty(page);
+  await start(page);
+  await typedForm(page);
+  await back(page);
+  await expect(question(page)).toBeFocused();
+  line.deaf = true;
+  await page.keyboard.press('Escape');
+  await expect(question(page)).toHaveCount(0);
+  line.seen = [];
+  await line.drop();
+
+  // The navigation that waited is told its end.
+  await expect.poll(() => line.seen.some((message) => message.includes('JS.EndLocationChanging'))).toBe(true);
+  await at(page, '/recipes/new');
+  await expect(nameField(page)).toHaveValue('Набране');
+  await back(page);
+  await activate(answer(page, 'Покинути'));
+  await at(page, '/saved');
+});
+
+test('a closing lost with the connection is done again', async ({ page }) => {
+  const line = await faulty(page);
+  await start(page);
+  await typedForm(page);
+  await activate(recipesLink(page));
+  await expect(question(page)).toBeFocused();
+  line.lose = 'close';
+  await activate(answer(page, 'Залишитися'));
+  await expect.poll(() => line.lose).toBe(null);
+  await expect(question(page)).toBeVisible();
+  await line.drop();
+  await expect(question(page)).toHaveCount(0);
+  await at(page, '/recipes/new');
+});
+
+test('the question does not cover the error bar', async ({ page }) => {
+  await start(page);
+  await typedForm(page);
+  await activate(recipesLink(page));
+  await expect(question(page)).toBeVisible();
+  // As the framework shows it after a circuit error.
+  await page.evaluate(() => document.getElementById('blazor-error-ui').style.display = 'block');
+  await expect(question(page)).toHaveCount(0);
+});

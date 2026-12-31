@@ -43,7 +43,7 @@ function handleErrorBar(bar) {
     }
     // A panel would cover the bar. While reconnecting, the circuit can still come back with the panel.
     if (!reconnectModal.classList.contains("components-reconnect-show")) {
-        document.querySelectorAll("dialog.ui-panel[open]").forEach(panel => panel.close());
+        document.querySelectorAll("dialog.ui-panel[open], dialog.ui-modal[open]").forEach(panel => panel.close());
     }
     // A live region revealed by display may not be read: write the text again once it is shown.
     const message = bar.querySelector("p");
