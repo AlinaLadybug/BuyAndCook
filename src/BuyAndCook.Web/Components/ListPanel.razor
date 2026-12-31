@@ -1,0 +1,129 @@
+@* The content of the shopping list panel. The page owns the dialog around it and the foot. *@
+@using BuyAndCook.Domain.Models
+@using BuyAndCook.Web.Data
+@using System.Globalization
+@using static BuyAndCook.Web.Services.RecipeText
+
+<div class="ui-panel-body">
+    <h2 id="ui-list-title" class="ui-panel-title ui-clear-close" tabindex="-1" @ref="_title">Список покупок</h2>
+    @if (MealPlanError.Length > 0)
+    {
+        <div class="ui-error" role="alert">@MealPlanError</div>
+    }
+    @* A plan that did not load is unknown: neither empty nor complete. *@
+    @if (!PlanFailed && SelectedIds.Count == 0 && ListDays.Count == 0)
+    {
+        <p class="ui-muted">Додай страву, і ми складемо список.</p>
+    }
+    else if (!PlanFailed)
+    {
+        @if (SelectedIds.Count > 0)
+        {
+            <ul class="ui-dishes" data-testid="plan-dishes">
+                @foreach (var recipe in Chosen())
+                {
+                    <li @key="recipe.Id">
+                        <span class="ui-thumb" aria-hidden="true"><RecipePhoto Recipe="recipe" /></span>
+                        <span>@recipe.Name</span>
+                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="press => OnRemoveDish.InvokeAsync((recipe.Id, press))">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+        @* The days arrive before the recipes they name. *@
+        @if (ListDays.Count > 0 && Recipes != null)
+        {
+            <ul class="ui-dishes" data-testid="list-days">
+                @foreach (var day in ListDays.GroupBy(entry => entry.Date))
+                {
+                    <li @key="day.Key">
+                        <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => Recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
+                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="press => OnRemoveDay.InvokeAsync((day.Key, press))">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                        </button>
+                    </li>
+                }
+            </ul>
+            <p class="ui-muted">Дні беруться з календаря: зміниш день, і список теж зміниться.</p>
+        }
+        <h3>Продукти</h3>
+        @if (ShoppingList.Count == 0)
+        {
+            <p class="ui-muted">Для вибраних страв не вказано інгредієнтів.</p>
+        }
+        else
+        {
+            <ProductList @ref="_products" UserId="@UserId" Lines="ListLines" Note="@WholeNote" Sources="Sources" Module="Module" />
+        }
+    }
+
+    @if (ShowMetro)
+    {
+        <MetroPanel ShoppingList="ShoppingList" />
+    }
+</div>
+
+@code {
+    private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
+
+    [Parameter] public string MealPlanError { get; set; } = "";
+    [Parameter] public bool PlanFailed { get; set; }
+    [Parameter, EditorRequired] public HashSet<string> SelectedIds { get; set; } = default!;
+    [Parameter] public List<Recipe>? Recipes { get; set; } // null while they load
+    [Parameter, EditorRequired] public List<CalendarEntry> ListDays { get; set; } = default!;
+    [Parameter, EditorRequired] public List<Ingredient> ShoppingList { get; set; } = default!;
+    [Parameter, EditorRequired] public List<(Ingredient Item, List<Recipe> Recipes)> ListLines { get; set; } = default!;
+    [Parameter] public string WholeNote { get; set; } = "";
+    [Parameter] public string? UserId { get; set; }
+    [Parameter] public IJSObjectReference? Module { get; set; } // Home.razor.js
+    [Parameter] public bool ShowMetro { get; set; }
+    [Parameter] public EventCallback<(string Id, MouseEventArgs Press)> OnRemoveDish { get; set; }
+    [Parameter] public EventCallback<(DateOnly Date, MouseEventArgs Press)> OnRemoveDay { get; set; }
+    [Parameter] public EventCallback<Recipe> OnOpenRecipe { get; set; }
+
+    private ElementReference _title;
+    private ProductList? _products;
+
+    /// <summary>The heading: the page gives it the focus.</summary>
+    public ElementReference Title => _title;
+
+    /// <summary>Does nothing while no products are shown.</summary>
+    public async Task ReadTicksAsync()
+    {
+        if (_products != null)
+        {
+            await _products.ReadTicksAsync();
+        }
+    }
+
+    private IEnumerable<Recipe> Chosen() => Recipes?.Where(r => SelectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
+
+    private static string DayName(DateOnly date, bool capital = false)
+    {
+        var name = date.ToString("dddd, d MMMM", Ukrainian);
+        return capital ? char.ToUpper(name[0], Ukrainian) + name[1..] : name;
+    }
+
+    private RenderFragment Sources(List<Recipe> dishes) => @<text>
+        @if (dishes.Count > 3)
+        {
+            <details class="ui-sources">
+                <summary>Для @Plural(dishes.Count, "страви", "страв", "страв")</summary>
+                @DishLinks(dishes)
+            </details>
+        }
+        else
+        {
+            <div class="ui-sources">@DishLinks(dishes)</div>
+        }
+    </text>;
+
+    private RenderFragment DishLinks(List<Recipe> dishes) => @<text>
+        @foreach (var dish in dishes)
+        {
+            <button type="button" class="ui-source" @key="dish.Id" @onclick="() => OnOpenRecipe.InvokeAsync(dish)">@dish.Name</button>
+        }
+    </text>;
+}

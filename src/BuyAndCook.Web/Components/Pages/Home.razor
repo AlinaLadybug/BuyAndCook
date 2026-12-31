@@ -13,7 +13,6 @@
 @using Microsoft.AspNetCore.Components.Routing
 @using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
-@using System.Globalization
 @using System.Linq
 @using static BuyAndCook.Web.Services.RecipeSearch
 @using static BuyAndCook.Web.Services.RecipeText
@@ -211,7 +210,7 @@
                                 <h3>
                                     <button type="button" class="ui-card-open" disabled="@(!_isInteractive)" @onclick="() => OpenRecipeAsync(recipe)">
                                         <span class="ui-photo">
-                                            @Photo(recipe)
+                                            <RecipePhoto Recipe="recipe" />
                                             @if (selected)
                                             {
                                                 <span class="ui-badge" aria-hidden="true">У плані</span>
@@ -284,7 +283,7 @@
             <div class="ui-thumbs" aria-hidden="true">
                 @foreach (var recipe in _toBuy.Distinct().Take(3))
                 {
-                    <span class="ui-thumb">@Photo(recipe)</span>
+                    <span class="ui-thumb"><RecipePhoto Recipe="recipe" /></span>
                 }
             </div>
             <p>
@@ -335,66 +334,11 @@
         <div class="ui-panel-box">
             @CloseForm
             <div class="ui-panel-scroll" tabindex="-1">
-                <div class="ui-panel-body">
-                    <h2 id="ui-list-title" class="ui-panel-title ui-clear-close" tabindex="-1" @ref="_listTitle">Список покупок</h2>
-                    @if (_mealPlanError.Length > 0)
-                    {
-                        <div class="ui-error" role="alert">@_mealPlanError</div>
-                    }
-                    @* A plan that did not load is unknown: neither empty nor complete. *@
-                    @if (!_planFailed && _selectedIds.Count == 0 && _listDays.Count == 0)
-                    {
-                        <p class="ui-muted">Додай страву, і ми складемо список.</p>
-                    }
-                    else if (!_planFailed)
-                    {
-                        @if (_selectedIds.Count > 0)
-                        {
-                            <ul class="ui-dishes" data-testid="plan-dishes">
-                                @foreach (var recipe in Chosen())
-                                {
-                                    <li @key="recipe.Id">
-                                        <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
-                                        <span>@recipe.Name</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="press => RemoveDishAsync(recipe.Id, press)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                                        </button>
-                                    </li>
-                                }
-                            </ul>
-                        }
-                        @* The days arrive before the recipes they name. *@
-                        @if (_listDays.Count > 0 && _recipes != null)
-                        {
-                            <ul class="ui-dishes" data-testid="list-days">
-                                @foreach (var day in _listDays.GroupBy(entry => entry.Date))
-                                {
-                                    <li @key="day.Key">
-                                        <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => _recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="press => RemoveDayAsync(day.Key, press)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                                        </button>
-                                    </li>
-                                }
-                            </ul>
-                            <p class="ui-muted">Дні беруться з календаря: зміниш день, і список теж зміниться.</p>
-                        }
-                        <h3>Продукти</h3>
-                        @if (_shoppingList.Count == 0)
-                        {
-                            <p class="ui-muted">Для вибраних страв не вказано інгредієнтів.</p>
-                        }
-                        else
-                        {
-                            <ProductList @ref="_products" UserId="@_userId" Lines="_listLines" Note="@_wholeNote" Sources="Sources" Module="_module" />
-                        }
-                    }
-
-                    @if (MetroApiSettings.Enabled && !_planFailed)
-                    {
-                        <MetroPanel ShoppingList="_shoppingList" />
-                    }
-                </div>
+                <ListPanel @ref="_listPanel" MealPlanError="@_mealPlanError" PlanFailed="_planFailed" SelectedIds="_selectedIds"
+                           Recipes="_recipes" ListDays="_listDays" ShoppingList="_shoppingList" ListLines="_listLines" WholeNote="@_wholeNote"
+                           UserId="@_userId" Module="_module" ShowMetro="@(MetroApiSettings.Enabled && !_planFailed)"
+                           OnRemoveDish="dish => RemoveDishAsync(dish.Id, dish.Press)" OnRemoveDay="day => RemoveDayAsync(day.Date, day.Press)"
+                           OnOpenRecipe="OpenRecipeAsync" />
             </div>
             @if (!_planFailed && _shoppingList.Count > 0)
             {
@@ -410,8 +354,6 @@
 @code {
     private const int PageSize = 24;
     internal const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
-
-    private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
 
     private List<Recipe>? _recipes;
     private List<Category> _categories = new();
@@ -456,7 +398,6 @@
     private bool _left; // the page was left
     private ElementReference _recipeDialog;
     private ElementReference _listDialog;
-    private ElementReference _listTitle;
     private ElementReference _finder;
     private ElementReference _heading;
     private bool _justAdded; // the "added" parameter of the address
@@ -466,7 +407,7 @@
     private string _deleteError = string.Empty;
     private ElementReference _grid;
     private int? _focusCard; // the first card added by "Показати ще"
-    private ProductList? _products;
+    private ListPanel? _listPanel;
 
     private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory && TimeLimit == null && _author == null;
     // Without a single stated time there is no control, so a limit from the address does not apply.
@@ -825,7 +766,7 @@
         // Before the next await: another recipe may be opened meanwhile.
         _activeRecipe = null;
         _recipeId = null;
-        await _module.InvokeVoidAsync("keepFocusIn", _listDialog, _listTitle);
+        await _module.InvokeVoidAsync("keepFocusIn", _listDialog, _listPanel!.Title);
         if (!cleared)
         {
             await WriteAddressAsync();
@@ -923,8 +864,6 @@
         await _module!.InvokeVoidAsync("focusInstead", _allAuthors, _heading);
         await WriteAddressAsync();
     }
-
-    private IEnumerable<Recipe> Chosen() => _recipes?.Where(r => _selectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
 
     private bool IsSelected(Recipe recipe) => _selectedIds.Contains(recipe.Id);
 
@@ -1076,9 +1015,9 @@
 
         await _module!.InvokeVoidAsync("open", _listDialog);
         await RefreshListAsync();
-        if (_products != null)
+        if (_listPanel != null)
         {
-            await _products.ReadTicksAsync();
+            await _listPanel.ReadTicksAsync();
         }
     }
 
@@ -1128,9 +1067,9 @@
     {
         await UserData.ForgetStaleTicksAsync(_userId!, Library, Logger);
         // The products shown hold the ticks they read earlier.
-        if (_products != null)
+        if (_listPanel != null)
         {
-            await _products.ReadTicksAsync();
+            await _listPanel.ReadTicksAsync();
         }
     }
 
@@ -1144,7 +1083,7 @@
         }
 
         var removal = ToggleRecipeAsync(id);
-        await _listTitle.FocusAsync();
+        await _listPanel!.Title.FocusAsync();
         await removal;
     }
 
@@ -1220,7 +1159,7 @@
             _listDays.RemoveAll(entry => entry.Date == date);
             GenerateShoppingList();
             // The pressed button is gone.
-            await _listTitle.FocusAsync();
+            await _listPanel!.Title.FocusAsync();
             await ForgetTicksOfRemovedAsync();
         }
         catch (Exception ex)
@@ -1230,12 +1169,6 @@
         }
 
         _removingDays.Remove(date);
-    }
-
-    private static string DayName(DateOnly date, bool capital = false)
-    {
-        var name = date.ToString("dddd, d MMMM", Ukrainian);
-        return capital ? char.ToUpper(name[0], Ukrainian) + name[1..] : name;
     }
 
     private void GenerateShoppingList()
@@ -1251,32 +1184,6 @@
         _listLines = ShoppingListGenerator.GenerateWithSources(toBuy.Dishes(_recipes));
         _shoppingList = _listLines.Select(line => line.Item).ToList();
     }
-
-    private RenderFragment Sources(List<Recipe> dishes) => @<text>
-        @if (dishes.Count > 3)
-        {
-            <details class="ui-sources">
-                <summary>Для @Plural(dishes.Count, "страви", "страв", "страв")</summary>
-                @DishLinks(dishes)
-            </details>
-        }
-        else
-        {
-            <div class="ui-sources">@DishLinks(dishes)</div>
-        }
-    </text>;
-
-    private RenderFragment DishLinks(List<Recipe> dishes) => @<text>
-        @foreach (var dish in dishes)
-        {
-            <button type="button" class="ui-source" @key="dish.Id" @onclick="() => OpenRecipeAsync(dish)">@dish.Name</button>
-        }
-    </text>;
-
-    // Decorative: the dish name is always next to it.
-    private RenderFragment Photo(Recipe recipe) => !string.IsNullOrWhiteSpace(recipe.ImageUrl)
-        ? @<img src="@recipe.ImageUrl" alt="" loading="lazy" />
-        : @<span class="ui-letter" aria-hidden="true">@(recipe.Name.Length > 0 ? recipe.Name[..1] : "")</span>;
 
     private RenderFragment CloseForm => @<form method="dialog" class="ui-close">
         <button class="ui-icon-btn" aria-label="Закрити">
