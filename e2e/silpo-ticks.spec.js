@@ -111,3 +111,49 @@ test('products ticked as bought stay out of the cart until chosen', async ({ pag
   await expect(page.getByText('Усе зі списку вже куплено.')).toBeVisible();
   await expect(row(page, 'Свиняча підчеревина').getByRole('checkbox')).not.toBeChecked();
 });
+
+test('«Вибрати все» chooses a fully bought list without adding twice', async ({ page }) => {
+  page.setDefaultTimeout(10000);
+  await register(page);
+  await page.getByTestId('recipe-card').filter({ hasText: 'Плов' }).getByRole('button', { name: 'Додати: Плов' }).click();
+  await page.getByRole('button', { name: 'Відкрити список' }).click();
+  await page.getByRole('button', { name: 'Позначити все купленим' }).click();
+  await expect(page.getByRole('button', { name: 'Зняти всі позначки' })).toBeVisible();
+  await page.goto('/silpo');
+  await chooseDelivery(page);
+
+  const all = page.getByRole('checkbox', { name: 'Вибрати все' });
+  // Every row of this list has a product on the stub.
+  const boxes = page.locator('.silpo-row-head input');
+  const expectRows = async (checked) => {
+    for (const box of await boxes.all()) await expect(box).toBeChecked({ checked });
+  };
+  await boxes.first().waitFor();
+  await expect(all).not.toBeChecked();
+  await expectRows(false);
+  await expect(page.getByText('Позицій: 0.')).toBeVisible();
+
+  await all.check();
+  await expectRows(true);
+  await expect(page.getByText('Позицій: 0.')).toHaveCount(0);
+  await boxes.first().uncheck();
+  await expect(all).not.toBeChecked();
+  await all.check();
+  await expectRows(true);
+  await all.uncheck();
+  await expectRows(false);
+  await expect(page.getByText('Позицій: 0.')).toBeVisible();
+
+  await all.check();
+  await expectRows(true);
+  await page.getByRole('button', { name: 'Додати в кошик' }).click();
+  await expect(page.getByTestId('silpo-result')).toContainText('Готово');
+
+  await page.reload();
+  await expect(page.getByTestId('silpo-row').first()).toContainText('Уже в кошику');
+  await all.check();
+  await expectRows(true);
+  for (const more of await page.getByRole('checkbox', { name: /Додати ще/ }).all()) await expect(more).not.toBeChecked();
+  await expect(page.getByText('Позицій: 0.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Додати в кошик' })).toHaveAttribute('aria-disabled', 'true');
+});
