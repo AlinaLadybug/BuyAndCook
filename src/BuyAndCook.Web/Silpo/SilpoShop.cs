@@ -26,7 +26,8 @@ public sealed record SilpoCart(
     decimal? Total,
     IReadOnlyList<string> Problems,
     string? CheckoutUrl,
-    decimal? MinimumOrder = null)
+    decimal? MinimumOrder = null,
+    string? MobileUrl = null)
 {
     public bool IsReady => BranchId != "" && Slot != null && Slot.EndsAt > DateTimeOffset.UtcNow.AddMinutes(5) && !Problems.Contains("timeslot");
 }
@@ -365,7 +366,26 @@ public sealed class SilpoShop(ISilpoMcp mcp)
             Items(calculation, "validations").Where(item => Text(item, "level") == "error").Select(item => Text(item, "type")).Distinct().ToList(),
             IsSilpoLink(link) ? link : null,
             Items(calculation, "validations").Where(item => Text(item, "message") == "order.cost.min")
-                .Select(item => Number(Find(item, "context") ?? default, "orderCostMin")).FirstOrDefault());
+                .Select(item => Number(Find(item, "context") ?? default, "orderCostMin")).FirstOrDefault(),
+            Text(cart, "checkoutMobileLink"));
+    }
+
+    /// <summary>
+    /// An Android intent that opens the Silpo app and falls back to the website. The format of the mobile link
+    /// is not documented; the pinned package makes any ordinary scheme safe to hand over.
+    /// </summary>
+    public static string AndroidIntentUrl(string? mobileLink, string? checkoutUrl)
+    {
+        var web = checkoutUrl ?? "https://silpo.ua/basket";
+        var usable = mobileLink != null
+            && !mobileLink.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            && !mobileLink.Contains("#Intent;")
+            && Uri.TryCreate(mobileLink, UriKind.Absolute, out var uri)
+            && uri.Scheme is not ("intent" or "javascript" or "data" or "file" or "blob" or "content");
+        var link = usable ? mobileLink! : web;
+        var colon = link.IndexOf(':');
+        return $"intent:{link[(colon + 1)..]}#Intent;scheme={link[..colon].ToLowerInvariant()};package=ua.silpo.android;"
+            + $"S.browser_fallback_url={Uri.EscapeDataString(web)};end";
     }
 
     private static bool IsSilpoLink(string link) =>

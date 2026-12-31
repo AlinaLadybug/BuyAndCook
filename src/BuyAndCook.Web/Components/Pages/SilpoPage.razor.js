@@ -30,6 +30,12 @@ export function reveal() {
         ?.scrollIntoView({ block: 'nearest' });
 }
 
+// Chrome on Android tablets asks for desktop sites by default: then only "Linux" and the touch screen remain.
+export function isAndroid() {
+    const agent = navigator.userAgent;
+    return agent.includes('Android') || (agent.includes('Linux') && navigator.maxTouchPoints > 0);
+}
+
 // Scrolls only as far as needed, and keeps clear of the tab bar (scroll-padding in ui.css).
 export function show() {
     document.querySelector('[data-testid="silpo-message"]')?.scrollIntoView({ block: 'nearest' });
