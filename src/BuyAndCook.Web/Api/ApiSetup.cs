@@ -69,6 +69,11 @@ public static class ApiSetup
                 {
                     context.HttpContext.Response.Redirect("/link-account?error=limit");
                 }
+                else if (target is "/account/confirm-email")
+                {
+                    // Without the code: the page asks to open the letter's link again.
+                    context.HttpContext.Response.Redirect("/confirm-email?error=limit");
+                }
                 else if (target is "/account/forgot-password" or "/account/reset-password" or "/account/set-password")
                 {
                     context.HttpContext.Response.Redirect($"{target["/account".Length..]}?error=limit");
@@ -76,7 +81,7 @@ public static class ApiSetup
                 else if (!IsApi(context.HttpContext))
                 {
                     var request = context.HttpContext.Request;
-                    var address = AccountEndpoints.LoginAddress("limit", null);
+                    var address = target == "/account/change-email" ? "/profile?error=limit" : AccountEndpoints.LoginAddress("limit", null);
                     // The limiter runs before the antiforgery check: a foreign post must not fill in this guest's page.
                     try
                     {
@@ -87,7 +92,8 @@ public static class ApiSetup
                             var path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
                             AccountEndpoints.KeepEmail(context.HttpContext, path, form["email"]);
                             // The last part of /account/... tells the login page which form to put the message next to.
-                            address = AccountEndpoints.LoginAddress($"limit-{path.Split('/')[^1]}", form["returnUrl"], new(form["add"], form["save"]));
+                            address = path == "/account/change-email" ? "/profile?error=limit"
+                                : AccountEndpoints.LoginAddress($"limit-{path.Split('/')[^1]}", form["returnUrl"], new(form["add"], form["save"]));
                         }
                     }
                     catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException or AntiforgeryValidationException)

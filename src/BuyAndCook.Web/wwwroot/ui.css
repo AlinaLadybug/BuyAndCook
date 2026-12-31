@@ -78,6 +78,8 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui-count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--forest); color: var(--cream); font-size: 14px; }
 .ui-wordmark { grid-column: 2; color: var(--forest); font-size: 26px; font-weight: 600; letter-spacing: -.02em; }
 .ui-logout { grid-column: 3; justify-self: end; margin: 0; }
+.ui form.ui-logout { display: flex; align-items: center; gap: 4px; }
+.ui a.ui-profile { color: var(--ink); }
 
 /* Dish of the day */
 .ui-hero { position: relative; display: flex; align-items: flex-end; height: 400px; background: var(--forest); color: var(--cream); overflow: hidden; }
@@ -458,6 +460,10 @@ details.ui-sources { display: block; }
     .ui { --header: 64px; --tabbar: calc(64px + env(safe-area-inset-bottom)); }
     .ui-wrap { padding: 0 16px; }
     .ui-header { display: flex; justify-content: space-between; padding: 0 16px; }
+    /* The name, the profile icon and the sign-out button still fit a 320px screen. */
+    .ui-header { column-gap: 8px; }
+    .ui form.ui-logout { gap: 0; }
+    .ui .ui-logout .ui-btn-small { padding-inline: 14px; }
     .ui-header-nav { display: none; }
     .ui-wordmark { font-size: 24px; }
     .ui-hero { height: 340px; }

@@ -258,7 +258,8 @@ public static class AccountEndpoints
         HttpOnly = true,
         Secure = context.Request.IsHttps,
         SameSite = SameSiteMode.Lax,
-        Path = "/login",
+        // The profile's change-email form keeps its own; every other form is on the login page.
+        Path = context.Request.Path.Value?.TrimEnd('/').ToLowerInvariant() is "/profile" or "/account/change-email" ? "/profile" : "/login",
         MaxAge = EmailLifetime
     };
 

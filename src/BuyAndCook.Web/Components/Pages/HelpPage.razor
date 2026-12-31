@@ -32,6 +32,7 @@
         {
             <form class="ui-logout" method="post" action="/account/logout" data-enhance="false">
                 <AntiforgeryToken />
+                <ProfileLink />
                 <button class="ui-btn ui-btn-outline ui-btn-small">Вийти</button>
             </form>
         }
@@ -98,12 +99,20 @@
                     <a class="ui-link" href="/menus" target="_top">Відкрити готові меню</a>
                 </section>
 
-                <section hidden="@Hidden(Account)">
-                    <h2>@Account.Title</h2>
+                <section hidden="@Hidden(AccountHelp)">
+                    <h2>@AccountHelp.Title</h2>
                     <p>Без входу видно інгредієнти й посилання на джерело. Кроки приготування відкриваються після входу. План, календар, список покупок і збережені рецепти теж потребують акаунта, бо зберігаються в ньому.</p>
+                    @if (Reset.Enabled)
+                    {
+                        <p>Email для входу можна змінити в профілі, якщо в акаунта є пароль. Надішлемо листа на нову адресу: поки ти не відкриєш посилання з нього, працює старий email. Посилання діє 1 годину.</p>
+                    }
                     @if (_guest)
                     {
                         <a class="ui-link" href="@LoginUrl" target="_top">Увійти або зареєструватися</a>
+                    }
+                    else
+                    {
+                        <a class="ui-link" href="/profile" target="_top">Відкрити профіль</a>
                     }
                 </section>
 
@@ -214,7 +223,9 @@
 
     private static readonly Topic Finding = new("Як знайти рецепт", "пошук страва продукт інгредієнти категорії");
     private static readonly Topic Menus = new("Готові меню", "тиждень сніданок обід вечеря тема автор страва календар додати тижня");
-    private static readonly Topic Account = new("Коли потрібен акаунт", "вхід увійти реєстрація зареєструватися кроки приготування джерело збережені рецепти");
+    private static Topic AccountTopic(bool reset) => new("Коли потрібен акаунт",
+        "вхід увійти реєстрація зареєструватися кроки приготування джерело збережені рецепти профіль"
+        + (reset ? " змінити email пошту" : ""));
     private static readonly Topic Own = new("Свої рецепти", "свій додати власний інгредієнти посилання імпорт редагувати змінити видалити зберегти");
     private static readonly Topic Plan = new("План і календар", "порції порція сніданок обід вечеря день страва додати");
     private static readonly Topic Shopping = new("Список покупок", "продукти грами кілограми мілілітри літри столові ложки ложок одиниці за смаком");
@@ -230,7 +241,9 @@
         + (reset ? " новий лист спам посилання" : ""));
 
     public static IReadOnlyList<Topic> AllTopics(IEnumerable<string?> providers, bool reset) =>
-        [Finding, Menus, Account, SignInTopic(providers, reset), Own, Plan, Shopping, Cart, Sources, Support];
+        [Finding, Menus, AccountTopic(reset), SignInTopic(providers, reset), Own, Plan, Shopping, Cart, Sources, Support];
+
+    private Topic AccountHelp => AccountTopic(Reset.Enabled);
 
     private Topic SignInHelp => SignInTopic(_providers?.Select(provider => provider.DisplayName) ?? [], Reset.Enabled);
 
