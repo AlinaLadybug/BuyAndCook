@@ -61,7 +61,7 @@
 
 Safari та Firefox: раз `npx playwright install webkit firefox`, далі `E2E_BROWSERS=webkit,firefox SILPO_API_STUB=true npx playwright test` (ще є `iphone`; один рушій вибирає `--project=webkit`). Без змінної запускається лише Chromium.
 
-На GitHub (`.github/workflows/tests.yml`) для кожного PR і push у `main` запускаються тести .NET, увесь набір Playwright у Chromium, WebKit і Firefox, перевірка типів і тести застосунку та тести імпортера; дивимося на одну перевірку `tests-passed`. На Mac проганяємо лише змінені spec-файли. Тест, що пройшов тільки з повтору, видно в підсумку запуску як flaky.
+На GitHub (`.github/workflows/tests.yml`) для кожного PR і push у `main` запускаються тести .NET, увесь набір Playwright (для PR у Chromium; для push у `main` і ручного запуску `workflow_dispatch` у Chromium, WebKit і Firefox), перевірка типів і тести застосунку та тести імпортера; дивимося на одну перевірку `tests-passed`. На Mac проганяємо лише змінені spec-файли. Тест, що пройшов тільки з повтору, видно в підсумку запуску як flaky.
 
 ## Відомі проблеми
 - Рецепти: якщо одразу після вибору часу натиснути «Увійти», фільтр часу зрідка може не зберегтися після входу (один збій тесту під навантаженням, не відтворено).

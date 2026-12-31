@@ -37,7 +37,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, webkit, firefox]
+        # PRs run Chromium only, to stay within the 20 free parallel jobs; run all three on a branch with workflow_dispatch.
+        browser: ${{ fromJSON(github.event_name == 'pull_request' && '["chromium"]' || '["chromium","webkit","firefox"]') }}
         shard: [1, 2, 3, 4]
     env:
       # Never a real Silpo: its cart flow writes to a real cart.
