@@ -293,6 +293,22 @@ public sealed class EmailChangeTests : IDisposable
     }
 
     [Fact]
+    public async Task One_address_is_not_flooded_with_notices()
+    {
+        // Anyone can register the address again after moving away from it.
+        foreach (var next in new[] { "first@example.com", "second@example.com" })
+        {
+            await CreateAsync(_app);
+            var client = await SignedInAsync(_app);
+            var code = await RequestAsync(_app, client, next);
+            Assert.Equal("/profile?changed=1", To(await ConfirmAsync(client, code)));
+        }
+
+        await Task.Delay(500);
+        Assert.Single(_app.Services.GetRequiredService<StubMailer>().Letters, letter => letter.To == Old);
+    }
+
+    [Fact]
     public async Task A_notice_that_cannot_be_sent_does_not_stop_the_change()
     {
         var logs = new Logs();
@@ -369,6 +385,9 @@ public sealed class EmailChangeTests : IDisposable
         Assert.True((await TokensAsync(_app)).Marked);
         Assert.StartsWith("/login?reset=", To(await PostAsync(Client(_app), "/account/reset-password", [.. fields, ("password", Password)])));
 
+        // The Google link stays: after the change it could not be made again, and Google would open a new account.
+        Assert.Equal(["Google"], await UsersAsync(_app, async users =>
+            (await users.GetLoginsAsync((await users.FindByEmailAsync(Old))!)).Select(login => login.LoginProvider).ToArray()));
         // Only the mark goes from a proven account; a first proof removes the second factor too.
         Assert.Equal((false, confirmed), await TokensAsync(_app));
         // The reset letter does not hold back the change: they are counted apart.
@@ -377,6 +396,18 @@ public sealed class EmailChangeTests : IDisposable
         var client = await SignedInAsync(later);
         Assert.Contains("action=\"/account/change-email\"", await PageAsync(client, "/profile"));
         Assert.Equal("/profile?sent=1", To(await ChangeAsync(client)));
+    }
+
+    [Fact]
+    public async Task A_provider_that_is_not_linked_is_named_before_a_change()
+    {
+        using var app = Start(builder => builder
+            .UseSetting("Authentication:Facebook:AppId", "id")
+            .UseSetting("Authentication:Facebook:AppSecret", "secret"));
+        await CreateAsync(app);
+
+        // Google may be configured on this machine too, so only the end of the list is looked for.
+        Assert.Contains("Facebook? Спочатку увійди так ще раз", await PageAsync(await SignedInAsync(app), "/profile"));
     }
 
     [Fact]

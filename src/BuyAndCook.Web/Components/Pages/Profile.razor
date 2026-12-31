@@ -58,6 +58,10 @@
                 <a class="ui-link" href="/forgot-password" target="_top">Змінити пароль листом</a>
 
                 <h2>Змінити email</h2>
+                @if (unlinked.Count > 0)
+                {
+                    <p>Входиш через @string.Join(" або ", unlinked)? Спочатку увійди так ще раз: після зміни email цей спосіб уже не під'єднати.</p>
+                }
                 <form class="ui-auth-form" method="post" action="@EmailChange.Form" data-enhance="false"
                       onsubmit="if (this.dataset.sent) return false; this.dataset.sent = 1; setTimeout(() => delete this.dataset.sent, 30000)">
                     <AntiforgeryToken />
@@ -88,6 +92,7 @@
     private bool hasPassword;
     private bool unproven;
     private List<string> providers = [];
+    private List<string> unlinked = [];
     private string? typed;
 
     private string? ErrorText => Error switch
@@ -117,7 +122,10 @@
         unproven = await EmailChange.PasswordUnprovenAsync(Users, user);
         // A provider that is switched off here lets nobody in, so it is not shown.
         var linked = (await Users.GetLoginsAsync(user)).Select(login => login.LoginProvider).ToHashSet();
-        providers = [.. (await SignIn.GetExternalAuthenticationSchemesAsync())
-            .Where(scheme => linked.Contains(scheme.Name)).Select(scheme => scheme.DisplayName ?? scheme.Name)];
+        var schemes = (await SignIn.GetExternalAuthenticationSchemesAsync())
+            .ToLookup(scheme => linked.Contains(scheme.Name), scheme => scheme.DisplayName ?? scheme.Name);
+        providers = [.. schemes[true]];
+        // Linked again by email alone (/link-account), so only while the email is still the provider's.
+        unlinked = [.. schemes[false]];
     }
 }

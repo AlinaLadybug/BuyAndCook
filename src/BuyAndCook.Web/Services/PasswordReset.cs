@@ -176,9 +176,12 @@ public sealed class PasswordResetSender(PasswordResetQueue queue, LetterLimiter 
     // looked up. Free or taken, one letter goes to it, and no place is given back: neither tells which it was.
     private async Task SendChangeAsync(string address, EmailChangeLetter change, CancellationToken cancellationToken)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
         if (change.Code is not { } code)
         {
-            if (!limiter.TryTakeNotice())
+            // Limited per recipient as well: anyone can register a stranger's address and move away from it.
+            if (!_recipients.TryTake($"notice:{users.NormalizeEmail(address)}") || !limiter.TryTakeNotice())
             {
                 logger.LogWarning("An email change notice was not sent: the limit is reached.");
                 return;
@@ -190,8 +193,6 @@ public sealed class PasswordResetSender(PasswordResetQueue queue, LetterLimiter 
             return;
         }
 
-        await using var scope = scopes.CreateAsyncScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
         if (!_recipients.TryTake(users.NormalizeEmail(address)))
         {
             return;
