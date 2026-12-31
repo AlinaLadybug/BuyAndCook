@@ -138,7 +138,7 @@ async function signIn(tab, account) {
 
 const savedRecipes = (tab) => tab.getByRole('button', { name: /^Збережено: / });
 
-test('a page that reconnects as another account is loaded again and writes nothing to the first', async ({ page, context }) => {
+test('a page that reconnects as another account is loaded again and then acts for the second account', async ({ page, context }) => {
   const reconnect = await switchable(page);
   const first = await register(page);
   await page.goto('/');
@@ -172,6 +172,10 @@ test('a new recipe typed by the first account is not in the second one\'s form',
   await expect(name).toBeEnabled();
   await name.fill('Борщ першого');
   await name.blur();
+  // The draft must be stored, or there is nothing that could show up in the other account's form.
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage)
+    .filter((key) => key.startsWith('own-recipe:'))
+    .map((key) => JSON.parse(sessionStorage.getItem(key)).Name))).toEqual(['Борщ першого']);
   await page.evaluate(() => (window.stale = true));
 
   await register(await signedOutTab(context));
@@ -193,9 +197,9 @@ test('signing in again as the same account does not reload an open page', async 
 
   await signIn(await signedOutTab(context), account);
   await reconnect();
-  await expect(page.locator('#components-reconnect-modal')).toBeHidden();
-  // Long enough for a reload, asked for by the server after the reconnect, to happen.
-  await page.waitForTimeout(3000);
+  // Only a resumed circuit adds a step, and a reload asked for at the reconnect would have reached the page first.
+  await page.getByRole('button', { name: 'Додати крок' }).click();
+  await expect(page.getByRole('textbox', { name: 'Крок 2', exact: true })).toBeVisible();
 
   expect(await page.evaluate(() => window.stale)).toBe(true);
   await expect(name).toHaveValue('Мій борщ');
@@ -209,10 +213,44 @@ test('a guest page that reconnects after a sign-in is not loaded again', async (
 
   await register(await context.newPage());
   await reconnect();
-  await expect(page.locator('#components-reconnect-modal')).toBeHidden();
-  await page.waitForTimeout(3000);
+  // Only a resumed circuit opens the panel, and a reload asked for at the reconnect would have reached the page first.
+  await page.getByTestId('recipe-card').first().getByRole('button').first().click();
+  await expect(page.locator('dialog.ui-recipe-panel')).toHaveAttribute('open', '');
 
   expect(await page.evaluate(() => window.stale)).toBe(true);
+});
+
+test('a guest page that reconnected as one account is loaded again when it reconnects as another', async ({ page, context }) => {
+  const reconnect = await switchable(page);
+  await page.goto('/help');
+  await page.waitForLoadState('networkidle');
+  await page.evaluate(() => (window.stale = true));
+
+  const other = await context.newPage();
+  const first = await register(other);
+  await reconnect();
+  // Within the page: its circuit, now the first account's, opens the recipes.
+  await page.getByRole('link', { name: 'До рецептів' }).click();
+  await ready(page);
+  await expect(page.locator('.ui-header').getByRole('button', { name: 'Вийти' })).toBeVisible();
+  expect(await page.evaluate(() => window.stale)).toBe(true);
+
+  await other.goto('/');
+  await ready(other);
+  await other.locator('.ui-header').getByRole('button', { name: 'Вийти' }).click();
+  await register(other);
+  await reconnect();
+  await expect.poll(() => page.evaluate(() => window.stale).catch(() => true)).toBeUndefined();
+  await ready(page);
+
+  await page.getByTestId('recipe-card').first().getByRole('button', { name: /^Зберегти: / }).click();
+  await expect(savedRecipes(page)).toHaveCount(1);
+  await other.goto('/');
+  await ready(other);
+  await other.locator('.ui-header').getByRole('button', { name: 'Вийти' }).click();
+  await signIn(other, first);
+  await expect(other.getByTestId('recipe-card').first()).toBeVisible();
+  await expect(savedRecipes(other)).toHaveCount(0);
 });
 
 test('an open page is loaded again, once, after a password reset', async ({ page, context: own, browser, baseURL }) => {
