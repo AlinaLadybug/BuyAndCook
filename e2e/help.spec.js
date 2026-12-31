@@ -267,5 +267,4 @@ test('the help gives the support address, also after a search and at 320px', asy
   await expect(address).toHaveAttribute('href', 'mailto:olegolegovich1996@gmail.com');
   await expect(address).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-  await page.screenshot({ path: '/tmp/support-320.png', fullPage: true });
 });

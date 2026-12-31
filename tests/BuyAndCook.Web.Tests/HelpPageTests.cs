@@ -95,6 +95,7 @@ public sealed class HelpPageTests : IDisposable
     [InlineData("контакти", "Написати в підтримку")]
     [InlineData("помилка", "Написати в підтримку")]
     [InlineData("є питання", "Написати в підтримку")]
+    [InlineData("не працює", "Написати в підтримку")]
     [InlineData("написати листа", "Написати в підтримку")]
     [InlineData("email", "Не вдається увійти", "Написати в підтримку")]
     [InlineData("абракадабра")]
