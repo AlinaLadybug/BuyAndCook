@@ -87,6 +87,31 @@ public sealed class CalendarWeekPreviewTests : IDbContextFactory<AppDbContext>, 
         Assert.Equal("", Get("_weekError"));
     }
 
+    [Fact]
+    public async Task An_own_recipe_added_since_the_page_was_loaded_keeps_its_day_listed()
+    {
+        var own = OwnRecipe.NewId();
+        using (var db = CreateDbContext())
+        {
+            db.OwnRecipes.Add(new OwnRecipe
+            {
+                UserId = "a", Id = own, Name = "Мій суп", IngredientsJson = "[]", StepsJson = "[]", CreatedAt = DateTime.UtcNow
+            });
+            // Its place in the target week is taken, so it stays.
+            db.CalendarEntries.AddRange(
+                new CalendarEntry { UserId = "a", Date = First, Meal = Meal.Dinner, RecipeId = own, Servings = 1 },
+                new CalendarEntry { UserId = "a", Date = First.AddDays(35), Meal = Meal.Dinner, RecipeId = own, Servings = 1 });
+            db.ListDays.Add(new ListDay { UserId = "a", Date = First });
+            db.SaveChanges();
+        }
+
+        await ReadAsync(First);
+
+        Assert.Equal("plov", Assert.Single(Moving()!).RecipeId);
+        var preview = Get("_preview")!;
+        Assert.Empty((List<DateOnly>)preview.GetType().GetProperty("Unlisted")!.GetValue(preview)!);
+    }
+
     private static void Release(TaskCompletionSource gate, bool fails)
     {
         if (fails)

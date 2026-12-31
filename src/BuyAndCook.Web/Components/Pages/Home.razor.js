@@ -19,6 +19,11 @@ export function open(dialog) {
             // After either answer the content moves, or the panel closes: a second press must not reach what comes there.
             if (event.detail > 0 && event.target.closest('.ui-ask button')) dropRepeat(event);
         });
+        // A double Enter: the panel may close in between, and the focus is then back on the button that opened it.
+        dialog.addEventListener('keydown', event => {
+            const button = event.key === 'Enter' && !event.repeat && event.target.closest('[data-once-enter]');
+            if (button) dropSecondEnter(button.dataset.onceEnter);
+        });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
             const button = event.target.closest('[data-share], [data-copy], [data-print]');
@@ -56,6 +61,24 @@ function dropRepeat(first, harmless) {
     window.addEventListener('mousedown', hold, true);
     window.addEventListener('click', drop, true);
     setTimeout(stop, 500);
+}
+
+// An Enter on the opening button soon after is the same double press. The time counts from the first press.
+let droppingEnter = false;
+
+function dropSecondEnter(opener) {
+    if (droppingEnter) return;
+    droppingEnter = true;
+    const drop = event => {
+        if (event.key !== 'Enter' || !event.target.matches(opener)) return;
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    window.addEventListener('keydown', drop, true);
+    setTimeout(() => {
+        window.removeEventListener('keydown', drop, true);
+        droppingEnter = false;
+    }, 500);
 }
 
 async function share(button) {

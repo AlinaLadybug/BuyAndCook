@@ -100,7 +100,7 @@ for (const width of [360, 1440]) {
     await date.fill('2027-03-08');
     await expect(dialog).toContainText('Буде перенесено 3 страви.');
 
-    // A double press moves once. Both come before the move ends: a press after it is on the opener and reopens.
+    // A double press moves once. Both come before the move ends here; after it, see below.
     await save.focus();
     holding = true;
     await page.keyboard.press('Enter');
@@ -155,6 +155,80 @@ for (const width of [360, 1440]) {
     await expect(openButton(page)).toHaveCount(0);
   });
 }
+
+// The second Enter of a double press can find the move done and the focus back on the opening button.
+test('a double Enter does not reopen the dialog, a later press does', async ({ page, request }) => {
+  // The page's time moves only when told, however slow the run is.
+  await page.clock.install();
+  // The browser's messages, kept back when asked: a slow move.
+  let holding = false;
+  const held = [];
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => holding ? held.push(() => server.send(message)) : server.send(message));
+    server.onMessage((message) => socket.send(message));
+  });
+  const release = () => {
+    holding = false;
+    held.splice(0).forEach((send) => send());
+  };
+  const account = await register(page);
+  const login = await request.post('/api/auth/login', { data: account });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  await request.put('/api/calendar/2027-03-01/lunch/plov-pork', { headers, data: { servings: 2 } });
+  await page.goto('/calendar?week=2027-03-01');
+  await ready(page);
+  await openButton(page).press('Enter');
+  const dialog = weekDialog(page);
+  const save = dialog.getByRole('button', { name: 'Перенести', exact: true });
+  await expect(save).toBeEnabled();
+  // Clicks that reach the opening button, which is drawn anew with every week.
+  await page.evaluate(() => {
+    window.openerClicks = 0;
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('.ui-move-week')) window.openerClicks++;
+    }, true);
+  });
+  const openerClicks = () => page.evaluate(() => window.openerClicks);
+  const moved = async (week) => {
+    await expect(page).toHaveURL(new RegExp(`week=${week}$`));
+    await expect(dialog).toBeHidden();
+    await expect(openButton(page)).toBeFocused();
+  };
+
+  await page.clock.pauseAt(Date.now() + 2000);
+  await save.press('Enter');
+  await moved('2027-03-08');
+  await page.keyboard.press('Enter');
+  expect(await openerClicks()).toBe(0);
+  await expect(dialog).toBeHidden();
+  await expect(status(page)).toContainText('Перенесено 1 страву');
+
+  await page.clock.runFor(600);
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  expect(await openerClicks()).toBe(1);
+
+  // The time counts from the first press: a second one on the save button does not start it again.
+  await expect(save).toBeEnabled();
+  holding = true;
+  await save.press('Enter');
+  await page.clock.runFor(400);
+  await save.press('Enter');
+  await page.clock.runFor(200);
+  release();
+  await moved('2027-03-15');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+
+  // Only the opening button is deaf: the dialog of a slow move still closes by Enter.
+  await expect(save).toBeEnabled();
+  holding = true;
+  await save.press('Enter');
+  await dialog.getByRole('button', { name: 'Закрити' }).press('Enter');
+  await expect(dialog).toBeHidden();
+  release();
+});
 
 test('says what happens to listed days when a conflict keeps one listed', async ({ page, request }) => {
   const account = await register(page);

@@ -466,9 +466,10 @@
             ["time"] = TimeLimit,
             ["category"] = _category.Key,
             ["author"] = _author,
-            ["list"] = null,
-            ["added"] = null,
-            ["failed"] = null
+            // Not acted on yet (the recipes did not load): a reload must still know of these.
+            ["list"] = _openList && _userId != null ? "1" : null,
+            ["added"] = _justAdded ? "1" : null,
+            ["failed"] = _failed
         });
         try
         {
@@ -606,6 +607,12 @@
 
         _toggled = new(_writing);
         _removedDays.Clear();
+        // RecipeGone was about a recipe, not about the list to read. One that appears during the read stays.
+        if (_mealPlanError == RecipeGone)
+        {
+            _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
+        }
+
         try
         {
             _planFailed = !await ReadListAsync(_recipes);
@@ -613,8 +620,7 @@
             {
                 _mealPlanError = PlanLoadFailed;
             }
-            // RecipeGone was about a recipe, not about the list just read.
-            else if (_mealPlanError is PlanLoadFailed or RecipeGone)
+            else if (_mealPlanError == PlanLoadFailed)
             {
                 _mealPlanError = string.Empty;
             }
@@ -699,6 +705,9 @@
         // The state changes before any await: the next address may arrive meanwhile.
         var unknown = _recipeId != null;
         var missing = _recipeId;
+        // Nothing to say "added" about, and a guest has no list: the address drops both.
+        var discarded = _justAdded || _openList;
+        _justAdded = false;
         var failed = _failed;
         _failed = null;
         // The author's name was followed from the panel.
@@ -713,7 +722,7 @@
             await _module.InvokeVoidAsync("showFromTop", _authorTitle);
         }
 
-        if (unknown || failed != null)
+        if (unknown || discarded || failed != null)
         {
             await WriteAddressAsync();
         }

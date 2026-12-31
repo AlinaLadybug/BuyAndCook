@@ -410,7 +410,7 @@
                         <p>@(nothing.Staying.Count == 0 ? "На цьому тижні вже немає страв." : "Усі страви вже є в тому тижні. Вибери інший.")</p>
                     }
                 </div>
-                <button type="button" class="ui-btn ui-btn-lime" disabled="@(Preview is not { Moving.Count: > 0 })"
+                <button type="button" class="ui-btn ui-btn-lime" data-once-enter=".ui-move-week" disabled="@(Preview is not { Moving.Count: > 0 })"
                         aria-disabled="@(_movingWeek ? "true" : null)" @onclick="MoveWeekAsync">Перенести</button>
             </div>
         </div>
@@ -1179,6 +1179,23 @@
         try
         {
             var all = await UserData.GetCalendarAsync(_userId, from, from.AddDays(6));
+            // The store counts every own recipe, one added in another tab since the page was loaded too.
+            if (all.Any(entry => OwnRecipe.IsOwnId(entry.RecipeId) && !_recipes.ContainsKey(entry.RecipeId)))
+            {
+                // Added to, not replaced: the week on screen may still name a recipe deleted elsewhere.
+                var own = await UserData.GetOwnRecipesAsync(_userId);
+                // Another read was started, or the dialog closed, meanwhile.
+                if (read != _previewRead)
+                {
+                    return;
+                }
+
+                foreach (var recipe in own)
+                {
+                    _recipes[recipe.Id] = recipe;
+                }
+            }
+
             var source = all.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
             var shift = to.DayNumber - from.DayNumber;
             var taken = (await UserData.GetCalendarAsync(_userId, to, to.AddDays(6)))
