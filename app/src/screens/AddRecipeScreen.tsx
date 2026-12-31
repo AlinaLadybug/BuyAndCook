@@ -40,15 +40,16 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
 
   useEffect(() => {
     if (!failures) return;
-    // VoiceOver has no live regions.
-    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(summary);
+    // Not a live region: VoiceOver has none, and TalkBack can miss one that mounts with its text.
+    // Here and not <Failure>: that one would announce every change of the summary while the fields are corrected.
+    if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibilityWithOptions(summary, { queue: true });
     // The errors above push the summary down: scroll once they are laid out. It is at the end, with the button.
     const frame = requestAnimationFrame(() => scroll.current?.scrollToEnd());
     return () => cancelAnimationFrame(frame);
   }, [failures]);
 
   useEffect(() => {
-    if (leaving && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(question);
+    if (leaving && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibilityWithOptions(question, { queue: true });
   }, [leaving]);
 
   function change(next: Draft) {
@@ -189,8 +190,8 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
           onChangeText={(sourceUrl) => set({ sourceUrl })}
         />
         {summary ? (
-          // A new node per failed save: the same text twice would not be announced again.
-          <Text key={failures} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.summary}>
+          // For the web, where the role announces: a new node per failed save, so the same text is read again.
+          <Text key={failures} accessibilityRole="alert" style={styles.summary}>
             {summary}
           </Text>
         ) : null}
@@ -198,7 +199,7 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
       </ScrollView>
       {leaving ? (
         <View style={styles.leave}>
-          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.question}>
+          <Text accessibilityRole="alert" style={styles.question}>
             {question}
           </Text>
           <Button label="Залишитися" tone="plain" onPress={onStay} />
