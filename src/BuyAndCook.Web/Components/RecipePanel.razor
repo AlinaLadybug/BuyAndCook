@@ -149,8 +149,19 @@
         }
         <div class="ui-actions">
             <a class="ui-btn ui-btn-outline ui-btn-small" href="/recipes/@Recipe.Id/edit">Редагувати</a>
-            <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="OnDelete">Видалити рецепт</button>
+            @* Stays while asked, to take the focus back. A repeated click only gives the question its focus back: Safari takes it away at the press. *@
+            <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @ref="_remove" aria-disabled="@(_asked ? "true" : null)"
+                    @onclick="press => { _asked |= press.Detail <= 1; _focusQuestion = _asked; }">Видалити рецепт</button>
         </div>
+        @if (_asked)
+        {
+            @* Asked in the page: a native confirm stops the browser, and the server drops a silent connection. *@
+            <div class="ui-ask ui-noprint" tabindex="-1" role="alertdialog" aria-labelledby="ui-delete-text" @ref="_question">
+                <p id="ui-delete-text">Видалити «@Recipe.Name»? Рецепт зникне також із плану, календаря та збережених. Повернути його не вийде.</p>
+                <button type="button" class="ui-btn ui-btn-outline" @onclick="press => press.Detail > 1 ? Task.CompletedTask : AnswerDeleteAsync(true)">Видалити</button>
+                <button type="button" class="ui-btn ui-btn-outline" @onclick="press => press.Detail > 1 ? Task.CompletedTask : AnswerDeleteAsync(false)">Залишити</button>
+            </div>
+        }
     }
 </div>
 
@@ -177,6 +188,10 @@
     private int? _servings; // chosen in the panel; null: as the recipe is written
     private int _servingsOpening; // the opening that the choice belongs to
     private ElementReference _fewer;
+    private bool _asked; // whether to delete the recipe
+    private bool _focusQuestion;
+    private ElementReference _remove;
+    private ElementReference _question;
 
     protected override void OnParametersSet()
     {
@@ -184,6 +199,33 @@
         {
             _servingsOpening = Opening;
             _servings = null;
+            _asked = _focusQuestion = false;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusQuestion)
+        {
+            _focusQuestion = false;
+            // Scrolls the question into view too.
+            await _question.FocusAsync();
+        }
+    }
+
+    private async Task AnswerDeleteAsync(bool delete)
+    {
+        if (!_asked)
+        {
+            return;
+        }
+
+        _asked = false;
+        // The pressed button goes away; this one is still there after a failed delete.
+        await _remove.FocusAsync();
+        if (delete)
+        {
+            await OnDelete.InvokeAsync();
         }
     }
 

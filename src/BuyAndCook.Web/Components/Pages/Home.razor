@@ -915,13 +915,6 @@
         _deleteError = string.Empty;
         try
         {
-            var question = $"Видалити «{recipe.Name}»? Рецепт зникне також із плану, календаря та збережених. Повернути його не вийде.";
-            // No time limit: the person may think longer than a minute.
-            if (!await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, [question]))
-            {
-                return;
-            }
-
             try
             {
                 await UserData.DeleteOwnRecipeAsync(_userId, recipe.Id);

@@ -82,8 +82,6 @@ test('the panel leads to the form, and a change is stored and shown', async ({ p
 test('a save with nothing changed changes nothing, and leaving then asks nothing', async ({ page }) => {
   const { id, name } = await withRecipe(page);
   const before = stored(id);
-  const asked = [];
-  page.on('dialog', (dialog) => { asked.push(dialog.message()); dialog.dismiss(); });
 
   await open(page, id);
   await page.getByRole('link', { name: 'Рецепти', exact: true }).filter({ visible: true }).click();
@@ -98,13 +96,14 @@ test('a save with nothing changed changes nothing, and leaving then asks nothing
   await save(page).click();
   await expect(page.getByRole('dialog', { name })).toBeVisible();
   expect(stored(id)).toEqual(before);
-  expect(asked).toEqual([]);
 
   await open(page, id);
   await nameField(page).fill('Інша назва');
   await kept(page, 'Інша назва');
   await page.getByRole('link', { name: 'Рецепти', exact: true }).filter({ visible: true }).click();
-  await expect.poll(() => asked).toEqual(['Покинути сторінку? Зміни не збережуться.']);
+  await expect(question(page)).toContainText('Покинути сторінку? Зміни не збережуться.');
+  await question(page).getByRole('button', { name: 'Залишитися' }).click();
+  await expect(question(page)).toHaveCount(0);
   await expect(nameField(page)).toHaveValue('Інша назва');
 });
 

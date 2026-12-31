@@ -9,6 +9,15 @@
 
 <NavigationLock ConfirmExternalNavigation="_dirty" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
 
+@* Leaving: asked in the page. A native confirm stops the browser, and the server drops a silent connection. *@
+<dialog class="ui-modal" @ref="_leaveDialog" tabindex="-1" role="alertdialog" aria-labelledby="f-leave-text" @oncancel="() => AnswerLeave(false)">
+    <div class="ui-ask">
+        <p id="f-leave-text">Покинути сторінку? @(Editing ? "Зміни не збережуться." : "Набраний рецепт не збережеться.")</p>
+        <button type="button" class="ui-btn ui-btn-outline" @onclick="() => AnswerLeave(true)">Покинути</button>
+        <button type="button" class="ui-btn ui-btn-outline" @onclick="() => AnswerLeave(false)">Залишитися</button>
+    </div>
+</dialog>
+
 @if (!Editing)
 {
 <form class="ui-form" novalidate @ref="_importForm" @onsubmit:preventDefault @onsubmit="ImportAsync">
@@ -257,6 +266,8 @@
     private string? _baseline; // of the recipe as it was loaded, for an edit
     private ElementReference _form;
     private ElementReference _importForm;
+    private ElementReference _leaveDialog;
+    private TaskCompletionSource<bool>? _leave; // a navigation that waits for the answer
     private CancellationTokenSource? _import; // the import under way
     private string _importError = "";
     private string _importNote = "";
@@ -921,9 +932,20 @@
             return;
         }
 
-        // No time limit: the person may think longer than a minute.
-        var question = Editing ? "Покинути сторінку? Зміни не збережуться." : "Покинути сторінку? Набраний рецепт не збережеться.";
-        if (await JS.InvokeAsync<bool>("confirm", Timeout.InfiniteTimeSpan, [question]))
+        // The navigation waits here; for Back, Blazor itself puts the history right.
+        var answer = _leave = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var superseded = context.CancellationToken.Register(() => answer.TrySetResult(false));
+        await _module!.InvokeVoidAsync("ask", _leaveDialog);
+        var leave = await answer.Task;
+        // A newer navigation asks now, or the form is gone: the dialog is not this one's to close.
+        if (_leave != answer)
+        {
+            return;
+        }
+
+        _leave = null;
+        await _module.InvokeVoidAsync("close", _leaveDialog);
+        if (leave)
         {
             _dirty = false;
             await ForgetAsync();
@@ -933,6 +955,8 @@
             context.PreventNavigation();
         }
     }
+
+    private void AnswerLeave(bool leave) => _leave?.TrySetResult(leave);
 
     // After every failure: the browser locked the fields itself, so no render gives them back.
     // Still "saving" until the browser has opened them: a press before that is locked there and ignored here,
@@ -996,6 +1020,9 @@
     {
         _done = true;
         _import?.Cancel();
+        var leave = _leave;
+        _leave = null;
+        leave?.TrySetResult(false);
         _self?.Dispose();
         if (_module != null)
         {
