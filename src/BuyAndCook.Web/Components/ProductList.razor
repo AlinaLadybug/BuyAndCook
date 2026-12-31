@@ -2,7 +2,6 @@
 @using BuyAndCook.Application.Abstractions
 @using BuyAndCook.Application.Services
 @using BuyAndCook.Domain.Models
-@using BuyAndCook.Web.Components.Pages
 @using BuyAndCook.Web.Data
 @using BuyAndCook.Web.Services
 @inject UserStore UserData
@@ -60,7 +59,7 @@
                         </label>
                         @Sources(dishes)
                     </div>
-                    <span id="@amount">@Home.Amount(item)</span>
+                    <span id="@amount">@RecipeText.Amount(item)</span>
                 </li>
             }
         }
@@ -272,7 +271,7 @@
         .Select(group => (group.Name, Lines: group.Lines.Where(line => !IsTicked(line.Item)).ToList()))
         .Where(group => group.Lines.Count > 0)
         .Select(group => string.Join("\n", group.Lines
-            .Select(line => Home.Amount(line.Item) is { Length: > 0 } amount ? $"{line.Item.Name}: {amount}" : line.Item.Name)
+            .Select(line => RecipeText.Amount(line.Item) is { Length: > 0 } amount ? $"{line.Item.Name}: {amount}" : line.Item.Name)
             .Prepend(group.Name)
             .Where(text => text.Length > 0))));
 

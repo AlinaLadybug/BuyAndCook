@@ -15,6 +15,8 @@
 @using Microsoft.AspNetCore.WebUtilities
 @using System.Globalization
 @using System.Linq
+@using static BuyAndCook.Web.Services.RecipeSearch
+@using static BuyAndCook.Web.Services.RecipeText
 @inject IRecipeProvider RecipeProvider
 @inject RecipeLibrary Library
 @inject ShoppingListGenerator ShoppingListGenerator
@@ -613,22 +615,8 @@
 
 @code {
     private const int PageSize = 24;
-    private static readonly int[] TimeLimits = { 30, 60, 120 }; // minutes
     private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
     private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
-
-    private sealed record Category(string? Key, string Name, Func<Recipe, bool> Matches); // Key: in the address
-
-    private static readonly Category AllCategory = new(null, "Усі", _ => true);
-
-    private static readonly Category[] CategoryTable =
-    {
-        AllCategory,
-        new("soups", "Супи", r => Has(r.Name, "борщ", "капусняк", "куліш", "суп", "бограч")),
-        new("dough", "Тісто", r => Has(r.Name, "вареник", "пампуш", "налисник", "млинц", "пиріг", "пиріж", "корж", "галушк", "тісто", "хліб", "паляниц")),
-        new("potato", "Картопля", r => Has(r.Name, "картопл") || r.Ingredients.Any(i => Has(i.Name, "картопл"))),
-        new("vegetables", "Овочі", r => Has(r.Name, "салат", "меживо", "капустян", "голубц", "ікра", "буряк")),
-    };
 
     private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
 
@@ -745,9 +733,6 @@
             .FirstOrDefault(category => category.Key == _categoryParameter) ?? AllCategory;
         _author = parameters.TryGetValue("author", out var author) && author.ToString().Trim() is { Length: > 0 } name ? name : null;
     }
-
-    private static int? ParseTime(string? value) =>
-        TimeLimits.Where(limit => limit.ToString() == value).Cast<int?>().FirstOrDefault();
 
     // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
@@ -1103,37 +1088,11 @@
         }
     }
 
-    // The same dish all day: with a photo when there is one; short names fit the big heading.
-    private static Recipe? DishOfTheDay(List<Recipe> recipes)
-    {
-        var withPhoto = recipes.Where(r => !string.IsNullOrWhiteSpace(r.ImageUrl)).ToList();
-        var shortNames = withPhoto.Where(r => r.Name.Length <= 24).ToList();
-        var candidates = shortNames.Count > 0 ? shortNames : withPhoto;
-        if (candidates.Count == 0)
-        {
-            candidates = recipes;
-        }
-
-        return candidates.Count == 0 ? null : candidates[DateOnly.FromDateTime(DateTime.Now).DayNumber % candidates.Count];
-    }
-
-    private static bool Has(string text, params string[] words) =>
-        words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
-
     private List<Recipe> Filtered()
     {
         var found = _recipes!.Where(r => _category.Matches(r) && Matches(r, _query, TimeLimit, _author)).ToList();
         // Own recipes first, the newest at the top; they come from the store oldest first.
         return [.. found.Where(r => r.IsOwn).Reverse(), .. found.Where(r => !r.IsOwn)];
-    }
-
-    // The search, the time limit and the author together. A recipe without a stated time passes no limit.
-    public static bool Matches(Recipe recipe, string query, int? limit, string? author = null)
-    {
-        query = SearchText.Plain(query.Trim());
-        return (query.Length == 0 || Has(SearchText.Plain(recipe.Name), query) || recipe.Ingredients.Any(i => Has(SearchText.Plain(i.Name), query)))
-            && (author == null || string.Equals(SearchText.Plain(recipe.Author?.Trim() ?? string.Empty), SearchText.Plain(author), StringComparison.OrdinalIgnoreCase))
-            && (limit == null || (recipe.TotalMinutes is > 0 && recipe.TotalMinutes <= limit));
     }
 
     private string NoMatchText()
@@ -1310,13 +1269,6 @@
         // The pressed button goes away.
         await _fewer.FocusAsync();
     }
-
-    private static string Duration(int minutes) => (minutes / 60, minutes % 60) switch
-    {
-        (0, var rest) => $"{rest} хв",
-        (var hours, 0) => $"{hours} год",
-        var (hours, rest) => $"{hours} год {rest} хв"
-    };
 
     // This recipe alone: nothing of the search or the list that the address may hold.
     private string RecipeLink(string id) => NavigationManager.ToAbsoluteUri($"/?recipe={Uri.EscapeDataString(id)}").AbsoluteUri;
@@ -1555,52 +1507,6 @@
             <button type="button" class="ui-source" @key="dish.Id" @onclick="() => OpenRecipeAsync(dish)">@dish.Name</button>
         }
     </text>;
-
-    // 0 means the amount is unknown: show only the unit.
-    public static string Amount(Ingredient ingredient)
-    {
-        if (ingredient.Quantity <= 0)
-        {
-            return ingredient.Unit;
-        }
-
-        var (mark, shown) = ServingsScale.Show((decimal)ingredient.Quantity);
-        return $"{mark}{shown.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
-    }
-
-    private static string Plural(int count, string one, string few, string many)
-    {
-        var word = (count % 10, count % 100) switch
-        {
-            (1, not 11) => one,
-            (>= 2 and <= 4, < 12 or > 14) => few,
-            _ => many
-        };
-        return $"{count} {word}";
-    }
-
-    private static bool IsWebUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
-
-    // IdnHost: a look-alike international host shows as punycode, not as Cookpad.
-    public static string SourceName(string url)
-    {
-        string host;
-        try
-        {
-            host = new Uri(url).IdnHost;
-        }
-        catch (UriFormatException)
-        {
-            // Some hosts parse as a web address but have no punycode form.
-            return "сайті-джерелі";
-        }
-        if (host == "cookpad.com" || host.EndsWith(".cookpad.com", StringComparison.Ordinal))
-        {
-            return "Cookpad";
-        }
-        return host.StartsWith("www.", StringComparison.Ordinal) ? host[4..] : host;
-    }
 
     // Decorative: the dish name is always next to it.
     private RenderFragment Photo(Recipe recipe) => !string.IsNullOrWhiteSpace(recipe.ImageUrl)

@@ -1,6 +1,6 @@
 using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
-using BuyAndCook.Web.Components.Pages;
+using BuyAndCook.Web.Services;
 using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.Identity;
@@ -19,7 +19,7 @@ public sealed class ListServingsTests
     private static List<Ingredient> List(IEnumerable<Recipe> recipes, string[] plan, params CalendarEntry[] days) =>
         new ShoppingListGenerator().GenerateShoppingList(new ToBuy(plan, days).Dishes(recipes));
 
-    private static string[] Shown(IEnumerable<Ingredient> lines) => lines.Select(Home.Amount).ToArray();
+    private static string[] Shown(IEnumerable<Ingredient> lines) => lines.Select(RecipeText.Amount).ToArray();
 
     [Fact]
     public void Each_entry_of_a_repeated_recipe_is_counted_for_its_own_servings()
@@ -66,7 +66,7 @@ public sealed class ListServingsTests
         Assert.Equal(shown, Assert.Single(Shown(lines)));
         // The panel of the recipe says the same.
         var (mark, item) = ServingsScale.Scale(new Ingredient("Щось", quantity, unit), 20, 1);
-        Assert.Equal(shown, mark + Home.Amount(item));
+        Assert.Equal(shown, mark + RecipeText.Amount(item));
         Assert.Equal(shown, Assert.Single(IngredientNeeds.Build(lines)).AmountText);
     }
 

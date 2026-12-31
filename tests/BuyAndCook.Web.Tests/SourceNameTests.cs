@@ -1,4 +1,4 @@
-using BuyAndCook.Web.Components.Pages;
+using BuyAndCook.Web.Services;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -14,5 +14,5 @@ public sealed class SourceNameTests
     [InlineData("https://c\u043e\u043ekpad.com/1", "xn--ckpad-jyea.com")]
     [InlineData("https://\u0301a.com/1", "сайті-джерелі")]
     [InlineData("https://xn--a\u043e.com/", "сайті-джерелі")]
-    public void Names_the_real_site(string url, string name) => Assert.Equal(name, Home.SourceName(url));
+    public void Names_the_real_site(string url, string name) => Assert.Equal(name, RecipeText.SourceName(url));
 }

@@ -3,7 +3,7 @@ using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Application.Services;
 using BuyAndCook.Domain.Models;
 using BuyAndCook.Infrastructure.Services;
-using BuyAndCook.Web.Components.Pages;
+using BuyAndCook.Web.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 
@@ -14,7 +14,7 @@ public sealed class ServingsTests
     private static string Text(double quantity, string unit, int written, int chosen)
     {
         var (mark, item) = ServingsScale.Scale(new Ingredient("Щось", quantity, unit), written, chosen);
-        return mark + Home.Amount(item);
+        return mark + RecipeText.Amount(item);
     }
 
     [Theory]
@@ -59,7 +59,7 @@ public sealed class ServingsTests
         var oil = new Ingredient("Олія", 1, "ст. л.");
 
         Assert.Equal("≈6,67 ст. л.", Text(1, "ст. л.", 3, 20));
-        Assert.Equal("1 ст. л.", Home.Amount(ServingsScale.Scale(oil, 3, 3).Item));
+        Assert.Equal("1 ст. л.", RecipeText.Amount(ServingsScale.Scale(oil, 3, 3).Item));
         Assert.Equal((1, "ст. л."), (oil.Quantity, oil.Unit));
     }
 
