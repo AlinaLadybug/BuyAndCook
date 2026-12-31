@@ -4,7 +4,7 @@ import type { Client } from '../api';
 import { API_URL } from '../config';
 import { errorText } from '../text';
 import { color, font } from '../theme';
-import { Button, Note, Title } from '../ui';
+import { Button, Failure, Note, Title } from '../ui';
 
 export function AccountScreen({ client }: { client: Client }) {
   const [confirming, setConfirming] = useState(false);
@@ -38,8 +38,16 @@ export function AccountScreen({ client }: { client: Client }) {
           <Text style={styles.heading}>Видалити акаунт назавжди?</Text>
           <Note>Акаунт і план буде видалено. Це не можна скасувати.</Note>
           <Button label="Так, видалити" busy={busy} onPress={remove} />
-          <Button label="Скасувати" tone="plain" onPress={() => setConfirming(false)} />
-          {error ? <Note tone="beet">{error}</Note> : null}
+          <Button
+            label="Скасувати"
+            tone="plain"
+            onPress={() => {
+              setConfirming(false);
+              // Kept, it would be announced again when the panel reopens.
+              setError('');
+            }}
+          />
+          {error ? <Failure>{error}</Failure> : null}
         </View>
       ) : (
         <Button label="Видалити акаунт" tone="plain" onPress={() => setConfirming(true)} />

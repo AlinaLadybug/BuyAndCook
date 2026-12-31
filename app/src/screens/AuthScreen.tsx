@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import type { Client } from '../api';
 import { errorText } from '../text';
 import { ApiError } from '../api';
-import { Button, Field, Note, Title } from '../ui';
+import { Button, Failure, Field, Note, Title } from '../ui';
 
 export function AuthScreen({ client, onDone }: { client: Client; onDone: (email: string) => void }) {
   const [register, setRegister] = useState(false);
@@ -11,9 +11,12 @@ export function AuthScreen({ client, onDone }: { client: Client; onDone: (email:
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Counts the presses: the same error twice would not be announced again.
+  const [attempts, setAttempts] = useState(0);
 
   async function submit() {
     if (busy) return;
+    setAttempts((n) => n + 1);
     if (!email.trim() || !password) return setError('Введіть email і пароль.');
     setBusy(true);
     setError('');
@@ -50,7 +53,7 @@ export function AuthScreen({ client, onDone }: { client: Client; onDone: (email:
           autoComplete={register ? 'new-password' : 'current-password'}
           onSubmitEditing={submit}
         />
-        {error ? <Note tone="beet">{error}</Note> : null}
+        {error ? <Failure key={attempts}>{error}</Failure> : null}
         <Button label={register ? 'Зареєструватися' : 'Увійти'} busy={busy} onPress={submit} />
         <Button
           label={register ? 'У мене вже є акаунт' : 'Створити акаунт'}
