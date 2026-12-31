@@ -757,7 +757,7 @@
             return;
         }
 
-        if (await ChangeAsync(entry, () => UserData.RemoveCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId), "Не вдалося прибрати страву."))
+        if (await ChangeAsync(entry, () => UserData.RemoveCalendarEntryAsync(_userId, entry.Date, entry.Meal, entry.RecipeId, _recipes.Keys), "Не вдалося прибрати страву."))
         {
             _entries?.RemoveAll(other => SameDish(other, entry));
             if (_added?.Date == entry.Date)
@@ -886,6 +886,7 @@
         // The number the user set stays; a dish already in the meal brings its own, which leaves with it.
         var fallback = _choice != null && InSlot(_choice) != null ? DefaultServings : _servings;
         _choice = recipeId;
+        _addError = "";
         _servings = InSlot(recipeId)?.Servings ?? fallback;
     }
 
@@ -902,7 +903,14 @@
         var servings = _servings;
         try
         {
-            await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings);
+            if (!await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings))
+            {
+                // Deleted in another tab, with its dishes.
+                await ReloadWeekAsync();
+                await ShowAddErrorAsync(opening, "Цей рецепт уже видалено.", "Цей рецепт уже видалено.");
+                return;
+            }
+
             if (_added?.Date == slot.Date)
             {
                 _added = null;
@@ -924,21 +932,24 @@
         {
             Logger.LogError(ex, "Calendar add failed");
             await ReloadWeekAsync();
-            // The alert goes where the user can see it.
-            var open = false;
-            await UnlessLeftAsync(async () => open = await _module!.InvokeAsync<bool>("isOpen", _dialog));
-            if (opening == _opening && open)
-            {
-                _addError = "Не вдалося додати страву. Спробуй ще раз.";
-            }
-            else
-            {
-                _error = "Не вдалося додати страву.";
-            }
+            await ShowAddErrorAsync(opening, "Не вдалося додати страву. Спробуй ще раз.", "Не вдалося додати страву.");
         }
         finally
         {
             _adding = false;
+        }
+    }
+
+    // The alert goes where the user can see it.
+    private async Task ShowAddErrorAsync(int opening, string inDialog, string onPage)
+    {
+        if (await StillOpenAsync(opening, _dialog))
+        {
+            _addError = inDialog;
+        }
+        else
+        {
+            _error = onPage;
         }
     }
 
@@ -1047,7 +1058,7 @@
                 return;
             }
 
-            var result = await UserData.MoveCalendarEntryAsync(_userId, dish.Date, dish.Meal, dish.RecipeId, date, meal);
+            var result = await UserData.MoveCalendarEntryAsync(_userId, dish.Date, dish.Meal, dish.RecipeId, date, meal, _recipes.Keys);
             if (result != CalendarMove.Moved)
             {
                 var gone = result == CalendarMove.Missing;
@@ -1181,9 +1192,9 @@
             var staying = source.Where(IsTaken).ToList();
             var moving = source.Except(staying).ToList();
             var listed = listDays.Where(day => moving.Any(entry => entry.Date == day)).ToList();
-            // A day leaves the list only when nothing stays on it, a recipe no longer in the dataset included.
+            // A day leaves the list when no known dish stays on it.
             _preview = new WeekPreview(to, moving, staying, listed.Count > 0,
-                listed.Where(day => all.Where(entry => entry.Date == day).All(entry => !IsTaken(entry))).ToList());
+                listed.Where(day => source.Where(entry => entry.Date == day).All(entry => !IsTaken(entry))).ToList());
         }
         catch (Exception ex)
         {
@@ -1210,7 +1221,7 @@
         var to = preview.To;
         try
         {
-            var result = await UserData.MoveCalendarWeekAsync(_userId, from, to);
+            var result = await UserData.MoveCalendarWeekAsync(_userId, from, to, _recipes.Keys);
             var moved = result.Moved.Count(entry => _recipes.ContainsKey(entry.RecipeId));
             var stayed = result.Stayed.Count(entry => _recipes.ContainsKey(entry.RecipeId));
             if (result.Moved.Count > 0)

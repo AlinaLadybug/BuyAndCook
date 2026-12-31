@@ -349,6 +349,7 @@
     private List<Ingredient> _shoppingList = new();
     private List<(Ingredient Item, List<Recipe> Recipes)> _listLines = new();
     private const string PlanLoadFailed = "Не вдалося завантажити план.";
+    private const string RecipeGone = "Цей рецепт уже видалено.";
     private string _mealPlanError = string.Empty;
     private const string AddFailed = "Не вдалося додати рецепт у план. Спробуй ще раз.";
     private const string SaveFailed = "Не вдалося зберегти рецепт. Спробуй ще раз.";
@@ -612,7 +613,8 @@
             {
                 _mealPlanError = PlanLoadFailed;
             }
-            else if (_mealPlanError == PlanLoadFailed)
+            // RecipeGone was about a recipe, not about the list just read.
+            else if (_mealPlanError is PlanLoadFailed or RecipeGone)
             {
                 _mealPlanError = string.Empty;
             }
@@ -938,7 +940,7 @@
         _recipeId = recipe.Id;
         _added = _deleted = _deleteError = string.Empty;
         // Not to be read as said about this recipe.
-        if (recipe.Id != _failedRecipeId && _mealPlanError is AddFailed or SaveFailed)
+        if (_mealPlanError == RecipeGone || (recipe.Id != _failedRecipeId && _mealPlanError is AddFailed or SaveFailed))
         {
             _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
         }
@@ -963,7 +965,7 @@
         {
             try
             {
-                await UserData.DeleteOwnRecipeAsync(_userId, recipe.Id);
+                await UserData.DeleteOwnRecipeAsync(_userId, recipe.Id, _recipes.Select(found => found.Id).ToList());
             }
             catch (Exception ex)
             {
@@ -1077,8 +1079,15 @@
         var removed = false;
         try
         {
-            await (add ? UserData.AddToPlanAsync(_userId, id) : UserData.RemoveFromPlanAsync(_userId, id));
-            removed = !add;
+            if (!add)
+            {
+                await UserData.RemoveFromPlanAsync(_userId, id);
+                removed = true;
+            }
+            else if (!await UserData.AddToPlanAsync(_userId, id))
+            {
+                RefuseGone(id);
+            }
         }
         catch (Exception ex)
         {
@@ -1091,6 +1100,16 @@
         {
             await ForgetTicksOfRemovedAsync();
         }
+    }
+
+    // Deleted elsewhere: it counts nowhere, a listed day read earlier included. It stays in the grid and the panel.
+    private void RefuseGone(string id)
+    {
+        _selectedIds.Remove(id);
+        _savedIds?.Remove(id);
+        _listDays.RemoveAll(entry => entry.RecipeId == id);
+        GenerateShoppingList();
+        _mealPlanError = RecipeGone;
     }
 
     private async Task ForgetTicksOfRemovedAsync()
@@ -1138,8 +1157,14 @@
         {
             if (save)
             {
-                await UserData.SaveRecipeAsync(_userId, id);
-                _savedIds.Add(id);
+                if (await UserData.SaveRecipeAsync(_userId, id))
+                {
+                    _savedIds.Add(id);
+                }
+                else
+                {
+                    RefuseGone(id);
+                }
             }
             else
             {

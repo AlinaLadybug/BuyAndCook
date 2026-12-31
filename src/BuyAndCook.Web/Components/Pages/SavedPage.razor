@@ -229,16 +229,19 @@
         _error = "";
         try
         {
-            if (row.Removed)
+            if (!row.Removed)
             {
-                await UserData.SaveRecipeAsync(_userId, row.Recipe.Id);
+                await UserData.RemoveSavedAsync(_userId, row.Recipe.Id);
+                row.Removed = true;
+            }
+            else if (await UserData.SaveRecipeAsync(_userId, row.Recipe.Id))
+            {
+                row.Removed = false;
             }
             else
             {
-                await UserData.RemoveSavedAsync(_userId, row.Recipe.Id);
+                _error = "Цей рецепт уже видалено.";
             }
-
-            row.Removed = !row.Removed;
         }
         catch (Exception ex)
         {

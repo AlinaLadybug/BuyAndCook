@@ -229,6 +229,69 @@ public sealed class OwnRecipeStoreTests : IDisposable
         Assert.Equal(shared, Assert.Single(await db.ListDays.ToListAsync()).Date);
     }
 
+    [Fact]
+    public async Task A_deleted_or_foreign_own_recipe_is_not_added_anywhere()
+    {
+        var id = await AddAsync("a");
+        Assert.False(await _store.AddToPlanAsync("b", id));
+        Assert.True(await _store.AddToPlanAsync("a", id));
+        Assert.True(await _store.AddToPlanAsync("a", id));
+        Assert.True(await _store.SaveRecipeAsync("a", id));
+        Assert.True(await _store.SaveRecipeAsync("a", id));
+        Assert.True(await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 2));
+        Assert.True(await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 5));
+        await using (var before = _database.CreateDbContext())
+        {
+            Assert.Equal(5, Assert.Single(await before.CalendarEntries.ToListAsync()).Servings);
+        }
+
+        await _store.DeleteOwnRecipeAsync("a", id);
+        Assert.False(await _store.AddToPlanAsync("a", id));
+        Assert.False(await _store.SaveRecipeAsync("a", id));
+        Assert.False(await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 2));
+
+        await using var db = _database.CreateDbContext();
+        Assert.Empty(await db.PlanItems.ToListAsync());
+        Assert.Empty(await db.SavedRecipes.ToListAsync());
+        Assert.Empty(await db.CalendarEntries.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Adding_while_deleting_leaves_no_orphan_row()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            var id = await AddAsync("a", $"r{i}");
+            await Task.WhenAll(
+                Task.Run(() => _store.DeleteOwnRecipeAsync("a", id)),
+                Task.Run(() => _store.AddToPlanAsync("a", id)),
+                Task.Run(() => _store.SaveRecipeAsync("a", id)),
+                Task.Run(() => _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 2)));
+        }
+
+        await using var db = _database.CreateDbContext();
+        Assert.Empty(await db.PlanItems.ToListAsync());
+        Assert.Empty(await db.SavedRecipes.ToListAsync());
+        Assert.Empty(await db.CalendarEntries.ToListAsync());
+    }
+
+    [Fact]
+    public async Task An_own_dish_keeps_its_day_listed_and_deleting_it_leaves_no_day_to_an_unknown_one()
+    {
+        var id = await AddAsync("a");
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Breakfast, "gone", 1);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, id, 1);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "plov", 1);
+        await _store.AddListDayAsync("a", Day);
+
+        // The own id need not be among the given ones: the store sees the recipe itself.
+        await _store.RemoveCalendarEntryAsync("a", Day, Meal.Dinner, "plov", ["plov"]);
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+        await _store.DeleteOwnRecipeAsync("a", id, ["plov"]);
+        Assert.Empty(await _store.GetListDaysAsync("a"));
+        Assert.Equal("gone", Assert.Single(await _store.GetCalendarAsync("a", Day, Day)).RecipeId);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
