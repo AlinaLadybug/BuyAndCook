@@ -705,6 +705,8 @@
         // The state changes before any await: the next address may arrive meanwhile.
         var unknown = _recipeId != null;
         var missing = _recipeId;
+        // Nothing to say "added" about, and a guest has no list: the address drops both.
+        var discarded = _justAdded || _openList;
         _justAdded = false;
         var failed = _failed;
         _failed = null;
@@ -720,7 +722,7 @@
             await _module.InvokeVoidAsync("showFromTop", _authorTitle);
         }
 
-        if (unknown || failed != null)
+        if (unknown || discarded || failed != null)
         {
             await WriteAddressAsync();
         }

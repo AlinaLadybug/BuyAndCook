@@ -410,7 +410,7 @@
                         <p>@(nothing.Staying.Count == 0 ? "На цьому тижні вже немає страв." : "Усі страви вже є в тому тижні. Вибери інший.")</p>
                     }
                 </div>
-                <button type="button" class="ui-btn ui-btn-lime" data-once-enter disabled="@(Preview is not { Moving.Count: > 0 })"
+                <button type="button" class="ui-btn ui-btn-lime" data-once-enter=".ui-move-week" disabled="@(Preview is not { Moving.Count: > 0 })"
                         aria-disabled="@(_movingWeek ? "true" : null)" @onclick="MoveWeekAsync">Перенести</button>
             </div>
         </div>
@@ -1181,7 +1181,14 @@
             if (all.Any(entry => OwnRecipe.IsOwnId(entry.RecipeId) && !_recipes.ContainsKey(entry.RecipeId)))
             {
                 // Added to, not replaced: the week on screen may still name a recipe deleted elsewhere.
-                foreach (var recipe in await UserData.GetOwnRecipesAsync(_userId))
+                var own = await UserData.GetOwnRecipesAsync(_userId);
+                // Another read was started, or the dialog closed, meanwhile.
+                if (read != _previewRead)
+                {
+                    return;
+                }
+
+                foreach (var recipe in own)
                 {
                     _recipes[recipe.Id] = recipe;
                 }

@@ -86,6 +86,22 @@ public sealed class HomeStateTests : IDbContextFactory<AppDbContext>, IDisposabl
         Assert.Contains(parameter, module.Written!.Split('?', '&'));
     }
 
+    [Theory]
+    [InlineData("added=1")]
+    [InlineData("list=1")]
+    public async Task A_guest_address_loses_what_there_is_nothing_to_do_with(string parameter)
+    {
+        var module = new Module();
+        Set("NavigationManager", new Address($"http://localhost/?{parameter}"));
+        Set("_module", module);
+        Set("_recipes", new List<Recipe>());
+        Call("ReadAddress", $"http://localhost/?{parameter}");
+
+        await (Task)Call("MatchPanelsToAddressAsync")!;
+
+        Assert.Equal("/", module.Written);
+    }
+
     private sealed class Address : NavigationManager
     {
         public Address(string uri) => Initialize("http://localhost/", uri);
@@ -97,7 +113,11 @@ public sealed class HomeStateTests : IDbContextFactory<AppDbContext>, IDisposabl
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
         {
-            Written = (string)args![0]!;
+            if (identifier == "replaceAddress")
+            {
+                Written = (string)args![0]!;
+            }
+
             return default;
         }
 
