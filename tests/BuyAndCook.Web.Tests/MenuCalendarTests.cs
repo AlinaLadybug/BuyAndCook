@@ -106,13 +106,14 @@ public sealed class MenuCalendarPageTests : IDisposable
 
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"menu-add-{Guid.NewGuid():N}.db");
     private readonly WebApplicationFactory<Program> _app;
+    private readonly Menus _menus = new();
 
     public MenuCalendarPageTests() => _app = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment("Development");
         builder.UseSetting("Database:Path", _path);
         builder.UseSetting("SilpoMcp:UseStub", "true");
-        builder.ConfigureTestServices(services => services.AddSingleton<IMenuProvider>(new Menus()));
+        builder.ConfigureTestServices(services => services.AddSingleton<IMenuProvider>(_menus));
     });
 
     public void Dispose()
@@ -127,7 +128,9 @@ public sealed class MenuCalendarPageTests : IDisposable
         private static MenuDish Dish(int day, string meal, string recipe, bool available = true) =>
             new() { Day = day, Meal = meal, RecipeId = recipe, Available = available };
 
-        public Task<IReadOnlyList<Menu>> GetMenusAsync() => Task.FromResult<IReadOnlyList<Menu>>(
+        public bool Broken { get; set; }
+
+        public Task<IReadOnlyList<Menu>> GetMenusAsync() => Broken ? throw new InvalidDataException("broken") : Task.FromResult<IReadOnlyList<Menu>>(
         [
             new Menu { Id = "m-1", Title = "Т", Dishes = [Dish(1, "lunch", "borscht-ua"), Dish(5, "dinner", "plov-pork"), Dish(7, "lunch", "gone", false)] },
             new Menu { Id = "gone", Title = "Г", Dishes = [Dish(1, "lunch", "gone", false)] }
@@ -354,6 +357,32 @@ public sealed class MenuCalendarPageTests : IDisposable
         Assert.Matches("role=\"alert\"[^>]*>(Вибери дату тижня|Порцій має бути)", page);
         Assert.DoesNotContain(">Додати в календар</button>", page);
         Assert.Empty(Entries());
+    }
+
+    [Theory]
+    [InlineData(false, "&error=save")]
+    [InlineData(true, "")] // only the preview was asked for: nothing failed to save
+    public async Task Unreadable_menus_are_reported_as_a_failed_save_only_for_an_add(bool show, string error)
+    {
+        var client = await SignedInAsync();
+        var token = Token(await client.GetStringAsync(Step));
+        _menus.Broken = true; // after the preview, which is where the token comes from
+
+        var fields = new Dictionary<string, string>
+        {
+            ["week"] = "2026-12-30",
+            ["servings"] = "3",
+            ["__RequestVerificationToken"] = token
+        };
+        if (show)
+        {
+            fields["show"] = "1";
+        }
+
+        var done = await client.PostAsync(Add, new FormUrlEncodedContent(fields));
+
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        Assert.Equal($"{Step}?{Week}{error}", done.Headers.Location!.OriginalString);
     }
 
     [Fact]

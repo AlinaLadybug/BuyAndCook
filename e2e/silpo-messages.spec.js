@@ -389,3 +389,109 @@ test('an address chosen by hand is not wiped by the retry of a failed address lo
   await expect(retry(page)).toHaveCount(0);
   await expect(addressField(page)).toHaveValue('Київ, Тестова, 1');
 });
+
+test('times that did not load are not called "no free time" and can be asked for again', async ({ page }) => {
+  await openSilpo(page);
+  const failed = page.getByRole('alert').filter({ hasText: 'Не вдалося завантажити вільний час.' });
+  const retry = page.getByRole('button', { name: 'Спробувати ще' });
+  const confirm = page.getByRole('button', { name: 'Підтвердити час' });
+  const address = page.getByLabel('Адреса з номером будинку');
+
+  // For a new address.
+  await address.fill('Київ, Тестова, 1 збій часу');
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await page.getByRole('button', { name: 'Обрати', exact: true }).click();
+  await page.getByRole('button', { name: 'Доставка додому' }).click();
+  await expect(failed).toBeVisible();
+  await expect(page.getByText('Вільного часу немає.')).toHaveCount(0);
+  await activate(retry);
+  await expect(confirm).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Доставка', exact: true })).toBeFocused();
+  await confirm.click();
+  await page.getByTestId('silpo-row').first().waitFor();
+
+  // For the store of the cart that is there.
+  await page.getByRole('button', { name: 'Змінити' }).click();
+  await address.fill('Київ, Тестова, 1 збій часу');
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await page.getByRole('button', { name: 'Скасувати' }).click();
+  await page.getByRole('button', { name: 'Змінити' }).click();
+  await expect(failed).toBeVisible();
+  await expect(page.getByText('Вільного часу немає.')).toHaveCount(0);
+  await activate(retry);
+  await expect(confirm).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
+const timesFailed = (page) => page.getByRole('alert').filter({ hasText: 'Не вдалося завантажити вільний час.' });
+
+// The times of a new address, or of the store of the cart that is there.
+async function failTimes(page, words, current) {
+  if (current) {
+    await chooseDelivery(page);
+    await page.getByRole('button', { name: 'Змінити' }).click();
+  }
+
+  await addressField(page).fill(`Київ, Тестова, 1 ${words}`);
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  if (current) {
+    await page.getByRole('button', { name: 'Скасувати' }).click();
+    await page.getByRole('button', { name: 'Змінити' }).click();
+  } else {
+    await page.getByRole('button', { name: 'Обрати', exact: true }).click();
+    await page.getByRole('button', { name: 'Доставка додому' }).click();
+  }
+
+  await expect(timesFailed(page)).toBeVisible();
+}
+
+test('a second failure to load the times is announced again, and the button keeps the focus', async ({ page }) => {
+  await openSilpo(page);
+  await failTimes(page, 'двічі збій часу', false);
+  await page.evaluate(() => {
+    window.announced = 0;
+    new MutationObserver((changes) => {
+      window.announced += changes.flatMap((change) => [...change.addedNodes])
+        .filter((node) => node.matches?.('[role="alert"]') && node.textContent.includes('вільний час')).length;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await activate(retry(page));
+  await expect.poll(() => page.evaluate(() => window.announced)).toBe(1);
+  await expect(timesFailed(page)).toBeVisible();
+  await expect(retry(page)).toBeFocused();
+});
+
+for (const [name, current] of [['a new address', false], ['the cart', true]]) {
+  test(`a sign-in that expires while the times of ${name} are asked again leaves the focus on the heading`, async ({ page }) => {
+    await openSilpo(page);
+    await failTimes(page, 'без входу збій часу', current);
+    await activate(retry(page));
+    await expect(page.getByRole('heading', { name: 'Підключи свій акаунт Сільпо' })).toBeFocused();
+  });
+}
+
+test('a time picked for a store the cart has left changes nothing and shows the cart', async ({ page }) => {
+  await openSilpo(page);
+  await chooseDelivery(page);
+  await page.getByRole('button', { name: 'Змінити' }).click();
+  await expect(page.getByRole('button', { name: 'Підтвердити час' })).toBeVisible();
+
+  // Another tab moves the cart to pickup.
+  const other = await page.context().newPage();
+  await other.goto('/silpo');
+  await other.getByRole('button', { name: 'Змінити' }).click();
+  await addressField(other).fill('Київ, Тестова, 1');
+  await other.getByRole('button', { name: 'Знайти' }).click();
+  await other.getByRole('button', { name: 'Обрати', exact: true }).click();
+  await other.getByRole('button', { name: 'Самовивіз' }).click();
+  await other.getByRole('button', { name: 'Обрати магазин' }).first().click();
+  // The times of the store of the cart come first on the page, those of the new one after them.
+  await other.getByRole('button', { name: 'Підтвердити час' }).last().click();
+  await expect(other.getByTestId('silpo-delivery')).toContainText('Самовивіз');
+  await other.close();
+
+  await page.getByRole('button', { name: 'Підтвердити час' }).click();
+  await expect(message(page)).toContainText('Кошик у Сільпо змінився, тому час не змінено.');
+  await expect(page.getByTestId('silpo-delivery')).toContainText('Самовивіз');
+});

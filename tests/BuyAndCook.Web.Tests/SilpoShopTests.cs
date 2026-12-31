@@ -46,6 +46,27 @@ public class SilpoShopTests
     }
 
     [Fact]
+    public async Task Two_tabs_creating_at_once_make_one_cart()
+    {
+        var release = new TaskCompletionSource();
+        _mcp.BeforeCreate = release.Task;
+
+        var first = CreateCartAsync();
+        var second = CreateCartAsync();
+        // The first create is still under way; the second tab has had time to look for a cart.
+        await Task.Delay(200);
+        release.SetResult();
+
+        // Either of the two may be the first at the lock.
+        await ((Task)Task.WhenAll(first, second)).ContinueWith(_ => { });
+        var winner = first.IsFaulted ? second : first;
+        var cart = await winner;
+        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => winner == first ? second : first);
+        Assert.Equal(cart.Id, changed.Cart.Id);
+        Assert.Single(_mcp.Tools, tool => tool == "silpo_create_shopping_cart");
+    }
+
+    [Fact]
     public async Task Adding_keeps_what_is_already_in_the_cart()
     {
         var cart = await CreateCartAsync();
@@ -108,6 +129,43 @@ public class SilpoShopTests
         Assert.Equal(other, changed.Slot);
         Assert.Equal(cart.AddressText, changed.AddressText);
         Assert.Single(changed.Lines);
+    }
+
+    [Theory]
+    [InlineData("SelfPickup", "stub-branch")]
+    [InlineData("DeliveryHome", "other-branch")]
+    public async Task A_time_for_a_store_the_cart_has_left_is_not_written(string deliveryType, string branchId)
+    {
+        var cart = await CreateCartAsync();
+        var slot = (await _shop.GetSlotsAsync(User, cart.BranchId, cart.DeliveryType)).Last();
+        _mcp.Tools.Clear();
+
+        // What the person was looking at before the cart moved.
+        var seen = cart with { DeliveryType = deliveryType, BranchId = branchId };
+        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => _shop.SetSlotAsync(User, seen, slot));
+
+        Assert.Equal(cart.BranchId, changed.Cart.BranchId);
+        Assert.DoesNotContain("silpo_update_shopping_cart", _mcp.Tools);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"slots":null}""")]
+    [InlineData("""{"slots":"none"}""")]
+    public async Task A_reply_without_a_list_of_times_is_a_failure(string reply)
+    {
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(reply)));
+
+        await Assert.ThrowsAsync<SilpoToolException>(() => shop.GetSlotsAsync(User, "branch", "DeliveryHome"));
+    }
+
+    [Fact]
+    public async Task A_bare_list_of_times_is_read_too()
+    {
+        var reply = """[{"start":"2099-01-01T10:00:00Z","end":"2099-01-01T12:00:00Z","available":true}]""";
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(reply)));
+
+        Assert.Single(await shop.GetSlotsAsync(User, "branch", "DeliveryHome"));
     }
 
     [Fact]
@@ -316,13 +374,19 @@ public class SilpoShopTests
         private readonly StubSilpoMcp _stub = new();
         public List<string> Tools { get; } = new();
         public bool IgnoreWrites { get; set; }
+        public Task BeforeCreate { get; set; } = Task.CompletedTask;
 
-        public Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
+        public async Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
         {
             Tools.Add(tool);
-            return IgnoreWrites && tool.EndsWith("_cart_products")
+            if (tool == "silpo_create_shopping_cart")
+            {
+                await BeforeCreate;
+            }
+
+            return await ( IgnoreWrites && tool.EndsWith("_cart_products")
                 ? Task.FromResult(JsonSerializer.SerializeToElement(new { success = true }))
-                : _stub.CallAsync(userId, tool, arguments, cancellationToken);
+                : _stub.CallAsync(userId, tool, arguments, cancellationToken));
         }
     }
 }

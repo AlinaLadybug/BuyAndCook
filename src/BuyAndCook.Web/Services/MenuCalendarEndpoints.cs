@@ -48,7 +48,19 @@ public static class MenuCalendarEndpoints
                 return Results.BadRequest();
             }
 
-            if ((await menus.GetMenusAsync()).FirstOrDefault(found => found.Id == id) is not { } menu)
+            Menu? menu;
+            try
+            {
+                menu = (await menus.GetMenusAsync()).FirstOrDefault(found => found.Id == id);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Adding a menu to the calendar failed");
+                // A preview saves nothing: the page itself says that it cannot read.
+                return Results.LocalRedirect(form.ContainsKey("show") ? back : back + "&error=save");
+            }
+
+            if (menu == null)
             {
                 return Results.NotFound();
             }

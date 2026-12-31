@@ -41,6 +41,8 @@ public sealed class StubSilpoMcp : ISilpoMcp
     private readonly ConcurrentDictionary<string, bool> _kyivOnly = new();
     private readonly ConcurrentDictionary<(string User, string Tool), bool> _failOnce = new();
 
+    private readonly ConcurrentDictionary<string, Exception> _nextTimes = new(); // after the failed load of the times
+
     public async Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
     {
         // Like the real server, never answer in the same turn: the page renders its progress meanwhile.
@@ -96,6 +98,21 @@ public sealed class StubSilpoMcp : ISilpoMcp
                 if (typed.Contains("збій адрес"))
                 {
                     _failOnce[(userId, "silpo_get_my_delivery_addresses")] = true;
+                }
+
+                if (typed.Contains("збій часу"))
+                {
+                    _failOnce[(userId, "silpo_get_time_slots")] = true;
+                    // The press of the retry button fails too, or finds the sign-in expired.
+                    if (typed.Contains("двічі"))
+                    {
+                        _nextTimes[userId] = new HttpRequestException("Stub failure.");
+                    }
+
+                    if (typed.Contains("без входу"))
+                    {
+                        _nextTimes[userId] = new SilpoSignInRequiredException();
+                    }
                 }
 
                 if (typed.Contains("збій пошуку"))
@@ -157,6 +174,11 @@ public sealed class StubSilpoMcp : ISilpoMcp
 
                 return new JsonObject { ["success"] = true, ["branches"] = branches };
             case "silpo_get_time_slots":
+                if (_nextTimes.TryRemove(userId, out var next))
+                {
+                    throw next;
+                }
+
                 var start = DateTime.UtcNow.Date.AddDays(1).AddHours(9);
                 return new JsonObject
                 {
