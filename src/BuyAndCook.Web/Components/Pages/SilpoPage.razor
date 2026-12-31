@@ -257,6 +257,13 @@
                             {
                                 <p>Усе зі списку вже куплено.</p>
                             }
+                            @if (_rows.Any(row => row.Choice != null))
+                            {
+                                <label class="ui-tick">
+                                    <input type="checkbox" @bind="AllChosen" />
+                                    <span>Вибрати все</span>
+                                </label>
+                            }
                             <div>
                                 @foreach (var row in _rows)
                                 {
@@ -517,6 +524,13 @@
             </div>
         }
     </text>;
+
+    // Only the choice of rows: what is already in the cart is still added again only on request.
+    private bool AllChosen
+    {
+        get => _rows.All(row => row.Choice == null || row.Include);
+        set => _rows.ForEach(row => row.Include = value && row.Choice != null);
+    }
 
     // Two needs can resolve to the same product: it goes once. A product already in the cart is topped up
     // only by what the recipes still miss, unless the guest asks for more.
