@@ -63,7 +63,7 @@ function* messages(frame) {
 // The connection with faults on demand: the browser's messages lost or its replies kept back, the server's dropped.
 async function faulty(page) {
   // A held reply goes over the socket of the moment it is let go: the circuit outlives the connection.
-  const state = { deaf: false, holding: false, held: [], lose: null, seen: [], sockets: 0, server: null };
+  const state = { deaf: false, holding: false, held: [], lose: null, seen: [], sent: [], sockets: 0, server: null };
   await page.routeWebSocket(/_blazor/, (ws) => {
     state.sockets++;
     state.socket = ws;
@@ -72,6 +72,7 @@ async function faulty(page) {
     ws.onMessage((message) => {
       if (state.deaf) return;
       if (state.holding && message.includes('EndInvokeJSFromDotNet')) return state.held.push(() => state.server.send(message));
+      if (typeof message !== 'string') for (const part of messages(message)) state.sent.push(part.toString('latin1'));
       server.send(message);
     });
     server.onMessage((message) => {
@@ -590,12 +591,15 @@ async function heldSave(page, line, button = 'Зберегти рецепт') {
 
 const leave = (page) => page.evaluate(() => Blazor.navigateTo('/saved'));
 
-// Until the server answers the event that the action raises.
+// Until the server answers the input event that the action raises: its reply is the one with that call's id.
 async function roundTrip(line, action) {
-  const replies = () => line.seen.filter((part) => part.includes('JS.EndInvokeDotNet')).length;
-  const before = replies();
+  line.sent = [];
   await action();
-  await expect.poll(replies).toBeGreaterThan(before);
+  const call = () => line.sent.find((part) => part.includes('"eventName":"input"'))?.match(/BeginInvokeDotNetFromJS\x95.(\d+)/s)?.[1];
+  await expect.poll(call).toBeDefined();
+  // As MessagePack writes it: an array of three, then the id with its length, so that 1 is not taken for 12.
+  const reply = 'JS.EndInvokeDotNet\x93' + String.fromCharCode(0xa0 + call().length) + call();
+  await expect.poll(() => line.seen.some((part) => part.includes(reply))).toBe(true);
 }
 
 test('a save ended by a reconnect does not take the focus when its late reply comes', async ({ page }) => {
@@ -612,7 +616,9 @@ test('a save ended by a reconnect does not take the focus when its late reply co
 
   line.held.forEach((send) => send());
   // The server takes messages in order: an answer to a later one means that the late reply was dealt with.
-  await roundTrip(line, () => servings.dispatchEvent('change'));
+  // A key goes to whatever has the focus, where fill() would take it back. Twice: a focus asked for by the late
+  // reply follows the browser's word on the render, which may come after the first key.
+  for (const key of ['5', '6']) await roundTrip(line, () => page.keyboard.press(key));
 
   await expect(servings).toBeFocused();
   await expect(page.locator('#e-name')).toBeVisible();
