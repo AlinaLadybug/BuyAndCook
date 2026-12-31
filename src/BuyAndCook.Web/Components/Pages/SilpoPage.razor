@@ -134,7 +134,10 @@
                                 {
                                     <div class="ui-muted">У кошику вже є товарів: @_cart.Lines.Count. Вони залишаться.</div>
                                 }
-                                <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="StartEditingAsync">Змінити</button>
+                                <div class="ui-actions">
+                                    <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="StartEditingAsync">Змінити</button>
+                                    @CartLink()
+                                </div>
                             </div>
                         }
                         else
@@ -146,8 +149,13 @@
                                         <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
                                         <p class="ui-muted">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
                                     </div>
+                                    @CartLink()
                                     <SlotPicker Slots="_currentSlots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
                                     @Message(Spot.CurrentSlot)
+                                }
+                                else
+                                {
+                                    @CartLink()
                                 }
                                 <div>
                                     <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
@@ -557,6 +565,21 @@
                     <p class="ui-muted">@_busy</p>
                 }
             </div>
+        }
+    </text>;
+
+    // To the cart as it is, without adding anything. The result panel has its own button.
+    private RenderFragment CartLink() => @<text>
+        @if (_result == null && _cart is { Lines.Count: > 0 })
+        {
+            @if (_android)
+            {
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="@SilpoShop.AndroidIntentUrl(_cart.MobileUrl, _cart.CheckoutUrl)">Відкрити кошик у Сільпо</a>
+            }
+            else
+            {
+                <a class="ui-btn ui-btn-outline ui-btn-small" href="@(_cart.CheckoutUrl ?? "https://silpo.ua/basket")" target="_blank" rel="noopener">Відкрити кошик у Сільпо</a>
+            }
         }
     </text>;
 
