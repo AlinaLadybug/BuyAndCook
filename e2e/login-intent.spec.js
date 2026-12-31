@@ -1,10 +1,14 @@
 const { test, expect } = require('@playwright/test');
 const { register, signUp } = require('./account');
+const os = require('os');
+const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
 const { recipes } = require('../src/BuyAndCook.Mobile/wwwroot/data/recipes.json');
 
 const plov = recipes.find((recipe) => recipe.id === 'plov-pork');
 const other = recipes.find((recipe) => recipe.id !== plov.id);
 const recipeAddress = `/?recipe=${plov.id}`;
+const database = process.env.BUYANDCOOK_DB_PATH || path.join(os.tmpdir(), 'buyandcook-e2e', 'buyandcook-e2e.db');
 
 const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
 const panelOf = (page) => page.getByRole('dialog', { name: plov.name });
@@ -195,4 +199,109 @@ test('the other dishes of the plan are kept when the action completes', async ({
   await logIn(page, account.email, account.password);
   await expectReturned(page);
   await expectPlan(page, plov.name, other.name);
+});
+
+const addFailed = 'Не вдалося додати рецепт у план. Спробуй ще раз.';
+const saveFailed = 'Не вдалося зберегти рецепт. Спробуй ще раз.';
+
+// The message comes after the address changes: a check that there is none must not run before it.
+const lateMessage = (page) => page.waitForTimeout(500);
+
+// The server refuses an id that is not in the catalogue, as it would a write that fails.
+async function spoil(page, name) {
+  await page.locator(`input[name="${name}"]`).evaluateAll((inputs) => inputs.forEach((input) => { input.value = 'no-such-recipe'; }));
+}
+
+async function expectMessage(page, text) {
+  await expect(page).toHaveURL((url) => url.pathname + url.search === recipeAddress);
+  await expect(panelOf(page).getByRole('alert')).toHaveText(text);
+  await expect(panelOf(page).getByRole('alert')).toBeInViewport({ ratio: 1 });
+}
+
+test('a dish that was not added is said so until a retry succeeds', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openHome(page);
+  await pressAdd(page);
+  await spoil(page, 'add');
+  await signUp(page);
+  await expectMessage(page, addFailed);
+
+  for (const [width, height] of [[360, 640], [1440, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect(panelOf(page).getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await test.info().attach(`failed-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+  }
+
+  await panelOf(page).getByRole('button', { name: 'Додати в план' }).click();
+  await expect(panelOf(page).getByRole('button', { name: 'Прибрати з плану' })).toBeVisible();
+  await expect(page.getByText(addFailed)).toHaveCount(0);
+
+  await page.reload();
+  await ready(page);
+  await expect(panelOf(page)).toBeVisible();
+  await lateMessage(page);
+  await expect(page.getByText(addFailed)).toHaveCount(0);
+
+  // The dish is in the plan: an old address says nothing.
+  await page.goto(`${recipeAddress}&failed=add`);
+  await expectReturned(page);
+  await expect(page).toHaveURL((url) => url.pathname + url.search === recipeAddress);
+  await lateMessage(page);
+  await expect(page.getByText(addFailed)).toHaveCount(0);
+});
+
+test('a dish that was not added is said so when the plan cannot be read either', async ({ page }) => {
+  await openHome(page);
+  await pressAdd(page);
+  const db = new DatabaseSync(database, { timeout: 5000 });
+  db.exec('ALTER TABLE PlanItems RENAME TO PlanItemsAway');
+  try {
+    await signUp(page);
+    await expectMessage(page, addFailed);
+  } finally {
+    db.exec('ALTER TABLE PlanItemsAway RENAME TO PlanItems');
+    db.close();
+  }
+});
+
+test('a recipe that was not saved is said so about that recipe only', async ({ page }) => {
+  await openHome(page);
+  await page.getByRole('button', { name: `Зберегти: ${plov.name}`, exact: true }).click();
+  await expect(page).toHaveURL(/\/login\?/);
+  await spoil(page, 'save');
+  await signUp(page);
+  await expectMessage(page, saveFailed);
+
+  await panelOf(page).getByRole('button', { name: 'Закрити' }).click();
+  await expect(panelOf(page)).toBeHidden();
+  await page.getByRole('button', { name: other.name, exact: true }).click();
+  await expect(page.getByRole('dialog', { name: other.name })).toBeVisible();
+  await expect(page.getByText(saveFailed)).toHaveCount(0);
+});
+
+test('the failure parameter leaves the address of a guest and of a page without a recipe', async ({ page }) => {
+  await page.goto(`${recipeAddress}&failed=add`);
+  await ready(page);
+  await expect(panelOf(page)).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname + url.search === recipeAddress);
+  await lateMessage(page);
+  await expect(page.getByText(addFailed)).toHaveCount(0);
+
+  await page.goto('/?failed=save');
+  await ready(page);
+  await expect(page).toHaveURL((url) => url.pathname + url.search === '/');
+  await lateMessage(page);
+  await expect(page.getByText(saveFailed)).toHaveCount(0);
+
+  await register(page);
+  await page.goto('/?failed=other');
+  await ready(page);
+  await expect(page).toHaveURL((url) => url.pathname + url.search === '/');
+  await lateMessage(page);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  await page.goto('/?failed=save');
+  await ready(page);
+  await expect(page.getByRole('alert')).toHaveText(saveFailed);
+  await expect(page).toHaveURL((url) => url.pathname + url.search === '/');
 });
