@@ -4,7 +4,7 @@ import { sourceName, type Client } from '../api';
 import { duration, known, mostServings, resetTarget, scale, stepsNote } from '../servings';
 import { amount, errorText, plural } from '../text';
 import { color, font } from '../theme';
-import { Button, Loading, Note, Picture, Title, useLoad } from '../ui';
+import { Button, Failure, Loading, Note, Picture, Title, useLoad } from '../ui';
 
 type Props = {
   client: Client;
@@ -110,7 +110,7 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
               onPress={toggle}
             />
           )}
-          {failure ? <Note tone="beet">{failure}</Note> : null}
+          {failure ? <Failure>{failure}</Failure> : null}
           <Text style={styles.section}>Інгредієнти</Text>
           {written && data.ingredients.length ? (
             <>
@@ -174,8 +174,17 @@ export function RecipeScreen({ client, id, inPlan, planError, reloadPlan, onTogg
                 Видалити «{data.name}»? Рецепт зникне також із плану, календаря та збережених. Повернути його не вийде.
               </Text>
               <Button label="Так, видалити" busy={deleting} onPress={remove} />
-              <Button label="Скасувати" tone="plain" disabled={deleting} onPress={() => setConfirming(false)} />
-              {deleteError ? <Note tone="beet">{deleteError}</Note> : null}
+              <Button
+                label="Скасувати"
+                tone="plain"
+                disabled={deleting}
+                onPress={() => {
+                  setConfirming(false);
+                  // Kept, it would be announced again when the panel reopens.
+                  setDeleteError('');
+                }}
+              />
+              {deleteError ? <Failure>{deleteError}</Failure> : null}
             </View>
           ) : (
             <Button label="Видалити рецепт" tone="plain" onPress={() => setConfirming(true)} />
