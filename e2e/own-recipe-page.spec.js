@@ -133,6 +133,8 @@ for (const width of [360, 1440]) {
       await question.getByRole('button', { name: 'Залишити' }).click();
       await expect(question).toHaveCount(0);
       await expect(panel).toBeVisible();
+      // Past the time in which a repeat of that press is dropped.
+      await page.waitForTimeout(600);
       await panel.getByRole('button', { name: 'Видалити рецепт' }).click();
       await question.getByRole('button', { name: 'Видалити', exact: true }).click();
       await expect(panel).toBeHidden();

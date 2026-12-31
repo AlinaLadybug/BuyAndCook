@@ -16,8 +16,8 @@ export function open(dialog) {
         // A phone's double tap: the question scrolls under the finger, and WebKit counts each tap as the first.
         dialog.addEventListener('click', event => {
             if (event.detail > 0 && event.target.closest('[data-ask-delete]')) dropRepeat(event, '[data-ask-delete]');
-            // The panel closes with the recipe: a second press must not reach what was behind it.
-            if (event.detail > 0 && event.target.closest('[data-delete]')) dropRepeat(event);
+            // After either answer the content moves, or the panel closes: a second press must not reach what comes there.
+            if (event.detail > 0 && event.target.closest('.ui-ask button')) dropRepeat(event);
         });
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {

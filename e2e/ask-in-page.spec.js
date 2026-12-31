@@ -159,6 +159,8 @@ test('the answer about deleting works after the connection was dropped', async (
   await expect(question(page)).toHaveCount(0);
   expect(count(name)).toBe(1);
 
+  // Past the time in which a repeat of that press is dropped.
+  await page.waitForTimeout(600);
   await activate(remove(page));
   await expect(question(page)).toBeVisible();
   await drop();
@@ -296,6 +298,8 @@ test('the delete question: focus, double presses, Escape', async ({ page }) => {
   await expect(question(page)).toHaveCount(0);
   await expect(remove(page)).toBeFocused();
   await expect(remove(page)).not.toHaveAttribute('aria-disabled');
+  // Past the time in which a repeat of that press is dropped.
+  await page.waitForTimeout(600);
 
   await activate(remove(page));
   await expect(question(page)).toBeFocused();
@@ -404,6 +408,7 @@ test('an answer given before the question is acknowledged leaves the page workin
   holding = false;
   held.splice(0).forEach((send) => send());
 
+  // Longer too than the time in which a repeat of that press is dropped.
   await page.waitForTimeout(1000);
   await expect(page.locator('#blazor-error-ui')).toBeHidden();
   await activate(remove(page));
@@ -413,27 +418,71 @@ test('an answer given before the question is acknowledged leaves the page workin
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 360, height: 640 }, hasTouch: true });
 
-  test('a double tap on delete does not answer the question', async ({ page }) => {
+  // A long recipe scrolled to its end. The page's clock stands still when asked, so that the two taps of a double
+  // tap are close in time on a machine of any speed.
+  async function longRecipe(page) {
+    await page.clock.install();
     await start(page);
     const name = `Тап ${Date.now()}`;
     await ownRecipe(page, name, Array.from({ length: 30 }, (_, i) => `Продукт ${i} - 1 кг`).join('\n'));
     await page.locator('.ui-recipe-panel .ui-panel-scroll').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    return name;
+  }
+  const freeze = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+  const under = (page, point) => page.evaluate(([x, y]) => document.elementFromPoint(x, y).textContent.trim(), point);
+
+  test('a double tap on delete does not answer the question', async ({ page }) => {
+    const name = await longRecipe(page);
     const box = await remove(page).boundingBox();
     const point = [box.x + 60, box.y + box.height / 2];
 
+    await freeze(page);
     await page.touchscreen.tap(...point);
     await expect(question(page)).toBeFocused();
     // The premise: the yes is now under the finger.
-    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).textContent.trim(), point)).toBe('Видалити');
+    expect(await under(page, point)).toBe('Видалити');
     await page.touchscreen.tap(...point);
     await page.waitForTimeout(1000);
     expect(count(name)).toBe(1);
     await expect(question(page)).toBeVisible();
 
     // A tap of its own answers.
+    await page.clock.runFor(600);
     await page.touchscreen.tap(...point);
     await expect.poll(() => count(name)).toBe(0);
   });
+
+  test('a double tap on keeping the recipe does not ask again', async ({ page }) => {
+    await longRecipe(page);
+    await remove(page).tap();
+    await expect(question(page)).toBeFocused();
+    // Where both buttons pass: «Залишити» now, «Видалити рецепт» once the question is gone.
+    const keep = await answer(page, 'Залишити').boundingBox();
+    const point = [keep.x + 20, keep.y + keep.height / 2];
+
+    await freeze(page);
+    await page.touchscreen.tap(...point);
+    await expect(question(page)).toHaveCount(0);
+    expect(await under(page, point)).toBe('Видалити рецепт');
+    await page.touchscreen.tap(...point);
+    await page.waitForTimeout(1000);
+    await expect(question(page)).toHaveCount(0);
+  });
+});
+
+test('leaving does not wait for the browser to say that the draft is cleared', async ({ page }) => {
+  const line = await faulty(page);
+  await start(page);
+  await typedForm(page);
+  await activate(recipesLink(page));
+  await expect(question(page)).toBeFocused();
+
+  line.holding = true;
+  await activate(answer(page, 'Покинути'));
+  await at(page, '/');
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith('own-recipe:')))).toEqual([]);
+  line.holding = false;
+  line.held.forEach((send) => send());
 });
 
 test('an answer works when the reply to the showing of the question was lost', async ({ page }) => {

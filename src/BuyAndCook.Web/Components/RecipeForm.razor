@@ -980,7 +980,8 @@
         if (leave && !context.CancellationToken.IsCancellationRequested)
         {
             _dirty = false;
-            await ForgetAsync();
+            // Sent at once, not awaited: the approved navigation does not wait for the browser's reply.
+            _ = ForgetAsync();
         }
         else
         {
@@ -995,7 +996,8 @@
     {
         try
         {
-            await _module!.InvokeVoidAsync("ask", _leaveDialog);
+            // No time limit: a lost reply must not answer while the person thinks. IsBusy settles a lost call.
+            await _module!.InvokeVoidAsync("ask", Timeout.InfiniteTimeSpan, [_leaveDialog]);
         }
         catch (Exception ex)
         {
