@@ -5,6 +5,9 @@ test.skip(process.env.SILPO_API_STUB !== 'true', 'The cart flow writes to a real
 
 const appUrl = 'intent://checkout#Intent;scheme=silpo;package=ua.silpo.android;S.browser_fallback_url=https%3A%2F%2Fsilpo.ua%2Fcheckout;end';
 
+const cartLink = page => page.getByRole('link', { name: 'Відкрити кошик у Сільпо' });
+const delivery = page => page.getByTestId('silpo-delivery');
+
 async function fillCart(page) {
   page.setDefaultTimeout(10000);
   await register(page);
@@ -17,9 +20,14 @@ async function fillCart(page) {
   await page.getByRole('button', { name: 'Обрати', exact: true }).click();
   await page.getByRole('button', { name: 'Доставка додому' }).click();
   await page.getByRole('button', { name: 'Підтвердити час' }).click();
+  // An empty cart has nothing to open.
+  await expect(delivery(page)).toBeVisible();
+  await expect(cartLink(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Додати в кошик' }).click();
   const result = page.getByTestId('silpo-result');
   await expect(result).toContainText('Готово');
+  // The result panel has the only button of that name.
+  await expect(cartLink(page)).toHaveCount(1);
   return result;
 }
 
@@ -48,6 +56,12 @@ for (const [device, options] of Object.entries(agents)) {
       await expect(site).toHaveAttribute('target', '_blank');
       await expect(site).toHaveAttribute('rel', 'noopener');
       await expect(result).toContainText('увійди там у той самий акаунт');
+
+      await page.reload();
+      const direct = cartLink(delivery(page));
+      await expect(direct).toHaveAttribute('href', appUrl);
+      await expect(direct).not.toHaveAttribute('target');
+      await expect(cartLink(page)).toHaveCount(1);
     });
   });
 }
@@ -62,5 +76,18 @@ test.describe('a Linux desktop', () => {
     await expect(link).toHaveAttribute('href', 'https://silpo.ua/checkout');
     await expect(link).toHaveAttribute('target', '_blank');
     await expect(result).toContainText('замовлення на сайті Сільпо.');
+
+    await page.reload();
+    const direct = cartLink(delivery(page));
+    await expect(direct).toHaveAttribute('href', 'https://silpo.ua/checkout');
+    await expect(direct).toHaveAttribute('target', '_blank');
+    await expect(direct).toHaveAttribute('rel', 'noopener');
+    await expect(cartLink(page)).toHaveCount(1);
+
+    // While the delivery is edited the link stays, once, above the times.
+    await page.getByRole('button', { name: 'Змінити' }).click();
+    await expect(page.getByRole('heading', { name: 'Інший час' })).toBeVisible();
+    await expect(delivery(page)).toHaveCount(0);
+    await expect(cartLink(page)).toHaveCount(1);
   });
 });
