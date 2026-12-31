@@ -141,7 +141,7 @@
                     <p class="ui-error" role="alert">Не вдалося завантажити твої рецепти. Онови сторінку.</p>
                 }
                 <div class="ui-filters">
-                    <div class="ui-tabs" role="group" aria-label="Категорії">
+                    <div class="ui-tabs" role="group" aria-label="Категорії" @ref="_tabs">
                         @foreach (var category in _categories)
                         {
                             <button type="button" class="ui-tab" aria-pressed="@(category == _category ? "true" : "false")"
@@ -332,6 +332,8 @@
     private ElementReference _anyTime;
     private int _shown = PageSize;
     private bool _heroWasShown = true;
+    private ElementReference _tabs;
+    private Category? _tabInView; // the category whose tab was last brought into view
     private int _opening; // counts the recipes opened in the panel
     private readonly HashSet<string> _selectedIds = new();
     private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
@@ -751,6 +753,36 @@
         {
             _heroWasShown = ShowHero;
             await _module.InvokeVoidAsync("keepInView", _finder);
+        }
+
+        // Apart from the chain above: the same render may call for one of those too.
+        await ShowTabAsync();
+    }
+
+    // On a narrow screen the row of tabs scrolls: only a new category moves it, so a scroll by hand stays.
+    private async Task ShowTabAsync()
+    {
+        if (_left || _module == null || _recipes == null || _tabs.Id == null || _category == _tabInView)
+        {
+            return;
+        }
+
+        _tabInView = _category;
+        try
+        {
+            await _module.InvokeVoidAsync("showTab", _tabs);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The page was left meanwhile: the module is gone.
+        }
+        catch (JSException) when (_left)
+        {
+            // Left meanwhile: the tabs are gone.
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or JSDisconnectedException)
+        {
+            // Fonts that take too long, or a lost connection: the row stays where it is.
         }
     }
 

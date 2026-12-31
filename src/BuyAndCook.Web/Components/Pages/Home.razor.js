@@ -145,6 +145,24 @@ export function keepInView(element) {
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView({ block: 'start' });
 }
 
+// The pressed category may be outside a narrow row. Only the row moves: not the page, not the focus.
+export async function showTab(row) {
+    // A font that arrives late changes the widths.
+    const before = row?.scrollLeft;
+    await document.fonts.ready;
+    // Scrolled by hand meanwhile: it stays there.
+    if (row?.scrollLeft !== before) return;
+    const tab = row?.querySelector('[aria-pressed="true"]');
+    if (!tab) return;
+
+    const box = row.getBoundingClientRect();
+    const { left, right } = tab.getBoundingClientRect();
+    // The room the row keeps at its ends stays beside the tab.
+    const edge = parseFloat(getComputedStyle(row).paddingLeft);
+    if (left < box.left) row.scrollLeft += left - box.left - edge;
+    else if (right > box.right) row.scrollLeft += right - box.right + edge;
+}
+
 // From the top, so that the button under the heading and the results are on a small screen too.
 export function showFromTop(heading) {
     heading?.focus({ preventScroll: true });
