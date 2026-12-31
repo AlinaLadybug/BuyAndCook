@@ -63,13 +63,17 @@ const save = (page) => page.getByRole('button', { name: 'Зберегти рец
 
 // The connection to the server: its messages can be held, the browser's can be lost, and it can be dropped.
 async function connection(page) {
-  const state = { held: null, deaf: false, socket: null };
+  const state = { held: null, queued: null, deaf: false, socket: null, server: null };
   await page.routeWebSocket(/_blazor/, (ws) => {
     state.socket = ws;
     state.held = null;
+    state.queued = null;
     state.deaf = false;
-    const server = ws.connectToServer();
-    ws.onMessage((message) => { if (!state.deaf) server.send(message); });
+    const server = (state.server = ws.connectToServer());
+    ws.onMessage((message) => {
+      if (state.queued) state.queued.push(message);
+      else if (!state.deaf) server.send(message);
+    });
     server.onMessage((message) => (state.held ? state.held.push(message) : ws.send(message)));
   });
   return {
@@ -81,7 +85,37 @@ async function connection(page) {
     },
     lose: () => (state.deaf = true),
     drop: () => state.socket.close(),
+    // What the browser says waits here; pass() lets the matching messages through, in their order.
+    queue: () => (state.queued = []),
+    pass: (text) => {
+      const passed = state.queued.filter((message) => message.includes(text));
+      state.queued = state.queued.filter((message) => !passed.includes(message));
+      passed.forEach((message) => state.server.send(message));
+      return passed.length;
+    },
+    flow: () => {
+      state.queued.forEach((message) => state.server.send(message));
+      state.queued = null;
+    },
   };
+}
+
+// The browser's answer to one storing of the draft can be kept back: set stallDraft, then call storeDraft().
+async function stallableDraft(page) {
+  const patched = [];
+  await page.route(/\/Components\/RecipeForm[^/]*\.js/, async (route) => {
+    const response = await route.fetch();
+    const original = await response.text();
+    const body = original.replace('export function saveDraft(key, json) {', `export function saveDraft(key, json) {
+      if (window.stallDraft) {
+        window.stallDraft = false;
+        sessionStorage.setItem(key, json);
+        return new Promise((done) => { window.storeDraft = done; });
+      }`);
+    if (body !== original) patched.push(route.request().url());
+    await route.fulfill({ response, body });
+  });
+  return patched;
 }
 
 // The stored draft is renewed, so the answer is asked for a form that the server knows.
@@ -217,6 +251,36 @@ test('a replacement lost with the connection opens the fields and asks again', a
   await activate(replace(page));
   await expect(name(page)).toHaveValue(imported);
   await expect(name(page)).toBeEnabled();
+});
+
+test('a replacement interrupted by a lost connection does not open the fields of a later save', async ({ page }) => {
+  const server = await connection(page);
+  const patched = await stallableDraft(page);
+  await open(page);
+  expect(patched).not.toEqual([]);
+  await name(page).fill('Моя назва');
+  await typed(page, 'Моя назва');
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+
+  // The page is in the form, and the server waits for the browser to store it when the connection goes.
+  await page.evaluate(() => { window.stallDraft = true; });
+  await activate(replace(page));
+  await expect.poll(() => page.evaluate(() => typeof window.storeDraft)).toBe('function');
+  await server.drop();
+  await expect(name(page)).toBeEnabled();
+  await expect(name(page)).toHaveValue(imported);
+
+  // Saved before the server has heard of the press; the old answer arrives first.
+  server.queue();
+  await save(page).click();
+  await expect(name(page)).toBeDisabled();
+  await page.evaluate(() => window.storeDraft());
+  await expect.poll(() => server.pass('EndInvokeJSFromDotNet')).toBeGreaterThan(0);
+  await page.waitForTimeout(500); // nothing is to happen: there is no event to wait for
+  await expect(name(page)).toBeDisabled();
+  server.flow();
+  await expect(page.getByRole('dialog', { name: imported })).toBeVisible();
 });
 
 test('every failure says why next to the button and leaves the form', async ({ page }) => {

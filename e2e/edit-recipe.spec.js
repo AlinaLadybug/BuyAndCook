@@ -190,6 +190,58 @@ test('a change made meanwhile: the fresh version drops the typed text', async ({
   expect(stored(id).Servings).toBe(2);
 });
 
+test('a fresh version interrupted by a lost connection does not open the fields of a later save', async ({ page }) => {
+  const state = { queued: null, socket: null, server: null };
+  const patched = [];
+  const { id, name, other } = await conflict(page, async (tab) => {
+    await tab.routeWebSocket(/_blazor/, (ws) => {
+      state.socket = ws;
+      state.queued = null;
+      const server = (state.server = ws.connectToServer());
+      ws.onMessage((message) => (state.queued ? state.queued.push(message) : server.send(message)));
+      server.onMessage((message) => ws.send(message));
+    });
+    // The browser's answer to one clearing of the draft can be kept back.
+    await tab.route(/\/Components\/RecipeForm[^/]*\.js/, async (route) => {
+      const response = await route.fetch();
+      const original = await response.text();
+      const body = original.replace('export function clearDraft(key) {', `export function clearDraft(key) {
+        if (window.stallDraft) {
+          window.stallDraft = false;
+          sessionStorage.removeItem(key);
+          return new Promise((done) => { window.clearedDraft = done; });
+        }`);
+      if (body !== original) patched.push(route.request().url());
+      await route.fulfill({ response, body });
+    });
+  });
+  expect(patched).not.toEqual([]);
+
+  // The fresh version is in the form, and the server waits for the browser when the connection goes.
+  await other.evaluate(() => { window.stallDraft = true; });
+  await activate(fresh(other));
+  await expect.poll(() => other.evaluate(() => typeof window.clearedDraft)).toBe('function');
+  await state.socket.close();
+  await expect(nameField(other)).toBeEnabled();
+  await expect(nameField(other)).toHaveValue(`${name} з першої`);
+
+  // Saved before the server has heard of the press; the old answer arrives first.
+  state.queued = [];
+  await save(other).click();
+  await expect(nameField(other)).toBeDisabled();
+  await other.evaluate(() => window.clearedDraft());
+  await expect.poll(() => state.queued.some((message) => message.includes('EndInvokeJSFromDotNet'))).toBe(true);
+  const answers = state.queued.filter((message) => message.includes('EndInvokeJSFromDotNet'));
+  state.queued = state.queued.filter((message) => !answers.includes(message));
+  answers.forEach((message) => state.server.send(message));
+  await other.waitForTimeout(500); // nothing is to happen: there is no event to wait for
+  await expect(nameField(other)).toBeDisabled();
+  state.queued.forEach((message) => state.server.send(message));
+  state.queued = null;
+  await expect(other.getByRole('dialog', { name: `${name} з першої` })).toBeVisible();
+  expect(stored(id).Name).toBe(`${name} з першої`);
+});
+
 test('a change made meanwhile: saving over it takes one press of its own', async ({ page }) => {
   const { id, name, other } = await conflict(page);
   await over(other).dblclick();
