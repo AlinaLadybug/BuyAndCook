@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const os = require('os');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
-const { register } = require('./account');
+const { register, pastRepeat } = require('./account');
 
 // The server's own database, as playwright.config.js names it.
 const database = process.env.BUYANDCOOK_DB_PATH || path.join(os.tmpdir(), 'buyandcook-e2e', 'buyandcook-e2e.db');
@@ -127,13 +127,17 @@ for (const width of [360, 1440]) {
       await mine.getByRole('link', { name }).click();
       await expect(panel).toBeVisible();
 
-      let question = '';
-      page.once('dialog', (dialog) => { question = dialog.message(); dialog.dismiss(); });
+      const question = panel.getByRole('alertdialog');
       await panel.getByRole('button', { name: 'Видалити рецепт' }).click();
-      await expect.poll(() => question).toContain('із плану, календаря та збережених');
+      await expect(question).toContainText('із плану, календаря та збережених');
+      await pastRepeat(page);
+      await question.getByRole('button', { name: 'Залишити' }).click();
+      await expect(question).toHaveCount(0);
       await expect(panel).toBeVisible();
-      page.once('dialog', (dialog) => dialog.accept());
+      await pastRepeat(page);
       await panel.getByRole('button', { name: 'Видалити рецепт' }).click();
+      await pastRepeat(page);
+      await question.getByRole('button', { name: 'Видалити', exact: true }).click();
       await expect(panel).toBeHidden();
       await expect(page.getByRole('status').filter({ hasText: 'Рецепт видалено' })).toBeVisible();
       await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
@@ -205,29 +209,30 @@ test('leaving asks only when something is typed, and a reload keeps the text', a
   page.setDefaultTimeout(10000);
   await register(page);
   await openForm(page);
-  const asked = [];
-  let answer = false;
+  const native = [];
   page.on('dialog', (dialog) => {
-    asked.push(dialog.type());
-    return answer ? dialog.accept() : dialog.dismiss();
+    native.push(dialog.type());
+    return dialog.accept();
   });
+  const question = page.getByRole('alertdialog');
   const recipes = page.getByRole('link', { name: 'Рецепти', exact: true }).filter({ visible: true });
 
   await recipes.click();
   await expect(page).toHaveURL((url) => url.pathname === '/');
-  expect(asked).toEqual([]);
+  expect(native).toEqual([]);
 
   await openForm(page);
   await nameField(page).fill('Чернетка');
   await field(page, 'Крок 1').fill('Довгий крок. '.repeat(100));
   await field(page, 'Порції').click();
   await recipes.click();
-  await expect.poll(() => asked).toEqual(['confirm']);
+  await question.getByRole('button', { name: 'Залишитися' }).click();
+  await expect(question).toHaveCount(0);
+  expect(native).toEqual([]);
   await expect(page).toHaveURL(/recipes\/new/);
   await expect(nameField(page)).toHaveValue('Чернетка');
 
   // Reload: the browser is told to ask (Playwright's Firefox shows no such dialog), and the text comes back.
-  answer = true;
   expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
   await page.reload();
   await expect(nameField(page)).toBeEnabled();
@@ -237,6 +242,7 @@ test('leaving asks only when something is typed, and a reload keeps the text', a
 
   // Leaving for good forgets it.
   await recipes.click();
+  await question.getByRole('button', { name: 'Покинути' }).click();
   await expect(page).toHaveURL((url) => url.pathname === '/');
   await openForm(page);
   await expect(nameField(page)).toHaveValue('');
@@ -537,10 +543,10 @@ test('a saved or left recipe leaves no draft, even when typed just before', asyn
   expect(await draft(page)).toBeNull();
 
   await openForm(page);
-  page.once('dialog', (dialog) => dialog.accept());
   await nameField(page).pressSequentially('Йду');
   // Like the browser's "back": the field keeps the focus, so its store still waits for its turn.
   await page.evaluate(() => Blazor.navigateTo('/'));
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Покинути' }).click();
   await expect(page).toHaveURL((url) => url.pathname === '/');
   await page.waitForTimeout(500);
   expect(await draft(page)).toBeNull();
@@ -566,15 +572,17 @@ test('a failed delete of a long recipe says so next to the button, once', async 
   const panel = page.getByRole('dialog', { name: 'Дуже довгий рецепт' });
   const remove = panel.getByRole('button', { name: 'Видалити рецепт' });
   await remove.scrollIntoViewIfNeeded();
-  page.once('dialog', (dialog) => dialog.accept());
 
   run('ALTER TABLE OwnRecipes RENAME TO OwnRecipesAway');
   try {
     await remove.click();
+    await pastRepeat(page);
+    await panel.getByRole('alertdialog').getByRole('button', { name: 'Видалити', exact: true }).click();
     const error = page.getByRole('alert');
     await expect(error).toHaveText('Не вдалося видалити рецепт. Спробуй ще раз.');
     await expect(error).toHaveCount(1);
     await expect(error).toBeInViewport({ ratio: 1 });
+    await expect(remove).toBeFocused();
   } finally {
     run('ALTER TABLE OwnRecipesAway RENAME TO OwnRecipes');
   }

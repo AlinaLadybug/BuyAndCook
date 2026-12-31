@@ -179,7 +179,9 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-form p { margin: 0; }
 .ui-form .ui-input { width: 100%; }
 .ui-ask { display: flex; flex-wrap: wrap; gap: 8px; align-self: stretch; }
-.ui-ask p { flex-basis: 100%; margin: 0; }
+.ui-ask p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+/* Scrolled to by the focus: not flush with the edge of the panel. */
+.ui-panel-body > .ui-ask { scroll-margin-block: 16px; }
 .ui .ui-form :is(input, select, textarea).ui-input { font: inherit; font-size: 16px; color: var(--ink); }
 .ui .ui-form textarea.ui-input { padding: 12px 16px; line-height: 1.4; resize: vertical; }
 .ui .ui-form .ui-input[aria-invalid] { border-color: var(--error); }
@@ -239,6 +241,7 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-panel-foot .ui-error { margin-bottom: 12px; }
 .ui .ui-panel-foot p { margin: 0 0 8px; }
 .ui .ui-panel-foot .ui-btn:is(:disabled, [aria-disabled="true"]) { opacity: .5; }
+.ui .ui-panel-body .ui-actions > .ui-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* Not disabled while saving: that would drop the keyboard focus. */
 .ui .ui-label input[aria-disabled="true"] { opacity: .5; }
 
@@ -268,7 +271,9 @@ html:has(.ui-has-plan) { scroll-padding-bottom: 96px; }
 /* Panels: right side on a desktop, bottom sheet on a phone */
 .ui dialog.ui-panel { position: fixed; inset: 0 0 0 auto; width: 560px; max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; border-radius: 24px 0 0 24px; background: var(--cream); color: var(--ink); overflow: hidden; box-shadow: var(--shadow); }
 .ui dialog.ui-panel[open] { display: flex; flex-direction: column; animation: ui-from-right 220ms ease-out; }
-.ui-panel::backdrop { background: rgba(14, 21, 14, .5); }
+.ui-panel::backdrop, .ui-modal::backdrop { background: rgba(14, 21, 14, .5); }
+/* A short question in the middle of the screen, not a side sheet. */
+.ui dialog.ui-modal { width: min(440px, calc(100% - 32px)); padding: 24px; border: 0; border-radius: 24px; background: var(--cream); color: var(--ink); box-shadow: var(--shadow); }
 .ui-panel-box { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .ui-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; }
 .ui-close { position: absolute; z-index: 2; top: 16px; right: 16px; margin: 0; }

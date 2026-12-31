@@ -23,4 +23,8 @@ const activate = (button) => isWebKit(button.page()) ? button.press('Enter') : b
 // Safari's Tab passes links and buttons by; Option+Tab visits them.
 const tabKey = (page) => isWebKit(page) ? 'Alt+Tab' : 'Tab';
 
-module.exports = { register, signUp, activate, tabKey };
+// After a press of the delete question, or of the button that asks it, Home.razor.js drops a click near the same
+// point for 500 ms. Where the layout puts the next button there is the machine's own affair, so a test waits.
+const pastRepeat = (page) => page.waitForTimeout(600);
+
+module.exports = { register, signUp, activate, tabKey, pastRepeat };

@@ -28,6 +28,17 @@ export function focus(id) {
     document.getElementById(id)?.focus();
 }
 
+// Focus on the question, not on a button: Enter alone answers nothing. Closing gives the focus back.
+export function ask(dialog) {
+    if (dialog.open) return;
+    dialog.showModal();
+    dialog.focus();
+}
+
+export function close(dialog) {
+    dialog.close();
+}
+
 // A field's text goes to the server twice in one message: a paste too big for it is refused here,
 // before it is in the field. Nothing is cut. The message is measured as sent, as JSON in UTF-8, where a
 // control character takes six bytes; the server takes 128 KB (Program.cs).
@@ -70,8 +81,10 @@ export function followServer(form, component) {
             return;
         }
         const presses = form.presses;
+        // The question about leaving stands beside the form.
+        const asking = form.parentElement.querySelector('dialog.ui-modal').open;
         // A press made while the answer was on its way locks for itself.
-        if (!await component.invokeMethodAsync('IsBusy') && presses === form.presses) unlock(form);
+        if (!await component.invokeMethodAsync('IsBusy', asking) && presses === form.presses) unlock(form);
     };
     if (!modal) return;
     // One form at a time: the listener of an earlier one goes now, not at the next reconnect.
