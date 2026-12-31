@@ -24,6 +24,48 @@ async function open(page, url) {
   await ready(page);
 }
 
+test.describe('the pressed category at 320', () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+
+  const tabs = (page) => page.getByRole('group', { name: 'Категорії' });
+  const tab = (page, name) => tabs(page).getByRole('button', { name, exact: true });
+  const scrolled = (page) => tabs(page).evaluate((row) => row.scrollLeft);
+
+  async function expectInRow(page, name) {
+    await expect(tab(page, name)).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => tab(page, name).evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const row = button.parentElement.getBoundingClientRect();
+      return box.left >= row.left && box.right <= row.right;
+    })).toBe(true);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  }
+
+  test('is brought into view after a reload and Back; a scroll by hand stays', async ({ page }) => {
+    // Visible as it is: nothing moves.
+    await open(page, '/?category=soups');
+    await expectInRow(page, 'Супи');
+    expect(await scrolled(page)).toBe(0);
+
+    await open(page, '/?category=vegetables');
+    await page.reload();
+    await ready(page);
+    await expectInRow(page, 'Овочі');
+    // Where a load leaves it: on the page heading.
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+
+    await page.locator('.ui-tabbar').getByRole('link', { name: 'Рецепти' }).click();
+    await expectInRow(page, 'Усі');
+    await page.goBack();
+    await expectInRow(page, 'Овочі');
+
+    await tabs(page).evaluate((row) => { row.scrollLeft = 0; });
+    await search(page).pressSequentially('са');
+    await expect.poll(parameter(page, 'q')).toBe('са');
+    expect(await scrolled(page)).toBe(0);
+  });
+});
+
 for (const width of [360, 1440]) {
   test.describe(`at ${width}`, () => {
     test.use({ viewport: { width, height: 800 } });
