@@ -177,7 +177,7 @@ public sealed class SilpoShop(ISilpoMcp mcp)
     {
         var response = await mcp.CallAsync(userId, "silpo_get_time_slots", new { branchId, deliveryTypes = new[] { deliveryType }, limit = 100 });
         // An answer that cannot be read is not "no free time".
-        if (Find(response, "slots") is not { ValueKind: JsonValueKind.Array } slots)
+        if ((response.ValueKind == JsonValueKind.Array ? response : Find(response, "slots")) is not { ValueKind: JsonValueKind.Array } slots)
         {
             throw new SilpoToolException("Не вдалося прочитати вільний час.");
         }

@@ -157,6 +157,15 @@ public class SilpoShopTests
     }
 
     [Fact]
+    public async Task A_bare_list_of_times_is_read_too()
+    {
+        var reply = """[{"start":"2099-01-01T10:00:00Z","end":"2099-01-01T12:00:00Z","available":true}]""";
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(reply)));
+
+        Assert.Single(await shop.GetSlotsAsync(User, "branch", "DeliveryHome"));
+    }
+
+    [Fact]
     public async Task A_missing_ingredient_gets_a_labelled_substitute()
     {
         var cart = await CreateCartAsync();
