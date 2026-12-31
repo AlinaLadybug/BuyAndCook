@@ -210,7 +210,9 @@ test('a fresh version interrupted by a lost connection does not open the fields 
           window.stallDraft = false;
           sessionStorage.removeItem(key);
           return new Promise((done) => { window.clearedDraft = done; });
-        }`);
+        }`)
+        .replace('export function followServer(form, component) {', (start) => `${start}
+        window.formComponent = component;`);
       if (body !== original) patched.push(route.request().url());
       await route.fulfill({ response, body });
     });
@@ -230,11 +232,15 @@ test('a fresh version interrupted by a lost connection does not open the fields 
   await save(other).click();
   await expect(nameField(other)).toBeDisabled();
   await other.evaluate(() => window.clearedDraft());
-  await expect.poll(() => state.queued.some((message) => message.includes('EndInvokeJSFromDotNet'))).toBe(true);
-  const answers = state.queued.filter((message) => message.includes('EndInvokeJSFromDotNet'));
-  state.queued = state.queued.filter((message) => !answers.includes(message));
-  answers.forEach((message) => state.server.send(message));
-  await other.waitForTimeout(500); // nothing is to happen: there is no event to wait for
+  // A call made after the answer: its reply comes behind everything the server sent for the answer.
+  const processed = other.evaluate(() => window.formComponent.invokeMethodAsync('RefusePaste', 'none'));
+  for (const text of ['EndInvokeJSFromDotNet', 'RefusePaste']) {
+    await expect.poll(() => state.queued.some((message) => message.includes(text))).toBe(true);
+    const passed = state.queued.filter((message) => message.includes(text));
+    state.queued = state.queued.filter((message) => !passed.includes(message));
+    passed.forEach((message) => state.server.send(message));
+  }
+  await processed;
   await expect(nameField(other)).toBeDisabled();
   state.queued.forEach((message) => state.server.send(message));
   state.queued = null;

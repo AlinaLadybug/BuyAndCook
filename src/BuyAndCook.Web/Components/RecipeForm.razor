@@ -34,7 +34,7 @@
             @* Asked in the page: a native confirm stops the browser, and the server drops a silent connection. *@
             <div class="ui-ask" id="f-ask" tabindex="-1" role="alertdialog" aria-labelledby="f-ask-text" @key="@($"ask-{_imports}")">
                 <p id="f-ask-text">У формі вже є набране. Замінити його даними зі сторінки @pending.Address.Host?</p>
-                <button type="button" class="ui-btn ui-btn-outline" data-replace @onclick="ReplaceAsync">Замінити</button>
+                <button type="button" class="ui-btn ui-btn-outline" data-replace @onclick="() => ReplaceAsync(pending)">Замінити</button>
                 <button type="button" class="ui-btn ui-btn-outline" @onclick="KeepMine">Залишити моє</button>
             </div>
         }
@@ -493,6 +493,8 @@
 
             if (Model.IsEmpty())
             {
+                // The page is here: a lost answer of the fill must not keep the link waiting.
+                _import = null;
                 await FillAsync(recipe, page.Address!, agreed: false);
             }
             else
@@ -511,7 +513,10 @@
         }
         finally
         {
-            _import = null;
+            if (_import == import)
+            {
+                _import = null;
+            }
         }
 
         bool Stale() => import.IsCancellationRequested || _done;
@@ -529,14 +534,15 @@
         _focus = "ask";
     }
 
-    private async Task ReplaceAsync()
+    // shown: the page of the question that was pressed; on a slow line a later one may wait here already.
+    private async Task ReplaceAsync((RecipeDraft Recipe, Uri Address) shown)
     {
         if (_filling || _saving)
         {
             return;
         }
 
-        if (_pending is not { } page)
+        if (_pending is not { } page || page != shown)
         {
             // The browser locked the fields at the press. "Filling" until they are open: see UnlockAsync.
             using var opening = _fill = new CancellationTokenSource();
@@ -635,6 +641,12 @@
         _fill = null; // first: the interrupted one may go on right inside Cancel
         fill?.Cancel();
         _saving = _unlocking = false;
+        if (fill != null)
+        {
+            // The interrupted one may have lost its storing of the draft with the connection.
+            _ = StoreAsync();
+        }
+
         StateHasChanged();
         return false;
     }

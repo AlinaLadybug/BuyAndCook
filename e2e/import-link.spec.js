@@ -106,12 +106,14 @@ async function stallableDraft(page) {
   await page.route(/\/Components\/RecipeForm[^/]*\.js/, async (route) => {
     const response = await route.fetch();
     const original = await response.text();
+    // Nothing is stored by the stalled call, as when it is lost on its way.
     const body = original.replace('export function saveDraft(key, json) {', `export function saveDraft(key, json) {
       if (window.stallDraft) {
         window.stallDraft = false;
-        sessionStorage.setItem(key, json);
         return new Promise((done) => { window.storeDraft = done; });
-      }`);
+      }`)
+    .replace('export function followServer(form, component) {', (start) => `${start}
+      window.formComponent = component;`);
     if (body !== original) patched.push(route.request().url());
     await route.fulfill({ response, body });
   });
@@ -276,11 +278,57 @@ test('a replacement interrupted by a lost connection does not open the fields of
   await save(page).click();
   await expect(name(page)).toBeDisabled();
   await page.evaluate(() => window.storeDraft());
+  // A call made after the answer: its reply comes behind everything the server sent for the answer.
+  const processed = page.evaluate(() => window.formComponent.invokeMethodAsync('RefusePaste', 'none'));
   await expect.poll(() => server.pass('EndInvokeJSFromDotNet')).toBeGreaterThan(0);
-  await page.waitForTimeout(500); // nothing is to happen: there is no event to wait for
+  await expect.poll(() => server.pass('RefusePaste')).toBeGreaterThan(0);
+  await processed;
   await expect(name(page)).toBeDisabled();
   server.flow();
   await expect(page.getByRole('dialog', { name: imported })).toBeVisible();
+});
+
+test('the draft of a replacement interrupted by a lost connection is stored again', async ({ page }) => {
+  const server = await connection(page);
+  const patched = await stallableDraft(page);
+  await open(page);
+  expect(patched).not.toEqual([]);
+  await name(page).fill('Моя назва');
+  await typed(page, 'Моя назва');
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+
+  await page.evaluate(() => { window.stallDraft = true; });
+  await activate(replace(page));
+  await expect.poll(() => page.evaluate(() => typeof window.storeDraft)).toBe('function');
+  await server.drop();
+  await expect(name(page)).toBeEnabled();
+  await typed(page, imported);
+
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.reload();
+  await expect(name(page)).toHaveValue(imported);
+});
+
+test('a yes to a question that is no longer the current one replaces nothing', async ({ page }) => {
+  const server = await connection(page);
+  await open(page);
+  await name(page).fill('Моя назва');
+  await typed(page, 'Моя назва');
+  await load(page, '/borshch');
+  await expect(question(page)).toBeVisible();
+
+  // The server asks about another page, and the browser still shows the first question.
+  server.hold();
+  await load(page, '/long');
+  await activate(replace(page));
+  await expect(name(page)).toBeDisabled();
+  server.release();
+
+  await expect(name(page)).toBeEnabled();
+  await expect(name(page)).toHaveValue('Моя назва');
+  await activate(replace(page));
+  await expect(filled(page)).toContainText('Назву рецепта скорочено.');
 });
 
 test('every failure says why next to the button and leaves the form', async ({ page }) => {
