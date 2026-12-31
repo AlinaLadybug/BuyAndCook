@@ -385,9 +385,6 @@ public sealed class EmailChangeTests : IDisposable
         Assert.True((await TokensAsync(_app)).Marked);
         Assert.StartsWith("/login?reset=", To(await PostAsync(Client(_app), "/account/reset-password", [.. fields, ("password", Password)])));
 
-        // The Google link stays: after the change it could not be made again, and Google would open a new account.
-        Assert.Equal(["Google"], await UsersAsync(_app, async users =>
-            (await users.GetLoginsAsync((await users.FindByEmailAsync(Old))!)).Select(login => login.LoginProvider).ToArray()));
         // Only the mark goes from a proven account; a first proof removes the second factor too.
         Assert.Equal((false, confirmed), await TokensAsync(_app));
         // The reset letter does not hold back the change: they are counted apart.
@@ -407,7 +404,27 @@ public sealed class EmailChangeTests : IDisposable
         await CreateAsync(app);
 
         // Google may be configured on this machine too, so only the end of the list is looked for.
-        Assert.Contains("Facebook? Спочатку увійди так ще раз", await PageAsync(await SignedInAsync(app), "/profile"));
+        Assert.Contains($"Facebook з адресою {Old}? Спочатку увійди так ще раз", await PageAsync(await SignedInAsync(app), "/profile"));
+    }
+
+    [Theory]
+    [InlineData("cook@gmail.com", true)]
+    [InlineData("cook@googlemail.com", true)]
+    [InlineData("cook@example.com", false)]
+    public async Task The_first_reset_keeps_a_Google_link_to_a_gmail_address_only(string email, bool kept)
+    {
+        var user = await CreateAsync(_app, email);
+        await UsersAsync(_app, async users => await users.AddLoginAsync(
+            (await users.FindByIdAsync(user.Id))!, new UserLoginInfo("Google", "g-1", "Google")));
+
+        await PostAsync(Client(_app), "/account/forgot-password", ("email", email));
+        var link = Regex.Match((await LetterAsync(_app, email)).Text, @"/reset-password\?id=([^&\s]+)&code=(\S+)");
+        await PostAsync(Client(_app), "/account/reset-password",
+            ("id", link.Groups[1].Value), ("code", link.Groups[2].Value), ("password", "Another-password-2"));
+
+        // Without it, Google would open a new empty account after an email change.
+        Assert.Equal(kept ? 1 : 0, await UsersAsync(_app, async users =>
+            (await users.GetLoginsAsync((await users.FindByIdAsync(user.Id))!)).Count));
     }
 
     [Fact]
