@@ -88,11 +88,42 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
         Assert.Equal(script.Calls("watch").Count(), script.Calls("dispose").Count(name => name == "watcher"));
     }
 
+    [Fact]
+    public async Task A_day_listed_only_for_a_recipe_that_is_gone_is_not_shown_as_listed_after_an_add()
+    {
+        _clock.Now = DateTimeOffset.Parse("2026-12-30T12:00Z");
+        var day = new DateOnly(2026, 12, 30);
+        var store = new UserStore(this);
+        using (var db = _database.CreateDbContext())
+        {
+            db.Users.Add(new() { Id = "a" });
+            db.SaveChanges();
+        }
+
+        await store.SetCalendarEntryAsync("a", day, Meal.Lunch, "gone", 1);
+        await store.AddListDayAsync("a", day);
+        using var services = Services(new Script());
+        using var renderer = new Renderer_(services);
+
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            await renderer.ShowAsync();
+            await CallAsync(renderer.Page, "OpenAsync", day, Meal.Dinner);
+            await CallAsync(renderer.Page, "AddAsync", recipe: "plov");
+
+            var listed = (HashSet<DateOnly>)typeof(CalendarPage)
+                .GetField("_listDays", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer.Page)!;
+            Assert.Empty(listed);
+        });
+
+        Assert.Empty(await store.GetListDaysAsync("a"));
+    }
+
     private ServiceProvider Services(Script script) => new ServiceCollection()
         .AddSingleton<TimeProvider>(_clock)
         .AddSingleton(new UserStore(this))
         .AddSingleton<ShoppingListGenerator>()
-        .AddSingleton<IRecipeProvider, NoRecipes>()
+        .AddSingleton<IRecipeProvider, OneRecipe>()
         .AddSingleton<RecipeLibrary>()
         .AddSingleton<IMenuProvider, NoMenus>()
         .AddSingleton<AuthenticationStateProvider, SignedIn>()
@@ -102,8 +133,17 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
         .AddLogging()
         .BuildServiceProvider();
 
-    private static Task CallAsync(CalendarPage page, string method) =>
-        (Task)typeof(CalendarPage).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+    // With a recipe, it is chosen first, as in the dialog.
+    private static Task CallAsync(CalendarPage page, string method, DateOnly? day = null, Meal meal = default, string? recipe = null)
+    {
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        if (recipe != null)
+        {
+            typeof(CalendarPage).GetMethod("Choose", hidden)!.Invoke(page, [recipe]);
+        }
+
+        return (Task)typeof(CalendarPage).GetMethod(method, hidden)!.Invoke(page, day == null ? null : [day, meal])!;
+    }
 
 #pragma warning disable BL0006 // the render tree is read to see what the person would see
     private sealed class Renderer_(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
@@ -156,9 +196,10 @@ public sealed class CalendarDayTests : IDbContextFactory<AppDbContext>, IDisposa
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class NoRecipes : IRecipeProvider
+    private sealed class OneRecipe : IRecipeProvider
     {
-        public Task<IReadOnlyList<Recipe>> GetRecipesAsync() => Task.FromResult<IReadOnlyList<Recipe>>([]);
+        public Task<IReadOnlyList<Recipe>> GetRecipesAsync() =>
+            Task.FromResult<IReadOnlyList<Recipe>>([new Recipe { Id = "plov", Name = "Плов" }]);
     }
 
     private sealed class NoMenus : IMenuProvider

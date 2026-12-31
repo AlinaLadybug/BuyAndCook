@@ -203,7 +203,7 @@ public static class ApiEndpoints
         });
 
         signedIn.MapPut("/calendar/{date}/{meal}/{recipeId}", async (string date, string meal, string recipeId, ServingsRequest body,
-            HttpContext context, UserStore store, RecipeLibrary library) =>
+            HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
         {
             if (ParseMeal(meal) is not { } parsed || !await KnownAsync(context, library, recipeId))
             {
@@ -220,7 +220,8 @@ public static class ApiEndpoints
                 return Invalid("InvalidServings", "servings must be from 1 to 20.");
             }
 
-            return await store.SetCalendarEntryAsync(UserId(context), day, parsed, recipeId, body.Servings)
+            return await store.SetCalendarEntryAsync(UserId(context), day, parsed, recipeId, body.Servings,
+                await CatalogueIdsAsync(library, logger))
                 ? Results.NoContent()
                 : Results.NotFound();
         });
@@ -319,9 +320,9 @@ public static class ApiEndpoints
                 return InvalidDate();
             }
 
-            var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
-            if ((await store.GetCalendarAsync(UserId(context), day, day)).All(entry => !known.Contains(entry.RecipeId))
-                || !await store.AddListDayAsync(UserId(context), day))
+            // Not CatalogueIdsAsync: without the catalogue the day is not listed at all.
+            var catalogue = (await library.GetAsync(null)).Select(recipe => recipe.Id).ToList();
+            if (!await store.AddListDayAsync(UserId(context), day, catalogue))
             {
                 return Invalid("EmptyDay", "the day has no dishes.", StatusCodes.Status409Conflict);
             }

@@ -266,6 +266,23 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task A_dish_added_to_a_day_with_a_stale_list_row_does_not_list_the_day()
+    {
+        var (client, _) = await SignUpAsync("a@example.com");
+        var store = _app.Services.GetRequiredService<UserStore>();
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var id = (await db.Users.SingleAsync()).Id;
+        await store.SetCalendarEntryAsync(id, new(2026, 12, 31), Meal.Lunch, "gone", 1);
+        await store.AddListDayAsync(id, new(2026, 12, 31));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsync("/api/list-days/2026-12-31", null)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await client.PutAsJsonAsync("/api/calendar/2026-12-31/dinner/plov-pork", new { servings = 2 })).StatusCode);
+
+        Assert.Empty(await db.ListDays.ToListAsync());
+    }
+
+    [Fact]
     public async Task A_dish_moves_with_its_servings_for_its_owner_only()
     {
         var (first, _) = await SignUpAsync("a@example.com");

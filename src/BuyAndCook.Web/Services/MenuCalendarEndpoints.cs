@@ -75,14 +75,16 @@ public static class MenuCalendarEndpoints
             var monday = UserStore.Monday(date);
             try
             {
-                var dishes = Dishes(menu, await recipes.GetRecipesAsync(), monday)
+                var catalogue = await recipes.GetRecipesAsync();
+                var dishes = Dishes(menu, catalogue, monday)
                     .Where(dish => dish.Available).Select(dish => (dish.Date, dish.Meal, dish.RecipeId)).ToList();
                 if (dishes.Count == 0)
                 {
                     return Results.LocalRedirect(back);
                 }
 
-                var done = await store.AddDishesAsync(SilpoSignInEndpoints.UserId(context.User)!, dishes, servings, list);
+                var done = await store.AddDishesAsync(SilpoSignInEndpoints.UserId(context.User)!, dishes, servings, list,
+                    catalogue.Select(recipe => recipe.Id).ToList());
                 return Results.LocalRedirect(string.Create(CultureInfo.InvariantCulture,
                     $"/calendar?week={monday:yyyy-MM-dd}&added={done.Added.Count}&there={done.AlreadyThere.Count}{(list ? "&listed=1" : "")}"));
             }

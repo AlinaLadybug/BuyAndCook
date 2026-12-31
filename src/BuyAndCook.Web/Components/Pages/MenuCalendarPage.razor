@@ -247,7 +247,9 @@
         _others = rest.Where(entry => meals.Contains((entry.Date, entry.Meal))).ToList();
         _otherDishes = rest.Count > 0;
         _gone = dishes.Where(dish => !dish.Available).Select(dish => (dish.Date, dish.Meal)).Order().ToList();
-        _listed = (await UserData.GetListDaysAsync(userId)).Where(days.Contains).ToList();
+        // Without a known dish the day is not listed: adding one drops what is left of it.
+        _listed = (await UserData.GetListDaysAsync(userId))
+            .Where(day => days.Contains(day) && stored.Any(entry => entry.Date == day)).ToList();
     }
 
     private string Line(DateOnly date, Meal meal, string recipeId) => $"{CalendarPage.SlotName(date, meal)}: {_recipes[recipeId].Name}";

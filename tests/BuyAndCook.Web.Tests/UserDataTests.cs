@@ -318,20 +318,134 @@ public sealed class UserDataTests : IDisposable
         Assert.Equal("gone", Assert.Single(await _store.GetCalendarAsync("a", Day, Day)).RecipeId);
     }
 
-    // SQLite takes one writer at a time, so the failure PostgreSQL gives to one of two writes at once is faked here.
+    public static TheoryData<string, string[]?, bool> Arrivals()
+    {
+        var data = new TheoryData<string, string[]?, bool>();
+        foreach (var arrival in new[] { "add", "move", "week", "menu" })
+        {
+            data.Add(arrival, ["soup"], false); // "plov" left the catalogue: the row is stale
+            data.Add(arrival, null, true); // the catalogue cannot be read: nothing is dropped
+            data.Add(arrival, ["plov", "soup"], true); // still known: the day stays listed
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Arrivals))]
+    public async Task A_dish_that_arrives_does_not_find_its_day_listed_by_a_stale_row(string arrival, string[]? catalogue, bool listed)
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        await _store.AddListDayAsync("a", Day);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(arrival == "week" ? -7 : 1), Meal.Dinner, "soup", 1);
+
+        if (arrival == "add")
+        {
+            await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "soup", 1, catalogue);
+        }
+        else if (arrival == "move")
+        {
+            await _store.MoveCalendarEntryAsync("a", Day.AddDays(1), Meal.Dinner, "soup", Day, Meal.Dinner, catalogue);
+        }
+        else if (arrival == "week")
+        {
+            await _store.MoveCalendarWeekAsync("a", Day.AddDays(-7), Day, catalogue);
+        }
+        else
+        {
+            await _store.AddDishesAsync("a", [(Day, Meal.Dinner, "soup")], 1, listDays: false, catalogue);
+        }
+
+        Assert.Equal(listed ? [Day] : [], await _store.GetListDaysAsync("a"));
+        Assert.Equal(2, (await _store.GetCalendarAsync("a", Day, Day)).Count);
+    }
+
+    [Fact]
+    public async Task A_stale_row_stays_when_no_dish_arrives()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "gone", 2);
+        await _store.AddListDayAsync("a", Day);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(-7), Meal.Lunch, "gone", 2);
+        string[] catalogue = ["plov"];
+
+        Assert.Equal(CalendarMove.Missing, await _store.MoveCalendarEntryAsync("a", Day.AddDays(1), Meal.Lunch, "plov", Day, Meal.Dinner, catalogue));
+        Assert.Empty((await _store.MoveCalendarWeekAsync("a", Day.AddDays(-7), Day, catalogue)).Moved);
+        await _store.AddDishesAsync("a", [(Day, Meal.Lunch, "gone")], 1, listDays: false, catalogue);
+
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_write_that_lost_to_another_one_is_run_again(bool removal)
+    public async Task A_gone_dish_that_moves_onto_a_stale_day_keeps_the_row(bool week)
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "gone", 2);
+        await _store.AddListDayAsync("a", Day);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(-7), Meal.Dinner, "gone", 1);
+
+        if (week)
+        {
+            Assert.Single((await _store.MoveCalendarWeekAsync("a", Day.AddDays(-7), Day, ["plov"])).Moved);
+        }
+        else
+        {
+            Assert.Equal(CalendarMove.Moved, await _store.MoveCalendarEntryAsync("a", Day.AddDays(-7), Meal.Dinner, "gone", Day, Meal.Dinner, ["plov"]));
+        }
+
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_week_move_drops_stale_rows_only_where_a_known_dish_arrives()
+    {
+        foreach (var day in new[] { Day, Day.AddDays(1) })
+        {
+            await _store.SetCalendarEntryAsync("a", day, Meal.Lunch, "gone", 2);
+            await _store.AddListDayAsync("a", day);
+        }
+
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(-7), Meal.Dinner, "gone", 1);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(-6), Meal.Dinner, "plov", 1);
+
+        Assert.Equal(2, (await _store.MoveCalendarWeekAsync("a", Day.AddDays(-7), Day, ["plov"])).Moved.Count);
+
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_day_without_a_known_dish_is_not_put_on_the_list()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "gone", 1);
+
+        Assert.False(await _store.AddListDayAsync("a", Day, ["plov"]));
+        Assert.Empty(await _store.GetListDaysAsync("a"));
+
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "plov", 1);
+        Assert.True(await _store.AddListDayAsync("a", Day, ["plov"]));
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
+    // SQLite takes one writer at a time, so the failure PostgreSQL gives to one of two writes at once is faked here.
+    [Theory]
+    [InlineData("remove")]
+    [InlineData("move")]
+    [InlineData("add")]
+    public async Task A_write_that_lost_to_another_one_is_run_again(string change)
     {
         await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
         await _store.AddListDayAsync("a", Day);
         var conflict = new ConflictOnce("40001");
         _database.Interceptors = [conflict];
 
-        if (removal)
+        if (change == "remove")
         {
             await _store.RemoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov");
+        }
+        else if (change == "add")
+        {
+            // "plov" left the catalogue, so the row is stale.
+            Assert.True(await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "soup", 1, ["soup"]));
         }
         else
         {
@@ -340,7 +454,13 @@ public sealed class UserDataTests : IDisposable
 
         Assert.Equal(new[] { System.Data.IsolationLevel.Serializable, System.Data.IsolationLevel.Serializable }, conflict.Levels);
         Assert.Empty(await _store.GetListDaysAsync("a"));
-        Assert.Equal(removal ? [] : new[] { "01-01 Lunch plov 2" }, await CalendarAsync("a", Day, Day.AddDays(1)));
+        string[] left = change switch
+        {
+            "remove" => [],
+            "move" => ["01-01 Lunch plov 2"],
+            _ => ["12-31 Lunch plov 2", "12-31 Dinner soup 1"]
+        };
+        Assert.Equal(left, await CalendarAsync("a", Day, Day.AddDays(1)));
     }
 
     // A lost connection counts as transient too, but the reply may be all that was lost: a second run would not find
