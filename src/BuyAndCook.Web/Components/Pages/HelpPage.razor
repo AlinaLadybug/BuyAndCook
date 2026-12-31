@@ -60,7 +60,7 @@
 
             <div class="ui-help">
                 @{
-                    var searching = _query.Trim().Length > 0;
+                    var searching = Words(_query).Length > 0;
                     var found = Topics.Count(topic => !Hidden(topic));
                 }
                 <div class="@(searching && found == 0 ? "ui-empty" : "ui-help-found")">
@@ -229,13 +229,10 @@
 
     // Every typed word has to begin a word of the title or the terms. Words of 1-2 letters (як, не, на) count only
     // when there is nothing longer. A word of 5+ letters goes without its last two, but keeps four: the ending changes
-    // (забула, забув). Punctuation around a word does not count.
+    // (забула, забув). Punctuation around a word does not count, and punctuation alone is no word.
     public static bool Matches(Topic topic, string query)
     {
-        var words = SearchText.Plain(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Select(word => word.Trim('«', '»', '"', '“', '”', '„', ',', '.', '?', '!'))
-            .Where(word => word.Length > 0)
-            .ToArray();
+        var words = Words(query);
         if (words.Any(word => word.Length > 2))
         {
             words = [.. words.Where(word => word.Length > 2)];
@@ -244,6 +241,11 @@
         var text = SearchText.Plain($" {topic.Title} {topic.Terms}");
         return words.All(word => RecipeSearch.Has(text, " " + (word.Length >= 5 ? word[..Math.Max(4, word.Length - 2)] : word)));
     }
+
+    private static string[] Words(string query) =>
+        [.. SearchText.Plain(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => word.Trim('«', '»', '"', '“', '”', '„', ',', '.', '?', '!'))
+            .Where(word => !word.All(char.IsPunctuation))];
 
     private bool Hidden(Topic topic) => !Matches(topic, _query);
 
