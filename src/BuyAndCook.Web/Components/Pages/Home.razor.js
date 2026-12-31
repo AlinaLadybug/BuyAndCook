@@ -35,14 +35,25 @@ export function open(dialog) {
 // A second tap has detail 1, so time and distance tell. A key press (detail 0) is never such a repeat.
 // "harmless": where a repeat may still arrive.
 function dropRepeat(first, harmless) {
+    const repeated = event => {
+        if (event.detail === 0 || Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) > 30) return false;
+        return !harmless || !event.target.closest(harmless);
+    };
+    // The answer may be on screen before the second press: its mousedown would take the focus from where it was put.
+    const hold = event => {
+        if (repeated(event)) event.preventDefault();
+    };
     const drop = event => {
-        if (event.detail === 0 || Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) > 30) return;
-        if (harmless && event.target.closest(harmless)) return;
+        if (!repeated(event)) return;
         event.preventDefault();
         event.stopPropagation();
         stop();
     };
-    const stop = () => window.removeEventListener('click', drop, true);
+    const stop = () => {
+        window.removeEventListener('mousedown', hold, true);
+        window.removeEventListener('click', drop, true);
+    };
+    window.addEventListener('mousedown', hold, true);
     window.addEventListener('click', drop, true);
     setTimeout(stop, 500);
 }
