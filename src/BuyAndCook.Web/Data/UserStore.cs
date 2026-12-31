@@ -276,8 +276,9 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
             {
                 var dish = db.CalendarEntries
                     .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId);
-                // Before the dish arrives, and only if there is one to arrive.
-                if (catalogueIds != null && await dish.AnyAsync())
+                // Before the dish arrives, and only if a known one does: a "gone" dish leaves the row as it is.
+                if (catalogueIds != null && await KnownDishes(db, userId, date, catalogueIds)
+                    .AnyAsync(entry => entry.Meal == meal && entry.RecipeId == recipeId))
                 {
                     await DropStaleListDayAsync(db, userId, toDate, catalogueIds);
                 }
@@ -426,11 +427,15 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
             var taken = (await db.CalendarEntries.AsNoTracking()
                     .Where(entry => entry.UserId == userId && entry.Date >= newMonday && entry.Date <= newSunday).ToListAsync())
                 .Select(entry => (entry.Date, entry.Meal, entry.RecipeId)).ToHashSet();
-            // The days a dish is about to arrive on, before it does.
-            foreach (var day in dishes.Select(dish => (Date: dish.Date.AddDays(shift), dish.Meal, dish.RecipeId))
-                .Where(dish => !taken.Contains(dish)).Select(dish => dish.Date).Distinct())
+            // The days a known dish is about to arrive on, before it does.
+            foreach (var date in dishes.Select(dish => dish.Date).Distinct())
             {
-                await DropStaleListDayAsync(db, userId, day, catalogueIds);
+                var known = await KnownDishes(db, userId, date, catalogueIds).AsNoTracking().ToListAsync();
+                var newDate = date.AddDays(shift);
+                if (known.Any(dish => !taken.Contains((newDate, dish.Meal, dish.RecipeId))))
+                {
+                    await DropStaleListDayAsync(db, userId, newDate, catalogueIds);
+                }
             }
         }
 
