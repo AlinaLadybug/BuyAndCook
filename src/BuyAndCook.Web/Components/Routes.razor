@@ -16,7 +16,7 @@
                     @{ Navigation.NavigateTo("/login", forceLoad: true); }
                 </NotAuthorized>
             </AuthorizeRouteView>
-            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+            <FocusOnNavigate RouteData="routeData" Selector="@FocusSelector(routeData)" />
         </Found>
     </Router>
 }
@@ -24,6 +24,13 @@
 @code {
     private string? _userId; // the account this page works for: it started with it or, as a guest, reconnected with it
     private bool _revoked; // it is no longer the browser's: nothing of it is rendered any more
+
+    // /help#vhid (from the login page): the section's heading takes the focus instead, but not from someone who has
+    // already moved on. data-touched (App.razor) remembers that across the redraw, which drops their focus.
+    private string FocusSelector(Microsoft.AspNetCore.Components.RouteData route) =>
+        route.PageType == typeof(Pages.HelpPage) && new Uri(Navigation.Uri).Fragment == "#vhid"
+            ? "html:not([data-touched]) body:not(:has(:focus)) #vhid h2"
+            : "h1";
 
     protected override async Task OnInitializedAsync()
     {

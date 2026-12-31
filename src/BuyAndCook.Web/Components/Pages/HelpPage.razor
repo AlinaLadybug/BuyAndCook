@@ -1,6 +1,7 @@
 @page "/help"
 @layout ShopLayout
 @using BuyAndCook.Web.Services
+@using static BuyAndCook.Web.Services.RecipeText
 @using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Identity
@@ -38,25 +39,67 @@
 
     <main>
         <div class="ui-wrap">
-            <div class="ui-finder">
+            <div class="ui-finder ui-help-finder">
                 <h1 class="ui-display">Допомога</h1>
+                <div class="ui-search">
+                    <label for="ui-help-search">Пошук у допомозі</label>
+                    <div class="ui-field">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
+                        @* No form, so Enter does nothing. Disabled until the circuit is live: nothing typed gets lost. *@
+                        <input id="ui-help-search" type="search" autocomplete="off" enterkeyhint="search" maxlength="100" disabled="@(!RendererInfo.IsInteractive)"
+                               @ref="_field" @bind="_query" @bind:event="oninput" />
+                        @if (_query.Length > 0)
+                        {
+                            <button type="button" class="ui-icon-btn" aria-label="Стерти пошук" @onclick="ClearAsync">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                            </button>
+                        }
+                    </div>
+                </div>
             </div>
 
             <div class="ui-help">
-                <section>
-                    <h2>Як знайти рецепт</h2>
+                @{
+                    var searching = _query.Trim().Length > 0;
+                    var found = Topics.Count(topic => !Hidden(topic));
+                }
+                <div class="@(searching && found == 0 ? "ui-empty" : "ui-help-found")">
+                    @* Always on the page, so a screen reader announces what appears in it. *@
+                    @* Without a match a short text that stays the same is announced, not the query at every letter. *@
+                    <div role="status" class="@(searching && found == 0 ? "ui-sr" : null)">
+                        @if (searching && found == 0)
+                        {
+                            @:Нічого не знайдено
+                        }
+                        else if (searching)
+                        {
+                            <p class="ui-muted">Знайдено: @Plural(found, "розділ", "розділи", "розділів")</p>
+                        }
+                    </div>
+                    @if (searching && found == 0)
+                    {
+                        <div>
+                            <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
+                            <p class="ui-muted">Напиши інакше або коротше, наприклад «пароль», чи покажи всі розділи.</p>
+                        </div>
+                        <button type="button" class="ui-btn ui-btn-outline" @onclick="ClearAsync">Показати всі розділи</button>
+                    }
+                </div>
+
+                <section hidden="@Hidden(Finding)">
+                    <h2>@Finding.Title</h2>
                     <p>Напиши в пошуку назву страви або продукт. Категорії над рецептами звужують список. Натисни на страву, щоб побачити інгредієнти.</p>
                     <a class="ui-link" href="/">До рецептів</a>
                 </section>
 
-                <section>
-                    <h2>Готові меню</h2>
+                <section hidden="@Hidden(Menus)">
+                    <h2>@Menus.Title</h2>
                     <p>Готове меню показує страви на тиждень: сніданки, обіди й вечері за днями. Знайти його можна за назвою, темою, автором або стравою. Кнопка «Додати в календар» на сторінці меню ставить його страви на вибраний тиждень.</p>
                     <a class="ui-link" href="/menus" target="_top">Відкрити готові меню</a>
                 </section>
 
-                <section>
-                    <h2>Коли потрібен акаунт</h2>
+                <section hidden="@Hidden(Account)">
+                    <h2>@Account.Title</h2>
                     <p>Без входу видно інгредієнти й посилання на джерело. Кроки приготування відкриваються після входу. План, календар, список покупок і збережені рецепти теж потребують акаунта, бо зберігаються в ньому.</p>
                     @if (_guest)
                     {
@@ -64,8 +107,8 @@
                     }
                 </section>
 
-                <section id="vhid">
-                    <h2>Не вдається увійти</h2>
+                <section id="vhid" hidden="@Hidden(SignInHelp)">
+                    <h2 tabindex="-1">@SignInHelp.Title</h2>
                     <p>Увійди тим способом, яким реєструвався, або тим, який додав пізніше.</p>
                     @if (_providers is null)
                     {
@@ -99,26 +142,26 @@
                     }
                 </section>
 
-                <section>
-                    <h2>Свої рецепти</h2>
+                <section hidden="@Hidden(Own)">
+                    <h2>@Own.Title</h2>
                     <p>Увійди й натисни «Додати свій рецепт» на головній або у «Збережених». Інгредієнти можна вставити списком. Можна також вставити посилання на рецепт і натиснути «Заповнити з посилання»: форма заповниться даними зі сторінки, якщо сайт це дозволяє й описує там рецепт. Перевір форму: рецепт зберігається лише кнопкою «Зберегти рецепт». Такий рецепт бачиш лише ти. Змінити чи видалити його можна кнопками «Редагувати» й «Видалити рецепт» у самому рецепті.</p>
                     <a class="ui-link" href="/recipes/new" target="_top">Додати свій рецепт</a>
                 </section>
 
-                <section>
-                    <h2>План і календар</h2>
+                <section hidden="@Hidden(Plan)">
+                    <h2>@Plan.Title</h2>
                     <p>Кнопка «Додати» кладе страву в план. У календарі кожен день має сніданок, обід і вечерю, а для страви можна задати від 1 до 20 порцій. У списку покупок кількість для страв із календаря рахується на задані порції. Якщо в рецепті порції не вказані, а також для страв, доданих у план кнопкою «Додати», береться весь рецепт.</p>
                     <a class="ui-link" href="/calendar" target="@Target">Відкрити календар</a>
                 </section>
 
-                <section>
-                    <h2>Список покупок</h2>
+                <section hidden="@Hidden(Shopping)">
+                    <h2>@Shopping.Title</h2>
                     <p>У списку є продукти для страв із плану та з днів календаря, доданих кнопкою «Додати день у список». Однакові продукти в однакових одиницях сумуються, зокрема грами з кілограмами та мілілітри з літрами. Різні одиниці, як-от грами й столові ложки, стоять окремо. Страва, що трапляється двічі, рахується двічі, а «за смаком» видно окремо лише тоді, коли кількості не названо ніде.</p>
                     <a class="ui-link" href="@ListUrl" target="@Target">Відкрити список</a>
                 </section>
 
-                <section>
-                    <h2>Кошик Сільпо</h2>
+                <section hidden="@Hidden(Cart)">
+                    <h2>@Cart.Title</h2>
                     <p>Коли у списку є продукти, натисни «Зібрати кошик у Сільпо». Якщо акаунт Сільпо ще не під'єднано, увійди в нього. Позначені як куплені продукти не вибираються. Перевір товари й кількість, перш ніж додати їх: додавання не прибирає того, що вже є в кошику. Замовлення оплачуєш на сайті Сільпо.</p>
                     @if (!_guest)
                     {
@@ -126,8 +169,8 @@
                     }
                 </section>
 
-                <section>
-                    <h2>Звідки рецепти</h2>
+                <section hidden="@Hidden(Sources)">
+                    <h2>@Sources.Title</h2>
                     <p>Рецепти взято з інших сайтів. У рецепті є посилання на оригінал, а якщо автор відомий, то і його ім'я.</p>
                 </section>
             </div>
@@ -159,9 +202,63 @@
 @code {
     private const string LoginUrl = "/login?returnUrl=%2Fhelp";
 
+    // Terms: what a person would type to find the section. Only what its text really says.
+    public sealed record Topic(string Title, string Terms);
+
+    private static readonly Topic Finding = new("Як знайти рецепт", "пошук страва продукт інгредієнти категорії");
+    private static readonly Topic Menus = new("Готові меню", "тиждень сніданок обід вечеря тема автор страва календар додати тижня");
+    private static readonly Topic Account = new("Коли потрібен акаунт", "вхід увійти реєстрація зареєструватися кроки приготування джерело збережені рецепти");
+    private static readonly Topic Own = new("Свої рецепти", "свій додати власний інгредієнти посилання імпорт редагувати змінити видалити зберегти");
+    private static readonly Topic Plan = new("План і календар", "порції порція сніданок обід вечеря день страва додати");
+    private static readonly Topic Shopping = new("Список покупок", "продукти грами кілограми мілілітри літри столові ложки ложок одиниці за смаком");
+    private static readonly Topic Cart = new("Кошик Сільпо", "silpo замовлення оплата оплатити товари кількість продукти куплені");
+    private static readonly Topic Sources = new("Звідки рецепти", "джерело оригінал автор сайти посилання");
+
+    private static Topic SignInTopic(IEnumerable<string?> providers, bool reset) => new("Не вдається увійти",
+        "можу вхід увійти реєстрація зареєструватися акаунт пароль пам'ятаю забув забутий відновити email пошта блокується заблоковано відновлення скинути зайти логін "
+        + string.Join(' ', providers)
+        + (providers.Any() ? " через додати" : "")
+        + (reset ? " новий лист спам посилання" : ""));
+
+    public static IReadOnlyList<Topic> AllTopics(IEnumerable<string?> providers, bool reset) =>
+        [Finding, Menus, Account, SignInTopic(providers, reset), Own, Plan, Shopping, Cart, Sources];
+
+    private Topic SignInHelp => SignInTopic(_providers?.Select(provider => provider.DisplayName) ?? [], Reset.Enabled);
+
+    private IReadOnlyList<Topic> Topics => AllTopics(_providers?.Select(provider => provider.DisplayName) ?? [], Reset.Enabled);
+
+    // Every typed word has to begin a word of the title or the terms. Words of 1-2 letters (як, не, на) count only
+    // when there is nothing longer. A word of 5+ letters goes without its last two, but keeps four: the ending changes
+    // (забула, забув). Punctuation around a word does not count.
+    public static bool Matches(Topic topic, string query)
+    {
+        var words = SearchText.Plain(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => word.Trim('«', '»', '"', '“', '”', '„', ',', '.', '?', '!'))
+            .Where(word => word.Length > 0)
+            .ToArray();
+        if (words.Any(word => word.Length > 2))
+        {
+            words = [.. words.Where(word => word.Length > 2)];
+        }
+
+        var text = SearchText.Plain($" {topic.Title} {topic.Terms}");
+        return words.All(word => RecipeSearch.Has(text, " " + (word.Length >= 5 ? word[..Math.Max(4, word.Length - 2)] : word)));
+    }
+
+    private bool Hidden(Topic topic) => !Matches(topic, _query);
+
+    // The pressed button goes away: the focus stays at the search.
+    private async Task ClearAsync()
+    {
+        _query = string.Empty;
+        await _field.FocusAsync();
+    }
+
     [CascadingParameter] private Task<AuthenticationState> Authentication { get; set; } = default!;
 
     private bool _guest;
+    private string _query = string.Empty;
+    private ElementReference _field;
     private IReadOnlyList<AuthenticationScheme>? _providers; // null: the lookup failed
 
     // A guest's links to pages with an account load in full, so the login page keeps the return address.

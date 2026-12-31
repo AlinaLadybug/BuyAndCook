@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using BuyAndCook.Web.Components.Pages;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -48,6 +49,58 @@ public sealed class HelpPageTests : IDisposable
         Assert.Contains("Увійти", html);
         Assert.DoesNotContain("Вийти", html);
     }
+
+    [Fact]
+    public async Task Without_a_circuit_every_section_is_shown_and_the_search_waits()
+    {
+        var html = WebUtility.HtmlDecode(await _app.CreateClient().GetStringAsync("/help"));
+
+        Assert.Matches("<input id=\"ui-help-search\"[^>]* disabled", html);
+        Assert.Equal(9, Regex.Matches(html, "<section[ >]").Count);
+        Assert.DoesNotMatch("<section[^>]* hidden", html);
+    }
+
+    [Theory]
+    [InlineData("забула пароль", "Не вдається увійти")]
+    [InlineData("не пам'ятаю пароль", "Не вдається увійти")]
+    [InlineData("не пам’ятаю пароль", "Не вдається увійти")]
+    [InlineData("забутий пароль", "Не вдається увійти")]
+    [InlineData("не можу увійти", "Не вдається увійти")]
+    [InlineData("заблоковано", "Не вдається увійти")]
+    [InlineData("новий пароль", "Не вдається увійти")]
+    [InlineData("пароль", "Не вдається увійти")]
+    [InlineData("збережені", "Коли потрібен акаунт")]
+    [InlineData("покупки", "Список покупок")]
+    [InlineData("порцій", "План і календар")]
+    [InlineData("страви", "Як знайти рецепт", "Готові меню", "План і календар")]
+    [InlineData("продуктів", "Як знайти рецепт", "Список покупок", "Кошик Сільпо")]
+    [InlineData("як додати рецепт", "Свої рецепти")]
+    [InlineData("додати свій рецепт", "Свої рецепти")]
+    [InlineData("свій рецепт", "Свої рецепти")]
+    [InlineData("меню на тиждень", "Готові меню")]
+    [InlineData("оплатити", "Кошик Сільпо")]
+    [InlineData("куплені", "Кошик Сільпо")]
+    [InlineData("столові ложки", "Список покупок")]
+    [InlineData("пошта", "Не вдається увійти")]
+    [InlineData("тижня", "Готові меню")]
+    [InlineData("ложок", "Список покупок")]
+    [InlineData("«пароль»", "Не вдається увійти")]
+    [InlineData("\"пароль\"?!", "Не вдається увійти")]
+    [InlineData("збережені рецепти", "Коли потрібен акаунт")]
+    [InlineData("додати в календар", "Готові меню", "План і календар")]
+    [InlineData("зберегти рецепт", "Свої рецепти")]
+    [InlineData("не можу зайти", "Не вдається увійти")]
+    [InlineData("скинути пароль", "Не вдається увійти")]
+    [InlineData("абракадабра")]
+    [InlineData("як абракадабра")]
+    public void An_everyday_query_finds_its_sections(string query, params string[] titles) =>
+        Assert.Equal(titles, HelpPage.AllTopics([], reset: true).Where(topic => HelpPage.Matches(topic, query)).Select(topic => topic.Title));
+
+    [Theory]
+    [InlineData("додати пароль")]
+    [InlineData("увійти через Google")]
+    public void With_a_provider_the_sign_in_help_is_found_by_its_actions(string query) =>
+        Assert.Equal(["Не вдається увійти"], HelpPage.AllTopics(["Google"], reset: true).Where(topic => HelpPage.Matches(topic, query)).Select(topic => topic.Title));
 
     private async Task<string> SignInHelpAsync(Action<IWebHostBuilder> configure)
     {

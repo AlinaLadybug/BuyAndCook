@@ -338,6 +338,11 @@ details.ui-sources { display: block; }
 
 /* Help, and the footer that leads to it. The footer is inside main, so the fixed bars never cover it. */
 .ui-help { max-width: 720px; }
+.ui .ui-help-finder { flex-direction: column; align-items: stretch; gap: 24px; }
+.ui-help-finder .ui-search { flex: none; max-width: 480px; }
+.ui-help-found { margin-top: 16px; }
+/* WebKit lets a long unbroken query widen the column otherwise. */
+.ui-help .ui-empty > div { align-self: stretch; }
 .ui-help section { margin-top: 40px; scroll-margin-top: 16px; }
 .ui .ui-help h2 { margin: 0 0 8px; font-size: 24px; font-weight: 300; line-height: 1.2; }
 .ui-help p { margin: 0; }
