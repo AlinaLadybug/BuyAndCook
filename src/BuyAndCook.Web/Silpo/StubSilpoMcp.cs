@@ -208,7 +208,8 @@ public sealed class StubSilpoMcp : ISilpoMcp
                 ["level"] = "error", ["type"] = "order", ["message"] = "order.cost.min", ["context"] = new JsonObject { ["orderCostMin"] = 799 }
             })
         },
-        ["checkoutWebLink"] = "https://silpo.ua/checkout"
+        ["checkoutWebLink"] = "https://silpo.ua/checkout",
+        ["checkoutMobileLink"] = "silpo://checkout"
     };
 
     private static JsonNode Search(string query)
