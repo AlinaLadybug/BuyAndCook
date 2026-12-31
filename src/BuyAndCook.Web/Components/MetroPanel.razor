@@ -1,0 +1,306 @@
+@* Metro: the search list and the anonymous cart link for the shopping list. *@
+@using BuyAndCook.Application.Abstractions
+@using BuyAndCook.Application.Models.Metro
+@using BuyAndCook.Domain.Models
+@inject IGroceryProviderRegistry GroceryProviderRegistry
+@inject IExternalLinkService ExternalLinkService
+@inject IClipboardService ClipboardService
+@inject IMetroCartService MetroCartService
+@inject MetroApiSettings MetroApiSettings
+@inject NavigationManager NavigationManager
+
+<section class="ui-metro" lang="en">
+    <h3>Send to Metro</h3>
+    <p class="ui-muted">Metro public UA web currently exposes product search, not a public anonymous checkout cart.</p>
+    @if (!string.IsNullOrWhiteSpace(_metroQueries))
+    {
+        <div class="ui-queries" data-testid="metro-queries">@_metroQueries</div>
+    }
+    <div class="ui-actions">
+        <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroQueries" disabled="@string.IsNullOrWhiteSpace(_metroQueries)">Copy list</button>
+        <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetro" disabled="@(ShoppingList.Count == 0)">Open Metro</button>
+    </div>
+</section>
+<section class="ui-metro" lang="en" data-testid="metro-card">
+    <h3>Metro cart link</h3>
+    <p class="ui-muted">Build a real Metro anonymous cart from your shopping list.</p>
+    @if (!MetroApiSettings.PublicAnonymousCartEnabled)
+    {
+        <p class="ui-muted">Metro currently disables public anonymous-cart checkout on `shop.metro.ua` for UA, so use the internal cart viewer and Metro search fallback.</p>
+    }
+    @if (!string.IsNullOrWhiteSpace(_metroCartError))
+    {
+        <div class="ui-error">@_metroCartError</div>
+    }
+    @if (!string.IsNullOrWhiteSpace(_metroCartStatus))
+    {
+        <p class="ui-muted">@_metroCartStatus</p>
+    }
+    @if (_metroCart != null)
+    {
+        <p class="ui-muted">Cart link:</p>
+        @if (!string.IsNullOrWhiteSpace(GetMetroCartShareUrl()))
+        {
+            <a class="ui-link" href="@GetMetroCartShareUrl()" target="_blank" rel="noopener">@GetMetroCartShareUrl()</a>
+        }
+        <div class="ui-actions">
+            <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetroCartShareLinkAsync">Open</button>
+            <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroCartShareLinkAsync">Copy</button>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
+        {
+            <p class="ui-muted">Metro basket:</p>
+            <a class="ui-link" href="@MetroApiSettings.BasketUrl" target="_blank" rel="noopener">@MetroApiSettings.BasketUrl</a>
+            <div class="ui-actions">
+                <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetroBasketAsync">Open</button>
+                <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroBasketAsync">Copy</button>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(GetMetroRestoreBookmarklet()))
+        {
+            <p class="ui-muted">Metro web restore:</p>
+            <p class="ui-muted">This bookmarklet restores the exact Metro anonymous cart state on `shop.metro.ua`. Metro’s public UA site currently hides the cart UI, so treat this as an experimental handoff.</p>
+            <div class="ui-actions">
+                <a class="ui-link" data-testid="metro-restore-bookmarklet-link" href="@GetMetroRestoreBookmarklet()" @onclick:preventDefault="true">Drag to bookmarks bar</a>
+                <button type="button" class="ui-btn ui-btn-outline" data-testid="metro-restore-bookmarklet-copy" data-bookmarklet="@GetMetroRestoreBookmarklet()" @onclick="CopyMetroRestoreBookmarkletAsync">Copy restore bookmarklet</button>
+            </div>
+        }
+    }
+    <div class="ui-actions">
+        <button type="button" class="ui-btn ui-btn-outline" data-testid="metro-cart-link-create" @onclick="CreateMetroCartLinkAsync" disabled="@(_metroCartBusy || ShoppingList.Count == 0)">Create Metro cart link</button>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public List<Ingredient> ShoppingList { get; set; } = default!;
+
+    private List<Ingredient>? _list; // the list that the cart and the export below belong to
+    private GroceryExport? _metroExport;
+    private string _metroQueries = string.Empty;
+    private bool _metroCartBusy;
+    private readonly List<string> _metroCartSkipped = new();
+    private string _metroCartError = string.Empty;
+    private string _metroCartStatus = string.Empty;
+    private MetroCart? _metroCart;
+
+    // The page makes a new list each time the dishes change: the cart made for the old one is forgotten.
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_list, ShoppingList))
+        {
+            return;
+        }
+
+        _list = ShoppingList;
+        _metroCart = null;
+        _metroCartError = string.Empty;
+        _metroCartStatus = string.Empty;
+        _metroCartSkipped.Clear();
+        UpdateMetroExport();
+    }
+
+    private async Task OpenMetro()
+    {
+        var url = GetMetroSearchUrl();
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        await ExternalLinkService.OpenAsync(url);
+    }
+
+    private async Task CopyMetroQueries()
+    {
+        if (string.IsNullOrWhiteSpace(_metroQueries))
+        {
+            return;
+        }
+
+        await ClipboardService.SetTextAsync(_metroQueries);
+    }
+
+    private void UpdateMetroExport()
+    {
+        var provider = GetMetroProvider();
+        if (provider == null || ShoppingList.Count == 0)
+        {
+            _metroExport = null;
+            _metroQueries = string.Empty;
+            return;
+        }
+
+        _metroExport = provider.BuildExport(ShoppingList);
+        _metroQueries = _metroExport == null ? string.Empty : string.Join("\n", _metroExport.SearchQueries);
+    }
+
+    private IGroceryProvider? GetMetroProvider()
+    {
+        return GroceryProviderRegistry.GetProvider("metro");
+    }
+
+    private async Task CreateMetroCartLinkAsync()
+    {
+        _metroCartError = string.Empty;
+        _metroCartStatus = string.Empty;
+        _metroCartSkipped.Clear();
+
+        if (ShoppingList.Count == 0)
+        {
+            _metroCartError = "Generate a shopping list first.";
+            return;
+        }
+
+        var searchTerms = ShoppingList
+            .Select(item => item.Name.Trim())
+            .Where(term => term.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (searchTerms.Count == 0)
+        {
+            _metroCartError = "Shopping list has no items to search.";
+            return;
+        }
+
+        _metroCartBusy = true;
+        _metroCartStatus = "Creating Metro cart and adding items...";
+
+        try
+        {
+            var result = await MetroCartService.BuildCartAsync(searchTerms);
+            _metroCart = result.Cart;
+            _metroCartSkipped.AddRange(result.SkippedTerms);
+            _metroCartStatus = BuildMetroCartLinkStatus(result);
+        }
+        catch (Exception ex)
+        {
+            _metroCartError = $"Unable to build Metro cart. {ex.Message}";
+            Console.WriteLine($"Metro cart link build failed: {ex.Message}");
+        }
+        finally
+        {
+            _metroCartBusy = false;
+        }
+    }
+
+    private string BuildMetroCartLinkStatus(MetroCartBuildResult result)
+    {
+        var addedLabel = result.AddedCount == 1 ? "1 item" : $"{result.AddedCount} items";
+        var status = $"Added {addedLabel} to Metro cart.";
+
+        if (result.SkippedTerms.Count > 0)
+        {
+            var preview = string.Join(", ", result.SkippedTerms.Take(3));
+            if (result.SkippedTerms.Count > 3)
+            {
+                preview = $"{preview}...";
+            }
+
+            status = $"{status} Skipped {result.SkippedTerms.Count}: {preview}.";
+        }
+
+        if (!MetroApiSettings.PublicAnonymousCartEnabled)
+        {
+            status = $"{status} Metro public UA checkout currently hides anonymous carts.";
+        }
+
+        return status;
+    }
+
+    private string? GetMetroCartShareUrl()
+    {
+        if (_metroCart == null ||
+            string.IsNullOrWhiteSpace(_metroCart.Id) ||
+            string.IsNullOrWhiteSpace(_metroCart.StoreId) ||
+            string.IsNullOrWhiteSpace(_metroCart.AnonUserId))
+        {
+            return null;
+        }
+
+        var baseUri = NavigationManager.BaseUri.TrimEnd('/');
+        return $"{baseUri}/metro/cart/{Uri.EscapeDataString(_metroCart.Id)}?storeId={Uri.EscapeDataString(_metroCart.StoreId)}&anonUserId={Uri.EscapeDataString(_metroCart.AnonUserId)}";
+    }
+
+    private string? GetMetroRestoreBookmarklet()
+    {
+        if (_metroCart == null ||
+            string.IsNullOrWhiteSpace(_metroCart.Id) ||
+            string.IsNullOrWhiteSpace(_metroCart.StoreId) ||
+            string.IsNullOrWhiteSpace(_metroCart.AnonUserId))
+        {
+            return null;
+        }
+
+        return MetroWebCartRestore.BuildBookmarklet(
+            _metroCart.Id,
+            _metroCart.StoreId,
+            _metroCart.AnonUserId,
+            MetroApiSettings.BasketUrl);
+    }
+
+    private string GetMetroSearchUrl()
+    {
+        var firstQuery = _metroExport?.SearchQueries.FirstOrDefault(query => !string.IsNullOrWhiteSpace(query));
+        if (string.IsNullOrWhiteSpace(firstQuery))
+        {
+            return MetroApiSettings.ShopUrl;
+        }
+
+        return $"{MetroApiSettings.ShopUrl.TrimEnd('/')}/search?q={Uri.EscapeDataString(firstQuery)}";
+    }
+
+    private async Task OpenMetroCartShareLinkAsync()
+    {
+        var url = GetMetroCartShareUrl();
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        await ExternalLinkService.OpenAsync(url);
+    }
+
+    private async Task CopyMetroCartShareLinkAsync()
+    {
+        var url = GetMetroCartShareUrl();
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        await ClipboardService.SetTextAsync(url);
+    }
+
+    private async Task CopyMetroRestoreBookmarkletAsync()
+    {
+        var bookmarklet = GetMetroRestoreBookmarklet();
+        if (string.IsNullOrWhiteSpace(bookmarklet))
+        {
+            return;
+        }
+
+        await ClipboardService.SetTextAsync(bookmarklet);
+        _metroCartStatus = "Metro restore bookmarklet copied.";
+    }
+
+    private async Task OpenMetroBasketAsync()
+    {
+        if (string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
+        {
+            return;
+        }
+
+        await ExternalLinkService.OpenAsync(MetroApiSettings.BasketUrl);
+    }
+
+    private async Task CopyMetroBasketAsync()
+    {
+        if (string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
+        {
+            return;
+        }
+
+        await ClipboardService.SetTextAsync(MetroApiSettings.BasketUrl);
+    }
+}
