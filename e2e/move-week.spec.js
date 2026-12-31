@@ -33,6 +33,14 @@ for (const width of [360, 1440]) {
   test(`moves a whole week at ${width}px`, async ({ page, request, browserName }) => {
     test.setTimeout(120000);
     await page.setViewportSize({ width, height: 800 });
+    // The browser's messages, kept back when asked: the server is then as slow as wanted.
+    let holding = false;
+    const held = [];
+    await page.routeWebSocket(/_blazor/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => holding ? held.push(() => server.send(message)) : server.send(message));
+      server.onMessage((message) => ws.send(message));
+    });
     const account = await register(page);
     const login = await request.post('/api/auth/login', { data: account });
     const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
@@ -92,10 +100,13 @@ for (const width of [360, 1440]) {
     await date.fill('2027-03-08');
     await expect(dialog).toContainText('Буде перенесено 3 страви.');
 
-    // A double press moves once.
+    // A double press moves once. Both come before the move ends: a press after it is on the opener and reopens.
     await save.focus();
+    holding = true;
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
+    holding = false;
+    held.forEach((send) => send());
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(/week=2027-03-08$/);
     const report = `Перенесено 3 страви на 8–14 березня${in2027}. На місці залишилося: 1 страва`;

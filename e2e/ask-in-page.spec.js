@@ -25,6 +25,8 @@ const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]'
 const at = (page, pathname) => expect(page).toHaveURL((url) => url.pathname === pathname);
 // Not page.goBack(): the address is put back while the question waits.
 const back = (page) => page.evaluate(() => history.back());
+// The page's clock stands still, so that two presses are close in time on a machine of any speed.
+const freeze = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
 
 // The connection to the server, which can be dropped; the browser connects again by itself.
 async function connection(page) {
@@ -319,6 +321,24 @@ test('the delete question: focus, double presses, Escape', async ({ page }) => {
   expect(count(name)).toBe(0);
 });
 
+test('a second press after keeping the recipe leaves the focus on the delete button', async ({ page }) => {
+  await page.clock.install();
+  await start(page);
+  await ownRecipe(page, `Фокус ${Date.now()}`);
+  await activate(remove(page));
+  await expect(question(page)).toBeFocused();
+  await pastRepeat(page);
+  const box = await answer(page, 'Залишити').boundingBox();
+  const point = [box.x + box.width / 2, box.y + box.height / 2];
+
+  await freeze(page);
+  await page.mouse.click(...point);
+  await expect(remove(page)).toBeFocused();
+  // The server has already answered: a press on what is now there would take the focus.
+  await page.mouse.click(...point);
+  await expect(remove(page)).toBeFocused();
+});
+
 test('a second press on the yes does not reach the page behind the closed panel', async ({ page }) => {
   await start(page);
   const name = `Позаду ${Date.now()}`;
@@ -422,8 +442,7 @@ test('an answer given before the question is acknowledged leaves the page workin
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 360, height: 640 }, hasTouch: true });
 
-  // A long recipe scrolled to its end. The page's clock stands still when asked, so that the two taps of a double
-  // tap are close in time on a machine of any speed.
+  // A long recipe scrolled to its end, under a clock that can be stopped.
   async function longRecipe(page) {
     await page.clock.install();
     await start(page);
@@ -432,7 +451,6 @@ test.describe('on a phone', () => {
     await page.locator('.ui-recipe-panel .ui-panel-scroll').evaluate((el) => el.scrollTo(0, el.scrollHeight));
     return name;
   }
-  const freeze = async (page) => page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
   const under = (page, point) => page.evaluate(([x, y]) => document.elementFromPoint(x, y).textContent.trim(), point);
 
   test('a double tap on delete does not answer the question', async ({ page }) => {
@@ -443,8 +461,8 @@ test.describe('on a phone', () => {
     await freeze(page);
     await page.touchscreen.tap(...point);
     await expect(question(page)).toBeFocused();
-    // The premise: the yes is now under the finger.
-    expect(await under(page, point)).toBe('Видалити');
+    // The premise: the yes is now under the finger. WebKit may scroll to the question after it has the focus.
+    await expect.poll(() => under(page, point)).toBe('Видалити');
     await page.touchscreen.tap(...point);
     await page.waitForTimeout(1000);
     expect(count(name)).toBe(1);
