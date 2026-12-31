@@ -65,11 +65,11 @@
                 }
                 <div class="@(searching && found == 0 ? "ui-empty" : "ui-help-found")">
                     @* Always on the page, so a screen reader announces what appears in it. *@
-                    <div role="status">
+                    @* Without a match a short text that stays the same is announced, not the query at every letter. *@
+                    <div role="status" class="@(searching && found == 0 ? "ui-sr" : null)">
                         @if (searching && found == 0)
                         {
-                            <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
-                            <p class="ui-muted">Напиши інакше або коротше, наприклад «пароль», чи покажи всі розділи.</p>
+                            @:Нічого не знайдено
                         }
                         else if (searching)
                         {
@@ -78,6 +78,10 @@
                     </div>
                     @if (searching && found == 0)
                     {
+                        <div>
+                            <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
+                            <p class="ui-muted">Напиши інакше або коротше, наприклад «пароль», чи покажи всі розділи.</p>
+                        </div>
                         <button type="button" class="ui-btn ui-btn-outline" @onclick="ClearAsync">Показати всі розділи</button>
                     }
                 </div>
@@ -199,30 +203,44 @@
     private const string LoginUrl = "/login?returnUrl=%2Fhelp";
 
     // Terms: what a person would type to find the section. Only what its text really says.
-    private sealed record Topic(string Title, string Terms);
+    public sealed record Topic(string Title, string Terms);
 
     private static readonly Topic Finding = new("Як знайти рецепт", "пошук страва продукт інгредієнти категорії");
     private static readonly Topic Menus = new("Готові меню", "тиждень сніданок обід вечеря тема автор страва календар");
-    private static readonly Topic Account = new("Коли потрібен акаунт", "вхід увійти реєстрація зареєструватися кроки приготування джерело");
-    private static readonly Topic Own = new("Свої рецепти", "додати власний інгредієнти посилання імпорт редагувати змінити видалити");
+    private static readonly Topic Account = new("Коли потрібен акаунт", "вхід увійти реєстрація зареєструватися кроки приготування джерело збережені");
+    private static readonly Topic Own = new("Свої рецепти", "свій додати власний інгредієнти посилання імпорт редагувати змінити видалити");
     private static readonly Topic Plan = new("План і календар", "порції порція сніданок обід вечеря день страва додати");
-    private static readonly Topic Shopping = new("Список покупок", "продукти грами кілограми мілілітри літри одиниці за смаком куплені");
-    private static readonly Topic Cart = new("Кошик Сільпо", "silpo замовлення оплата товари кількість продукти");
+    private static readonly Topic Shopping = new("Список покупок", "продукти грами кілограми мілілітри літри столові ложки одиниці за смаком");
+    private static readonly Topic Cart = new("Кошик Сільпо", "silpo замовлення оплата оплатити товари кількість продукти куплені");
     private static readonly Topic Sources = new("Звідки рецепти", "джерело оригінал автор сайти посилання");
 
-    private Topic SignInHelp => new("Не вдається увійти",
-        "вхід увійти реєстрація зареєструватися акаунт пароль забув відновити email пошта блокується "
-        + string.Join(' ', _providers?.Select(provider => provider.DisplayName) ?? [])
-        + (Reset.Enabled ? " лист спам посилання" : ""));
+    private static Topic SignInTopic(IEnumerable<string?> providers, bool reset) => new("Не вдається увійти",
+        "можу вхід увійти реєстрація зареєструватися акаунт пароль пам'ятаю забув забутий відновити email пошта блокується заблоковано "
+        + string.Join(' ', providers)
+        + (reset ? " новий лист спам посилання" : ""));
 
-    private IEnumerable<Topic> Topics => [Finding, Menus, Account, SignInHelp, Own, Plan, Shopping, Cart, Sources];
+    public static IReadOnlyList<Topic> AllTopics(IEnumerable<string?> providers, bool reset) =>
+        [Finding, Menus, Account, SignInTopic(providers, reset), Own, Plan, Shopping, Cart, Sources];
 
-    // Every typed word has to be in the title or the terms.
-    private bool Hidden(Topic topic)
+    private Topic SignInHelp => SignInTopic(_providers?.Select(provider => provider.DisplayName) ?? [], Reset.Enabled);
+
+    private IReadOnlyList<Topic> Topics => AllTopics(_providers?.Select(provider => provider.DisplayName) ?? [], Reset.Enabled);
+
+    // Every typed word has to begin a word of the title or the terms. Words of 1-2 letters (як, не, на) count only
+    // when there is nothing longer. A word of 5+ letters goes without its last two: the ending changes (забула, забув).
+    public static bool Matches(Topic topic, string query)
     {
-        var text = SearchText.Plain($"{topic.Title} {topic.Terms}");
-        return !SearchText.Plain(_query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).All(word => RecipeSearch.Has(text, word));
+        var words = SearchText.Plain(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Any(word => word.Length > 2))
+        {
+            words = [.. words.Where(word => word.Length > 2)];
+        }
+
+        var text = SearchText.Plain($" {topic.Title} {topic.Terms}");
+        return words.All(word => RecipeSearch.Has(text, " " + (word.Length >= 5 ? word[..^2] : word)));
     }
+
+    private bool Hidden(Topic topic) => !Matches(topic, _query);
 
     // The pressed button goes away: the focus stays at the search.
     private async Task ClearAsync()

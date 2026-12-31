@@ -45,9 +45,9 @@
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script>
-        // /help#vhid: a key or a press before the circuit is live keeps it from moving the focus (Routes.razor).
+        // /help#vhid: a key, a press or the wheel before the circuit is live keeps it from moving the focus (Routes.razor).
         if (location.hash === '#vhid') {
-            for (const type of ['keydown', 'pointerdown']) {
+            for (const type of ['keydown', 'pointerdown', 'wheel']) {
                 addEventListener(type, () => document.documentElement.dataset.touched = '', { capture: true, once: true });
             }
         }

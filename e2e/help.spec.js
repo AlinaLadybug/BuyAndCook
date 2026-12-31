@@ -165,8 +165,10 @@ test('a search without a match says what to do and shows everything again', asyn
   await expect(status).toHaveText('');
   await field(page).fill('абракадабра');
   await expect(shown(page)).toHaveCount(0);
-  await expect(status).toContainText('Нічого не знайшли за запитом «абракадабра»');
-  await expect(status).toContainText('Напиши інакше або коротше');
+  // Announced without the query, which is only shown.
+  await expect(status).toHaveText('Нічого не знайдено');
+  await expect(help(page).getByText('Нічого не знайшли за запитом «абракадабра»')).toBeVisible();
+  await expect(help(page).getByText('Напиши інакше або коротше')).toBeVisible();
   await page.getByRole('button', { name: 'Показати всі розділи' }).click();
   await expect(shown(page)).toHaveCount(9);
   await expect(field(page)).toHaveValue('');
@@ -177,8 +179,10 @@ test('a search without a match says what to do and shows everything again', asyn
 test('the search fits every width', async ({ page }) => {
   await page.goto('/help');
   await expect(field(page)).toBeEnabled();
-  for (const [name, query] of [['match', 'список'], ['none', 'абракадабра'.repeat(8)]]) {
+  for (const [query, titles] of [['список', ['Список покупок']], ['абракадабра'.repeat(8), []]]) {
     await field(page).fill(query);
+    await expect(shown(page)).toHaveText(titles);
+    await expect(help(page).getByRole('status')).toContainText(titles.length ? 'Знайдено: 1' : 'Нічого не знайдено');
     for (const width of [320, 360, 768, 1440]) {
       await page.setViewportSize({ width, height: 800 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -218,16 +222,26 @@ test('the sign-in section does not take the focus from where the person has put 
   // The circuit starts only after the person has moved.
   let release;
   const held = new Promise((resolve) => { release = resolve; });
+  let asked = false;
+  let answered = false;
   await page.routeWebSocket(/\/_blazor\?/, async (socket) => {
     await held;
     const server = socket.connectToServer();
-    socket.onMessage((message) => server.send(message));
-    server.onMessage((message) => socket.send(message));
+    socket.onMessage((message) => {
+      answered ||= asked && message.includes('EndInvokeJSFromDotNet');
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      asked ||= message.includes('focusBySelector');
+      socket.send(message);
+    });
   });
   await page.goto('/help#vhid');
   await footerLink(page).focus();
   await page.keyboard.press('Shift+Tab');
   release();
   await expect(field(page)).toBeEnabled();
+  // The focus is moved after the render: look only once the browser has done what it was asked.
+  await expect.poll(() => answered).toBe(true);
   await expect(signInHeading(page)).not.toBeFocused();
 });
