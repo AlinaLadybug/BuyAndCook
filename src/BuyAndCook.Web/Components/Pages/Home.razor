@@ -350,6 +350,10 @@
     private List<(Ingredient Item, List<Recipe> Recipes)> _listLines = new();
     private const string PlanLoadFailed = "Не вдалося завантажити план.";
     private string _mealPlanError = string.Empty;
+    private const string AddFailed = "Не вдалося додати рецепт у план. Спробуй ще раз.";
+    private const string SaveFailed = "Не вдалося зберегти рецепт. Спробуй ще раз.";
+    private string? _failed; // the "failed" parameter of the address: what was not done after sign-in
+    private string? _failedRecipeId; // the recipe that AddFailed or SaveFailed is about
     private bool _planFailed; // the shown plan lacks what is stored
     private bool _isInteractive;
     private string? _userId; // null for a guest
@@ -411,6 +415,7 @@
         _recipeId = parameters.TryGetValue("recipe", out var recipe) ? recipe.ToString() : null;
         _openList = parameters.ContainsKey("list");
         _justAdded = parameters.ContainsKey("added");
+        _failed = parameters.TryGetValue("failed", out var failed) ? failed.ToString() : null;
         _timeParameter = parameters.TryGetValue("time", out var time) ? time.ToString() : null;
         _time = ParseTime(_timeParameter);
         _categoryParameter = parameters.TryGetValue("category", out var key) ? key.ToString() : null;
@@ -461,7 +466,8 @@
             ["category"] = _category.Key,
             ["author"] = _author,
             ["list"] = null,
-            ["added"] = null
+            ["added"] = null,
+            ["failed"] = null
         });
         try
         {
@@ -497,6 +503,7 @@
         {
             Logger.LogError(ex, "Recipe loading failed");
             _loadFailed = true;
+            await ShowRecipeFromAddressAsync();
             return;
         }
 
@@ -646,6 +653,12 @@
         // Not ready yet: the first render or the end of loading calls this again.
         if (_module == null || _recipes == null)
         {
+            // No recipes will come, yet the parameter must not say it again after a reload.
+            if (_loadFailed && _failed != null)
+            {
+                await WriteAddressAsync();
+            }
+
             return;
         }
 
@@ -669,6 +682,8 @@
         {
             var justAdded = _justAdded && found.IsOwn;
             _justAdded = false;
+            var failedHere = _failed;
+            _failed = null;
             await OpenRecipeAsync(found);
             if (justAdded)
             {
@@ -677,11 +692,15 @@
                 StateHasChanged();
             }
 
+            ShowFailure(failedHere, found.Id);
             return;
         }
 
         // The state changes before any await: the next address may arrive meanwhile.
         var unknown = _recipeId != null;
+        var missing = _recipeId;
+        var failed = _failed;
+        _failed = null;
         // The author's name was followed from the panel.
         var toAuthor = _activeRecipe != null && _recipeId == null && _author != null;
         _activeRecipe = null;
@@ -694,10 +713,33 @@
             await _module.InvokeVoidAsync("showFromTop", _authorTitle);
         }
 
-        if (unknown)
+        if (unknown || failed != null)
         {
             await WriteAddressAsync();
         }
+
+        ShowFailure(failed, missing);
+    }
+
+    // Not said when the recipe is there after all: the write can succeed and its reply get lost.
+    // An error already shown, such as PlanLoadFailed, stays.
+    private void ShowFailure(string? failed, string? recipeId)
+    {
+        var message = failed switch
+        {
+            "add" when !_selectedIds.Contains(recipeId ?? "") => AddFailed,
+            "save" when _savedIds?.Contains(recipeId ?? "") != true => SaveFailed,
+            _ => null
+        };
+        if (message == null || _userId == null || _mealPlanError.Length > 0)
+        {
+            return;
+        }
+
+        _mealPlanError = message;
+        _failedRecipeId = recipeId;
+        // After the panel is open: an alert is announced when it appears.
+        StateHasChanged();
     }
 
     private async Task OnRecipeClosedAsync()
@@ -897,6 +939,12 @@
         _activeRecipe = recipe;
         _recipeId = recipe.Id;
         _added = _deleted = _deleteError = string.Empty;
+        // Not to be read as said about this recipe.
+        if (recipe.Id != _failedRecipeId && _mealPlanError is AddFailed or SaveFailed)
+        {
+            _mealPlanError = string.Empty;
+        }
+
         // The content must be on the page before the dialog opens and takes the focus.
         StateHasChanged();
         await _module!.InvokeVoidAsync("open", _recipeDialog);
