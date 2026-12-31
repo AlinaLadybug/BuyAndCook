@@ -206,17 +206,18 @@
     public sealed record Topic(string Title, string Terms);
 
     private static readonly Topic Finding = new("Як знайти рецепт", "пошук страва продукт інгредієнти категорії");
-    private static readonly Topic Menus = new("Готові меню", "тиждень сніданок обід вечеря тема автор страва календар");
-    private static readonly Topic Account = new("Коли потрібен акаунт", "вхід увійти реєстрація зареєструватися кроки приготування джерело збережені");
-    private static readonly Topic Own = new("Свої рецепти", "свій додати власний інгредієнти посилання імпорт редагувати змінити видалити");
+    private static readonly Topic Menus = new("Готові меню", "тиждень сніданок обід вечеря тема автор страва календар додати тижня");
+    private static readonly Topic Account = new("Коли потрібен акаунт", "вхід увійти реєстрація зареєструватися кроки приготування джерело збережені рецепти");
+    private static readonly Topic Own = new("Свої рецепти", "свій додати власний інгредієнти посилання імпорт редагувати змінити видалити зберегти");
     private static readonly Topic Plan = new("План і календар", "порції порція сніданок обід вечеря день страва додати");
-    private static readonly Topic Shopping = new("Список покупок", "продукти грами кілограми мілілітри літри столові ложки одиниці за смаком");
+    private static readonly Topic Shopping = new("Список покупок", "продукти грами кілограми мілілітри літри столові ложки ложок одиниці за смаком");
     private static readonly Topic Cart = new("Кошик Сільпо", "silpo замовлення оплата оплатити товари кількість продукти куплені");
     private static readonly Topic Sources = new("Звідки рецепти", "джерело оригінал автор сайти посилання");
 
     private static Topic SignInTopic(IEnumerable<string?> providers, bool reset) => new("Не вдається увійти",
-        "можу вхід увійти реєстрація зареєструватися акаунт пароль пам'ятаю забув забутий відновити email пошта блокується заблоковано "
+        "можу вхід увійти реєстрація зареєструватися акаунт пароль пам'ятаю забув забутий відновити email пошта блокується заблоковано відновлення скинути зайти логін "
         + string.Join(' ', providers)
+        + (providers.Any() ? " через додати" : "")
         + (reset ? " новий лист спам посилання" : ""));
 
     public static IReadOnlyList<Topic> AllTopics(IEnumerable<string?> providers, bool reset) =>
@@ -227,17 +228,21 @@
     private IReadOnlyList<Topic> Topics => AllTopics(_providers?.Select(provider => provider.DisplayName) ?? [], Reset.Enabled);
 
     // Every typed word has to begin a word of the title or the terms. Words of 1-2 letters (як, не, на) count only
-    // when there is nothing longer. A word of 5+ letters goes without its last two: the ending changes (забула, забув).
+    // when there is nothing longer. A word of 5+ letters goes without its last two, but keeps four: the ending changes
+    // (забула, забув). Punctuation around a word does not count.
     public static bool Matches(Topic topic, string query)
     {
-        var words = SearchText.Plain(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var words = SearchText.Plain(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => word.Trim('«', '»', '"', '“', '”', '„', ',', '.', '?', '!'))
+            .Where(word => word.Length > 0)
+            .ToArray();
         if (words.Any(word => word.Length > 2))
         {
             words = [.. words.Where(word => word.Length > 2)];
         }
 
         var text = SearchText.Plain($" {topic.Title} {topic.Terms}");
-        return words.All(word => RecipeSearch.Has(text, " " + (word.Length >= 5 ? word[..^2] : word)));
+        return words.All(word => RecipeSearch.Has(text, " " + (word.Length >= 5 ? word[..Math.Max(4, word.Length - 2)] : word)));
     }
 
     private bool Hidden(Topic topic) => !Matches(topic, _query);
