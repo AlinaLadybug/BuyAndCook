@@ -624,6 +624,8 @@
             {
                 await _module.InvokeVoidAsync("start");
                 _android = await _module.InvokeAsync<bool>("isAndroid");
+                // Completion of OnAfterRenderAsync does not rerender: a result already on screen would keep the website-only button.
+                StateHasChanged();
             }
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
