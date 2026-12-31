@@ -4,9 +4,11 @@ using BuyAndCook.Domain.Models;
 using BuyAndCook.Web.Components.Pages;
 using BuyAndCook.Web.Data;
 using BuyAndCook.Web.Services;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.JSInterop;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -63,6 +65,46 @@ public sealed class HomeStateTests : IDbContextFactory<AppDbContext>, IDisposabl
         // The next refresh is about the list again.
         await (Task)Call("RefreshListAsync")!;
         Assert.Equal("", Get("_mealPlanError"));
+    }
+
+    // The catalogue did not load, so none of them was acted on; typing in the search rewrites the address.
+    [Theory]
+    [InlineData("failed=save")]
+    [InlineData("added=1")]
+    [InlineData("list=1")]
+    public async Task Typing_keeps_what_the_address_has_not_told_yet(string parameter)
+    {
+        var module = new Module();
+        Set("NavigationManager", new Address($"http://localhost/?{parameter}"));
+        Set("_module", module);
+        Set("_userId", "a");
+        Call("ReadAddress", $"http://localhost/?{parameter}");
+        Set("_query", "soup");
+
+        await (Task)Call("WriteAddressAsync")!;
+
+        Assert.Contains(parameter, module.Written!.Split('?', '&'));
+    }
+
+    private sealed class Address : NavigationManager
+    {
+        public Address(string uri) => Initialize("http://localhost/", uri);
+    }
+
+    private sealed class Module : IJSObjectReference
+    {
+        public string? Written { get; private set; }
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
+        {
+            Written = (string)args![0]!;
+            return default;
+        }
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
+            InvokeAsync<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => default;
     }
 
     private object? Call(string method, params object[] arguments) =>

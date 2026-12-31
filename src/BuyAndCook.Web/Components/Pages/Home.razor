@@ -466,9 +466,10 @@
             ["time"] = TimeLimit,
             ["category"] = _category.Key,
             ["author"] = _author,
-            ["list"] = null,
-            ["added"] = null,
-            ["failed"] = null
+            // Not acted on yet (the recipes did not load): a reload must still know of these.
+            ["list"] = _openList && _userId != null ? "1" : null,
+            ["added"] = _justAdded ? "1" : null,
+            ["failed"] = _failed
         });
         try
         {
@@ -704,6 +705,7 @@
         // The state changes before any await: the next address may arrive meanwhile.
         var unknown = _recipeId != null;
         var missing = _recipeId;
+        _justAdded = false;
         var failed = _failed;
         _failed = null;
         // The author's name was followed from the panel.
