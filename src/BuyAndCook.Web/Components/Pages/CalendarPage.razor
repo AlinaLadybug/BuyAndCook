@@ -1177,6 +1177,16 @@
         try
         {
             var all = await UserData.GetCalendarAsync(_userId, from, from.AddDays(6));
+            // The store counts every own recipe, one added in another tab since the page was loaded too.
+            if (all.Any(entry => OwnRecipe.IsOwnId(entry.RecipeId) && !_recipes.ContainsKey(entry.RecipeId)))
+            {
+                // Added to, not replaced: the week on screen may still name a recipe deleted elsewhere.
+                foreach (var recipe in await UserData.GetOwnRecipesAsync(_userId))
+                {
+                    _recipes[recipe.Id] = recipe;
+                }
+            }
+
             var source = all.Where(entry => _recipes.ContainsKey(entry.RecipeId)).ToList();
             var shift = to.DayNumber - from.DayNumber;
             var taken = (await UserData.GetCalendarAsync(_userId, to, to.AddDays(6)))
