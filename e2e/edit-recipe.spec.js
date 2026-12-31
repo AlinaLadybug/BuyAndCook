@@ -197,6 +197,20 @@ test('a change made meanwhile: saving over it takes one press of its own', async
   expect(stored(id).Name).toBe(`${name} з другої`);
 });
 
+// SignalR may put several messages in one frame, each after its length (a varint).
+function* messages(frame) {
+  for (let start = 0, end; start < frame.length; start = end) {
+    let at = start, length = 0, shift = 0, byte;
+    do {
+      byte = frame[at++];
+      length |= (byte & 127) << shift;
+      shift += 7;
+    } while (byte & 128);
+    end = at + length;
+    yield frame.subarray(start, end);
+  }
+}
+
 test('a second change before the answer is asked about anew, not overwritten', async ({ page }) => {
   // What the server draws can be kept from the second tab: its question then stays on the screen.
   const held = [];
@@ -205,8 +219,12 @@ test('a second change before the answer is asked about anew, not overwritten', a
   const { id, name, other } = await conflict(page, (tab) => tab.routeWebSocket(/_blazor/, (ws) => {
     socket = ws;
     ws.connectToServer().onMessage((message) => {
-      if (holding && message.includes('JS.RenderBatch')) held.push(message);
-      else ws.send(message);
+      if (!holding || typeof message === 'string') return ws.send(message);
+      // Only the drawing is held: a browser call in the same frame must arrive, or the server waits for its answer.
+      for (const part of messages(message)) {
+        if (part.includes('JS.RenderBatch')) held.push(part);
+        else ws.send(part);
+      }
     });
   }));
   query((db) => db.prepare('UPDATE OwnRecipes SET Name = ? WHERE Id = ?').run(`${name} з телефону`, id));

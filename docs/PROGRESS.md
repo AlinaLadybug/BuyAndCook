@@ -73,6 +73,8 @@
 
 Safari та Firefox: раз `npx playwright install webkit firefox`, далі `E2E_BROWSERS=webkit,firefox SILPO_API_STUB=true npx playwright test` (ще є `iphone`; один рушій вибирає `--project=webkit`). Без змінної запускається лише Chromium.
 
+На GitHub (`.github/workflows/tests.yml`) для кожного PR і push у `main` запускаються тести .NET, увесь набір Playwright (для PR у Chromium; для push у `main` і ручного запуску `workflow_dispatch` у Chromium, WebKit і Firefox), перевірка типів і тести застосунку та тести імпортера; дивимося на одну перевірку `tests-passed`. На Mac проганяємо лише змінені spec-файли. Тест, що пройшов тільки з повтору, видно в підсумку запуску як flaky.
+
 ## Відомі проблеми
 - На телефоні після оновлення сторінки натиснута вкладка категорії може бути за краєм рядка; фільтр при цьому працює.
 - Повільний зв'язок: якщо відкрити рецепт і за частку секунди натиснути на автора, «Назад» поверне до сітки, а не до рецепта.
