@@ -43,7 +43,7 @@
             @* Asked in the page: a native confirm stops the browser, and the server drops a silent connection. *@
             <div class="ui-ask" id="f-ask" tabindex="-1" role="alertdialog" aria-labelledby="f-ask-text" @key="@($"ask-{_imports}")">
                 <p id="f-ask-text">У формі вже є набране. Замінити його даними зі сторінки @pending.Address.Host?</p>
-                <button type="button" class="ui-btn ui-btn-outline" data-replace @onclick="ReplaceAsync">Замінити</button>
+                <button type="button" class="ui-btn ui-btn-outline" data-replace @onclick="() => ReplaceAsync(pending)">Замінити</button>
                 <button type="button" class="ui-btn ui-btn-outline" @onclick="KeepMine">Залишити моє</button>
             </div>
         }
@@ -273,8 +273,10 @@
     private string _importNote = "";
     private int _imports;
     private (RecipeDraft Recipe, Uri Address)? _pending; // a page that waits for a yes to replace the typed text
-    private bool _filling; // a page is taking the place of the text in the form
-    private CancellationTokenSource? _hold; // the browser has not yet said that the fields are locked
+    // Who is taking the place of the text in the form. One interrupted by a lost connection finds another here,
+    // or nobody: it then applies, opens and resets nothing.
+    private CancellationTokenSource? _fill;
+    private bool _filling => _fill != null;
     private bool _unlocking; // a save has failed; only the browser's fields are still to be opened
     private bool _reveal; // the import's error is to be scrolled into view
     private IJSObjectReference? _module;
@@ -502,6 +504,8 @@
 
             if (Model.IsEmpty())
             {
+                // The page is here: a lost answer of the fill must not keep the link waiting.
+                _import = null;
                 await FillAsync(recipe, page.Address!, agreed: false);
             }
             else
@@ -520,7 +524,10 @@
         }
         finally
         {
-            _import = null;
+            if (_import == import)
+            {
+                _import = null;
+            }
         }
 
         bool Stale() => import.IsCancellationRequested || _done;
@@ -538,19 +545,24 @@
         _focus = "ask";
     }
 
-    private async Task ReplaceAsync()
+    // shown: the page of the question that was pressed; on a slow line a later one may wait here already.
+    private async Task ReplaceAsync((RecipeDraft Recipe, Uri Address) shown)
     {
         if (_filling || _saving)
         {
             return;
         }
 
-        if (_pending is not { } page)
+        if (_pending is not { } page || page != shown)
         {
             // The browser locked the fields at the press. "Filling" until they are open: see UnlockAsync.
-            _filling = true;
+            using var opening = _fill = new CancellationTokenSource();
             await ReleaseAsync(refocus: false);
-            _filling = false;
+            if (_fill == opening)
+            {
+                _fill = null;
+            }
+
             return;
         }
 
@@ -567,15 +579,13 @@
     // Puts the page into the form. A save pressed meanwhile is not taken: the screen does not show the new text yet.
     private async Task FillAsync(RecipeDraft recipe, Uri address, bool agreed)
     {
-        using var hold = _hold = new CancellationTokenSource();
-        _filling = true;
+        using var hold = _fill = new CancellationTokenSource();
         var filled = false;
         try
         {
             // The fields lock first: what was typed before reaches the server before this call returns.
             await _module!.InvokeVoidAsync("hold", hold.Token, _form);
-            _hold = null;
-            if (_done)
+            if (_done || _fill != hold)
             {
                 return;
             }
@@ -612,15 +622,17 @@
         }
         finally
         {
-            _hold = null;
-            if (!_done && !_saving)
+            if (!_done && _fill == hold)
             {
                 // The new values go to the browser before the fields open.
                 StateHasChanged();
                 await ReleaseAsync(refocus: !filled);
             }
 
-            _filling = false;
+            if (_fill == hold)
+            {
+                _fill = null;
+            }
         }
     }
 
@@ -636,8 +648,16 @@
             return true;
         }
 
-        _hold?.Cancel();
-        _saving = _unlocking = _filling = false;
+        var fill = _fill;
+        _fill = null; // first: the interrupted one may go on right inside Cancel
+        fill?.Cancel();
+        _saving = _unlocking = false;
+        if (fill != null)
+        {
+            // The interrupted one may have lost its storing of the draft with the connection.
+            _ = StoreAsync();
+        }
+
         StateHasChanged();
         return false;
     }
@@ -865,16 +885,14 @@
             return;
         }
 
-        using var hold = _hold = new CancellationTokenSource();
-        _filling = true;
+        using var hold = _fill = new CancellationTokenSource();
         string? focus = null;
         try
         {
             await _module!.InvokeVoidAsync("hold", hold.Token, _form);
-            _hold = null;
             var latest = await Latest!();
             // A reconnect may have unlocked the form meanwhile: what was typed since then is not replaced.
-            if (_done || !_filling)
+            if (_done || _fill != hold)
             {
                 return;
             }
@@ -903,25 +921,26 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Own recipe loading failed");
-            _summary = "Не вдалося відкрити свіжу версію. Набране лишилося на місці, спробуй ще раз.";
+            if (_fill == hold)
+            {
+                _summary = "Не вдалося відкрити свіжу версію. Набране лишилося на місці, спробуй ще раз.";
+            }
         }
         finally
         {
-            _hold = null;
-            if (!_done && !_saving)
+            if (!_done && _fill == hold)
             {
                 // The new values go to the browser before the fields open.
                 StateHasChanged();
                 await ReleaseAsync(refocus: false);
             }
 
-            // Only now: a field that is still locked takes no focus.
-            if (_filling)
+            if (_fill == hold)
             {
+                // Only now: a field that is still locked takes no focus.
                 _focus = focus;
+                _fill = null;
             }
-
-            _filling = false;
         }
     }
 
