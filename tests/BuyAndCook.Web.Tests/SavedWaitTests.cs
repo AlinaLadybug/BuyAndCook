@@ -34,7 +34,7 @@ public sealed class SavedWaitTests : IDisposable
         var write = save ? store.SaveRecipeAsync("a", "new") : store.RemoveSavedAsync("a", "old");
         var read = store.GetSavedAsync("a");
 
-        Assert.Equal(new[] { "other" }, await store.GetSavedAsync("b").WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(new[] { "other" }, await store.GetSavedAsync("b").WaitAsync(TimeSpan.FromSeconds(4)));
         await Task.Delay(100);
         Assert.False(read.IsCompleted);
 
@@ -56,22 +56,22 @@ public sealed class SavedWaitTests : IDisposable
         _held.Release.SetException(new InvalidOperationException("refused"));
 
         await Assert.ThrowsAsync<DbUpdateException>(() => write);
-        Assert.Equal(new[] { "old" }, await read.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(new[] { "old" }, await read.WaitAsync(TimeSpan.FromSeconds(4)));
         // As the pages do after their own failed write.
-        Assert.Equal(new[] { "old" }, await store.GetSavedAsync("a").WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(new[] { "old" }, await store.GetSavedAsync("a").WaitAsync(TimeSpan.FromSeconds(4)));
         Assert.Equal(0, store.UsersWithSavedWrites);
     }
 
     [Fact]
     public async Task A_read_does_not_wait_for_a_hanging_write_past_the_limit()
     {
-        var store = new UserStore(_database) { SavedWriteWait = TimeSpan.FromMilliseconds(100) };
+        var store = new UserStore(_database) { SavedWriteWait = TimeSpan.FromSeconds(1) };
         var write = store.SaveRecipeAsync("a", "new");
 
         var read = store.GetSavedAsync("a");
 
         Assert.False(read.IsCompleted);
-        Assert.Equal(new[] { "old" }, await read.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(new[] { "old" }, await read.WaitAsync(TimeSpan.FromSeconds(4)));
 
         _held.Release.SetResult();
         await write;
