@@ -378,9 +378,14 @@ test('an address chosen by hand is not wiped by the retry of a failed address lo
   await expect(retry(page)).toHaveCount(0);
   await expect(addressField(page)).toHaveValue('Наварія, вулиця Вигадана, 3');
 
-  // A search lists addresses with none chosen yet: the retry would replace the list.
+  // A search lists addresses with none chosen yet: the retry stays until one is chosen.
   await addressField(page).fill('Київ, Тестова, 1');
   await page.getByRole('button', { name: 'Знайти' }).click();
-  await expect(page.getByRole('button', { name: 'Обрати', exact: true })).toBeVisible();
+  const choose = page.getByRole('button', { name: 'Обрати', exact: true });
+  await expect(choose).toBeVisible();
+  await expect(retry(page)).toBeVisible();
+  await choose.click();
+  await expect(page.getByRole('button', { name: 'Доставка додому' })).toBeVisible();
   await expect(retry(page)).toHaveCount(0);
+  await expect(addressField(page)).toHaveValue('Київ, Тестова, 1');
 });

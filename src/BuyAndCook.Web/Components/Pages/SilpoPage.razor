@@ -109,7 +109,7 @@
                         @if (_retry)
                         {
                             <div class="ui-actions">
-                                <button class="ui-btn ui-btn-lime" aria-disabled="@AriaBusy" @onclick="RetryAsync">Спробувати ще</button>
+                                <button class="ui-btn ui-btn-lime" aria-disabled="@AriaBusy" @onclick="() => RetryAsync(turn)">Спробувати ще</button>
                                 <a class="ui-btn ui-btn-outline" href="/?list=1">До списку покупок</a>
                             </div>
                         }
@@ -123,7 +123,7 @@
                         @* An address chosen by hand stays: reading the addresses again would wipe it. *@
                         @if (_retry && (_cart is { IsReady: true } ? !_editingDelivery : _address == null))
                         {
-                            <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="RetryAsync">Спробувати ще</button>
+                            <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="() => RetryAsync(turn)">Спробувати ще</button>
                         }
                         @if (_cart is { IsReady: true } && !_editingDelivery)
                         {
@@ -765,10 +765,10 @@
         await ContinueAsync();
     });
 
-    private async Task RetryAsync()
+    private async Task RetryAsync(int turn)
     {
-        // A second click may arrive after the first one has already succeeded.
-        if (IsBusy || !_retry)
+        // A second click may arrive after the first one has already finished.
+        if (IsBusy || turn != _turn)
         {
             return;
         }
@@ -842,8 +842,6 @@
     {
         _address = null;
         _addresses = await Shop.FindAddressAsync(_userId!, _addressText);
-        // A retry would replace the found addresses with the saved ones.
-        _retry &= _addresses.Count == 0 || _cart is { IsReady: true };
         if (_addresses.Count == 0)
         {
             _error = "Адресу з таким номером будинку не знайдено. Перевір місто, вулицю й номер.";
