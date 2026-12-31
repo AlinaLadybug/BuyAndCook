@@ -3,12 +3,12 @@ import { Onest_600SemiBold } from '@expo-google-fonts/onest/600SemiBold';
 import { Unbounded_700Bold } from '@expo-google-fonts/unbounded/700Bold';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { createClient, type Client } from './src/api';
 import { API_URL } from './src/config';
-import { emptyDraft, isBlank, type Draft } from './src/draft';
+import { draftAfterSignIn, emptyDraft, isBlank, type Draft } from './src/draft';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AddRecipeScreen } from './src/screens/AddRecipeScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
@@ -30,6 +30,10 @@ export default function App() {
   const [fontsLoaded, fontError] = useFonts({ Onest_400Regular, Onest_600SemiBold, Unbounded_700Bold });
   const [signedIn, setSignedIn] = useState<boolean>();
   const [slow, setSlow] = useState(false);
+  // The open form of an own recipe. Here, not in Main: it must outlive a refused session.
+  const [draft, setDraft] = useState<Draft | null>(null);
+  // Whose session this is, or was last.
+  const account = useRef<string>(undefined);
   const client = useMemo(
     () =>
       createClient({
@@ -43,7 +47,10 @@ export default function App() {
 
   useEffect(() => {
     tokenStore.get().then(
-      (tokens) => setSignedIn(!!tokens),
+      (tokens) => {
+        account.current = tokens?.email;
+        setSignedIn(!!tokens);
+      },
       () => setSignedIn(false),
     );
   }, []);
@@ -61,9 +68,16 @@ export default function App() {
         ) : null}
         <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           {signedIn ? (
-            <Main client={client} />
+            <Main client={client} draft={draft} setDraft={setDraft} />
           ) : (
-            <AuthScreen client={client} onDone={() => setSignedIn(true)} />
+            <AuthScreen
+              client={client}
+              onDone={(email) => {
+                setDraft(draftAfterSignIn(draft, account.current, email));
+                account.current = email;
+                setSignedIn(true);
+              }}
+            />
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -71,15 +85,15 @@ export default function App() {
   );
 }
 
-function Main({ client }: { client: Client }) {
+type MainProps = { client: Client; draft: Draft | null; setDraft: (draft: Draft | null) => void };
+
+function Main({ client, draft, setDraft }: MainProps) {
   const [tab, setTab] = useState<Tab>('recipes');
   const [recipeId, setRecipeId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const plan = useLoad(useCallback(() => client.plan(), [client]));
   const [changed, setChanged] = useState<string[]>();
   const planned = changed ?? plan.data;
-  // The open form of an own recipe.
-  const [draft, setDraft] = useState<Draft | null>(null);
   // A recipe is being saved or deleted.
   const [busy, setBusy] = useState(false);
   // Where to go once the person agrees to lose the typed recipe.

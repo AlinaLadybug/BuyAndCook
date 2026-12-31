@@ -48,6 +48,10 @@ export const emptyDraft = (): Draft => ({
   submissionId: Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(''),
 });
 
+/** The draft left by a refused session goes back to the same account only. */
+export const draftAfterSignIn = (draft: Draft | null, before: string | undefined, email: string) =>
+  before?.toLowerCase() === email.toLowerCase() ? draft : null;
+
 export const addRow = (d: Draft): Draft => ({
   ...d,
   lastId: d.lastId + 1,

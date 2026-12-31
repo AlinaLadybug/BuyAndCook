@@ -122,3 +122,14 @@ test('an own recipe is sent again, body and all, after a refresh', async () => {
   assert.equal(await s.client.addRecipe(recipe), 'own-1');
   assert.deepEqual(s.calls, ['POST /api/own-recipes', 'POST /api/auth/refresh', 'POST /api/own-recipes']);
 });
+
+test('the session remembers whose it is, through a refresh', async () => {
+  const s = setup((path, token) => {
+    if (path === '/api/auth/login') return json(200, { accessToken: 'old', refreshToken: 'r1' });
+    if (path === '/api/auth/refresh') return refreshed();
+    return token === 'new' ? json(200, { recipeIds: [] }) : json(401);
+  });
+  await s.client.login('a@b.c', 'x');
+  await s.client.plan();
+  assert.deepEqual(s.tokens(), { accessToken: 'new', refreshToken: 'r2', email: 'a@b.c' });
+});

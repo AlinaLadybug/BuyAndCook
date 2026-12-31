@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError } from '../src/api.ts';
-import { addRow, checkDraft, emptyDraft, isBlank, parseAmount, saveProblem, type Draft } from '../src/draft.ts';
+import { addRow, checkDraft, draftAfterSignIn, emptyDraft, isBlank, parseAmount, saveProblem, type Draft } from '../src/draft.ts';
 
 const draft = (patch: Partial<Draft> = {}): Draft => ({ ...emptyDraft(), name: 'Борщ', ...patch });
 const row = (name: string, amount: string, unit: string) => [{ id: 1, name, amount, unit }];
@@ -62,4 +62,12 @@ test('server refusals are said in words', () => {
   assert.match(saveProblem(new ApiError(409, ['TooManyRecipes'])).text, /200/);
   assert.match(saveProblem(new ApiError(0)).text, /зв’язку/);
   assert.match(saveProblem(new ApiError(500)).text, /Не вдалося/);
+});
+
+test('a kept draft goes back to the same account only', () => {
+  const form = draft();
+  assert.equal(draftAfterSignIn(form, 'Cook@Example.com', 'cook@example.com'), form);
+  assert.equal(draftAfterSignIn(form, 'cook@example.com', 'other@example.com'), null);
+  // A session stored before the email was kept: nobody can tell whose draft it is.
+  assert.equal(draftAfterSignIn(form, undefined, 'cook@example.com'), null);
 });
