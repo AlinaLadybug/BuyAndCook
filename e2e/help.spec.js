@@ -123,3 +123,71 @@ for (const [link, role, title] of [['Відкрити список', 'dialog', '
     await expect(heading(page)).toBeVisible();
   });
 }
+
+const field = (page) => page.getByRole('searchbox', { name: 'Пошук у допомозі' });
+const shown = (page) => help(page).locator('section:visible h2');
+
+test('the search keeps the sections found by title and by term', async ({ page }) => {
+  await page.goto('/help');
+  await expect(field(page)).toBeEnabled();
+  await expect(shown(page)).toHaveCount(9);
+
+  await field(page).fill('СПИСОК покуп');
+  await expect(shown(page)).toHaveText(['Список покупок']);
+  await expect(page.getByRole('status').filter({ hasText: 'Знайдено' })).toHaveText('Знайдено: 1 розділ');
+  // Enter neither reloads the page nor loses the text.
+  await page.evaluate(() => { window.stayed = true; });
+  await field(page).press('Enter');
+  await expect(field(page)).toHaveValue('СПИСОК покуп');
+  await expect(shown(page)).toHaveCount(1);
+  expect(await page.evaluate(() => window.stayed)).toBe(true);
+
+  await field(page).fill('порції');
+  await expect(shown(page)).toHaveText(['План і календар']);
+  await field(page).fill('грами');
+  await expect(shown(page)).toHaveText(['Список покупок']);
+  await field(page).fill('пароль email');
+  await expect(shown(page)).toHaveText(['Не вдається увійти']);
+  // A provider finds the section only where the section names it.
+  const named = (await page.locator('#vhid').textContent()).includes('Google');
+  await field(page).fill('google');
+  await expect(shown(page)).toHaveCount(named ? 1 : 0);
+
+  await page.getByRole('button', { name: 'Стерти пошук' }).click();
+  await expect(field(page)).toBeFocused();
+  await expect(shown(page)).toHaveCount(9);
+});
+
+test('a search without a match says what to do and shows everything again', async ({ page }) => {
+  await page.goto('/help');
+  await expect(field(page)).toBeEnabled();
+  const status = help(page).getByRole('status');
+  await expect(status).toHaveText('');
+  await field(page).fill('абракадабра');
+  await expect(shown(page)).toHaveCount(0);
+  await expect(status).toContainText('Нічого не знайшли за запитом «абракадабра»');
+  await expect(status).toContainText('Напиши інакше або коротше');
+  await page.getByRole('button', { name: 'Показати всі розділи' }).click();
+  await expect(shown(page)).toHaveCount(9);
+  await expect(field(page)).toHaveValue('');
+  await expect(field(page)).toBeFocused();
+  await expect(status).toHaveText('');
+});
+
+test('the search fits every width', async ({ page }) => {
+  await page.goto('/help');
+  await expect(field(page)).toBeEnabled();
+  for (const [name, query] of [['match', 'список'], ['none', 'абракадабра'.repeat(8)]]) {
+    await field(page).fill(query);
+    for (const width of [320, 360, 768, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      const small = await page.locator('.ui-help-finder input, .ui-help-finder button, .ui-help button, .ui-help a')
+        .filter({ visible: true })
+        .evaluateAll((elements) => elements
+          .filter((el) => el.getBoundingClientRect().height < 43.9 || el.getBoundingClientRect().width < 43.9)
+          .map((el) => el.outerHTML));
+      expect(small).toEqual([]);
+    }
+  }
+});

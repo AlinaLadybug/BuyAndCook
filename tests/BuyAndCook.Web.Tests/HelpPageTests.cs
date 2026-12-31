@@ -49,6 +49,16 @@ public sealed class HelpPageTests : IDisposable
         Assert.DoesNotContain("Вийти", html);
     }
 
+    [Fact]
+    public async Task Without_a_circuit_every_section_is_shown_and_the_search_waits()
+    {
+        var html = WebUtility.HtmlDecode(await _app.CreateClient().GetStringAsync("/help"));
+
+        Assert.Matches("<input id=\"ui-help-search\"[^>]* disabled", html);
+        Assert.Equal(9, Regex.Matches(html, "<section[ >]").Count);
+        Assert.DoesNotMatch("<section[^>]* hidden", html);
+    }
+
     private async Task<string> SignInHelpAsync(Action<IWebHostBuilder> configure)
     {
         using var app = _app.WithWebHostBuilder(configure);
