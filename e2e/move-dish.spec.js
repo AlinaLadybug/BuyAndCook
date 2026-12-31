@@ -156,3 +156,51 @@ test('moves a planned dish to another day or meal', async ({ page, request, brow
   await expect(dialog.getByRole('status')).toContainText('7 порцій');
   await expect(save).toBeDisabled();
 });
+
+// The key is still down when the dialog has closed and the focus is on a button that would open one.
+test('a held Enter does not reopen a dialog, a new press does', async ({ page, request }) => {
+  const account = await register(page);
+  const login = await request.post('/api/auth/login', { data: account });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  await request.put(`/api/calendar/2026-12-30/lunch/${plov.id}`, { headers, data: { servings: 2 } });
+  await page.goto(week);
+  await ready(page);
+  await page.evaluate(() => {
+    window.openerClicks = 0;
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('.ui-move, [aria-label^="Додати: "]')) window.openerClicks++;
+    }, true);
+  });
+  const openerClicks = () => page.evaluate(() => window.openerClicks);
+  const dialog = moveDialog(page);
+  const save = dialog.getByRole('button', { name: 'Перенести' });
+  const hold = async (opener) => {
+    await expect(save).toBeEnabled();
+    await save.focus();
+    await page.keyboard.down('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    const clicks = await openerClicks();
+    // A second "down" of a key that is down is its auto-repeat.
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(await openerClicks()).toBe(clicks);
+    await expect(dialog).toBeHidden();
+  };
+
+  // The dish stays in the week: the focus is on its own move button.
+  await moveButton(page, wednesdayLunch).press('Enter');
+  await dialog.getByRole('radio', { name: 'Вечеря' }).check();
+  await hold(moveButton(page, 'вечеря, середа 30 грудня'));
+  // At once, with no wait.
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+
+  // To another week: the focus is on "Додати" of the old place.
+  await dialog.getByLabel('Дата').fill('2027-02-02');
+  await hold(page.getByRole('button', { name: 'Додати: вечеря, середа 30 грудня', exact: true }));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+});

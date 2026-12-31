@@ -24,7 +24,9 @@ export function open(dialog) {
         const guard = event => {
             const key = event.type === 'keydown' ? 'Enter' : ' ';
             const button = event.key === key && !event.repeat && event.target.closest('[data-once-press]');
-            if (button) dropSecondPress(button.dataset.oncePress);
+            if (!button) return;
+            if (button.dataset.oncePress) dropSecondPress(button.dataset.oncePress);
+            if (key === 'Enter') dropHeldEnter();
         };
         dialog.addEventListener('keydown', guard);
         dialog.addEventListener('keyup', guard);
@@ -99,6 +101,22 @@ function dropRelease(event) {
     if (event.type === 'keyup') event.preventDefault();
     window.removeEventListener('keydown', dropRelease, true);
     window.removeEventListener('keyup', dropRelease, true);
+}
+
+// A held Enter repeats on whatever takes the focus after the panel closes: no repeat counts until the release.
+function dropHeldEnter() {
+    const drop = event => {
+        if (event.key !== 'Enter' || !event.repeat) return;
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const stop = event => {
+        if (event.key !== 'Enter') return;
+        window.removeEventListener('keydown', drop, true);
+        window.removeEventListener('keyup', stop, true);
+    };
+    window.addEventListener('keydown', drop, true);
+    window.addEventListener('keyup', stop, true);
 }
 
 async function share(button) {

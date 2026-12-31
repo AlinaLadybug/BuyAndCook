@@ -328,7 +328,7 @@
                         <p>Ця страва тут уже є: @Servings(occupant.Servings). Вибери інший день або прийом їжі.</p>
                     }
                 </div>
-                <button type="button" class="ui-btn ui-btn-lime" disabled="@(!CanMove())" @onclick="MoveAsync">Перенести</button>
+                <button type="button" class="ui-btn ui-btn-lime" data-once-press="" disabled="@(!CanMove())" @onclick="MoveAsync">Перенести</button>
             </div>
         </div>
     </dialog>

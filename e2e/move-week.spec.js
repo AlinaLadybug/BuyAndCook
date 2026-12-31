@@ -209,6 +209,19 @@ test('a double Enter does not reopen the dialog, a later press does', async ({ p
   await expect(dialog).toBeVisible();
   expect(await openerClicks()).toBe(1);
 
+  // A key held past that time only repeats.
+  await expect(save).toBeEnabled();
+  await save.focus();
+  await page.keyboard.down('Enter');
+  await moved('2027-03-15');
+  await page.clock.runFor(600);
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await openerClicks()).toBe(1);
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+
   // The time counts from the first press: a second one on the save button does not start it again.
   await expect(save).toBeEnabled();
   holding = true;
@@ -217,7 +230,7 @@ test('a double Enter does not reopen the dialog, a later press does', async ({ p
   await save.press('Enter');
   await page.clock.runFor(200);
   release();
-  await moved('2027-03-15');
+  await moved('2027-03-22');
   await page.keyboard.press('Enter');
   await expect(dialog).toBeVisible();
 
