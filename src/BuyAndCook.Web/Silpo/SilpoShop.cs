@@ -65,7 +65,14 @@ public sealed class SilpoShop(ISilpoMcp mcp)
     {
         var mine = await mcp.CallAsync(userId, "silpo_get_my_shopping_cart", new { });
         var id = Text(mine, "shoppingCartId");
-        if (id == "" || (Find(mine, "exists") is { ValueKind: JsonValueKind.False }))
+        var exists = Find(mine, "exists")?.ValueKind;
+        // An answer that cannot be read is not "no cart".
+        if (mine.ValueKind != JsonValueKind.Object || (exists == JsonValueKind.True && id == ""))
+        {
+            throw new SilpoToolException("Не вдалося прочитати кошик.");
+        }
+
+        if (id == "" || exists == JsonValueKind.False)
         {
             return null;
         }

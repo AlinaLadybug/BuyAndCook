@@ -120,7 +120,8 @@
                     <section class="ui-silpo-block">
                         <h2 @ref="_heading" tabindex="-1">Доставка</h2>
                         @Message(Spot.Delivery)
-                        @if (_retry && !(_editingDelivery && _cart is { IsReady: true }))
+                        @* An address chosen by hand stays: reading the addresses again would wipe it. *@
+                        @if (_retry && (_cart is { IsReady: true } ? !_editingDelivery : _address == null))
                         {
                             <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="RetryAsync">Спробувати ще</button>
                         }
@@ -766,7 +767,8 @@
 
     private async Task RetryAsync()
     {
-        if (IsBusy)
+        // A second click may arrive after the first one has already succeeded.
+        if (IsBusy || !_retry)
         {
             return;
         }
@@ -840,6 +842,8 @@
     {
         _address = null;
         _addresses = await Shop.FindAddressAsync(_userId!, _addressText);
+        // A retry would replace the found addresses with the saved ones.
+        _retry &= _addresses.Count == 0 || _cart is { IsReady: true };
         if (_addresses.Count == 0)
         {
             _error = "Адресу з таким номером будинку не знайдено. Перевір місто, вулицю й номер.";

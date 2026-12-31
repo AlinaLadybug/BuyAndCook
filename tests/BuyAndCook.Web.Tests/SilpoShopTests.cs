@@ -274,6 +274,27 @@ public class SilpoShopTests
             Task.FromResult(JsonSerializer.SerializeToElement(answer));
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"Service unavailable\"")]
+    [InlineData("[]")]
+    [InlineData("{\"success\":true,\"exists\":true}")]
+    [InlineData("{\"success\":true,\"exists\":true,\"shoppingCartId\":null}")]
+    public async Task An_unreadable_cart_answer_is_not_no_cart(string answer)
+    {
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(answer)));
+        await Assert.ThrowsAsync<SilpoToolException>(() => shop.GetCartAsync(User));
+    }
+
+    [Theory]
+    [InlineData("{\"success\":true}")]
+    [InlineData("{\"success\":true,\"exists\":false}")]
+    public async Task An_answer_without_a_cart_means_there_is_none(string answer)
+    {
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(answer)));
+        Assert.Null(await shop.GetCartAsync(User));
+    }
+
     [Fact]
     public async Task Carts_of_different_users_are_separate()
     {

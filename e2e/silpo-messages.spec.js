@@ -363,3 +363,24 @@ test('a cart made meanwhile is shown, not replaced', async ({ page }) => {
   await page.getByTestId('silpo-row').first().waitFor();
   await expect(page.getByTestId('silpo-delivery')).toContainText(times[1]);
 });
+
+test('an address chosen by hand is not wiped by the retry of a failed address load', async ({ page }) => {
+  await openSilpo(page);
+  await addressField(page).fill('Тестова, 1 збій адрес') // no Київ: the stub would then hide the other store;
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await page.getByRole('button', { name: 'Обрати', exact: true }).waitFor();
+  await page.reload();
+  await expect(retry(page)).toBeVisible();
+
+  await addressField(page).fill('Нава');
+  await page.getByRole('option', { name: 'Наварія, вулиця Вигадана, 3', exact: true }).click();
+  await confirm(page).waitFor();
+  await expect(retry(page)).toHaveCount(0);
+  await expect(addressField(page)).toHaveValue('Наварія, вулиця Вигадана, 3');
+
+  // A search lists addresses with none chosen yet: the retry would replace the list.
+  await addressField(page).fill('Київ, Тестова, 1');
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await expect(page.getByRole('button', { name: 'Обрати', exact: true })).toBeVisible();
+  await expect(retry(page)).toHaveCount(0);
+});
