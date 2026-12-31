@@ -1,0 +1,61 @@
+@* One recipe in the results. The <li> is a direct child of the grid: Home.razor.js counts them. *@
+@using BuyAndCook.Domain.Models
+@using static BuyAndCook.Web.Services.RecipeText
+
+<li class="ui-card" data-testid="recipe-card">
+    <h3>
+        <button type="button" class="ui-card-open" disabled="@(!Interactive)" @onclick="OnOpen">
+            <span class="ui-photo">
+                <RecipePhoto Recipe="Recipe" />
+                @if (Selected)
+                {
+                    <span class="ui-badge" aria-hidden="true">У плані</span>
+                }
+            </span>
+            <span class="ui-card-name">@Recipe.Name</span>
+        </button>
+    </h3>
+    <button type="button" class="ui-icon-btn ui-save" aria-pressed="@SavedPressed" aria-label="@SaveLabel"
+            disabled="@(!Interactive || SavedUnknown)" @onclick="OnToggleSaved">
+        <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
+    </button>
+    <p class="ui-muted">
+        <span class="ui-card-meta">
+            @if (Recipe.IsOwn)
+            {
+                <span class="ui-own">Мій&nbsp;·&nbsp;</span>
+            }
+            <span>@Plural(Recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</span>
+            @if (Recipe.TotalMinutes is > 0)
+            {
+                <span>&nbsp;· @Duration(Recipe.TotalMinutes.Value)</span>
+            }
+        </span>
+    </p>
+    <button type="button" class="ui-btn ui-toggle @(Selected ? "ui-btn-forest" : "ui-btn-outline")"
+            aria-pressed="@(Selected ? "true" : "false")"
+            aria-label="@(Selected ? $"У плані: {Recipe.Name}" : $"Додати: {Recipe.Name}")"
+            disabled="@(!Interactive)" @onclick="OnTogglePlan">
+        @if (Selected)
+        {
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+            <span>У плані</span>
+        }
+        else
+        {
+            <span>Додати</span>
+        }
+    </button>
+</li>
+
+@code {
+    [Parameter, EditorRequired] public Recipe Recipe { get; set; } = default!;
+    [Parameter] public bool Selected { get; set; }
+    [Parameter] public bool Interactive { get; set; }
+    [Parameter] public string? SavedPressed { get; set; }
+    [Parameter] public string SaveLabel { get; set; } = "";
+    [Parameter] public bool SavedUnknown { get; set; }
+    [Parameter] public EventCallback OnOpen { get; set; }
+    [Parameter] public EventCallback OnToggleSaved { get; set; }
+    [Parameter] public EventCallback OnTogglePlan { get; set; }
+}

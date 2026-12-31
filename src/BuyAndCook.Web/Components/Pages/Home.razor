@@ -206,51 +206,10 @@
                         @foreach (var recipe in found.Take(_shown))
                         {
                             var selected = IsSelected(recipe);
-                            <li class="ui-card" data-testid="recipe-card" @key="recipe.Id">
-                                <h3>
-                                    <button type="button" class="ui-card-open" disabled="@(!_isInteractive)" @onclick="() => OpenRecipeAsync(recipe)">
-                                        <span class="ui-photo">
-                                            <RecipePhoto Recipe="recipe" />
-                                            @if (selected)
-                                            {
-                                                <span class="ui-badge" aria-hidden="true">У плані</span>
-                                            }
-                                        </span>
-                                        <span class="ui-card-name">@recipe.Name</span>
-                                    </button>
-                                </h3>
-                                <button type="button" class="ui-icon-btn ui-save" aria-pressed="@SavedPressed(recipe)" aria-label="@SaveLabel(recipe)"
-                                        disabled="@(!_isInteractive || SavedUnknown)" @onclick="() => ToggleSavedAsync(recipe.Id)">
-                                    <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
-                                </button>
-                                <p class="ui-muted">
-                                    <span class="ui-card-meta">
-                                        @if (recipe.IsOwn)
-                                        {
-                                            <span class="ui-own">Мій&nbsp;·&nbsp;</span>
-                                        }
-                                        <span>@Plural(recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</span>
-                                        @if (recipe.TotalMinutes is > 0)
-                                        {
-                                            <span>&nbsp;· @Duration(recipe.TotalMinutes.Value)</span>
-                                        }
-                                    </span>
-                                </p>
-                                <button type="button" class="ui-btn ui-toggle @(selected ? "ui-btn-forest" : "ui-btn-outline")"
-                                        aria-pressed="@(selected ? "true" : "false")"
-                                        aria-label="@(selected ? $"У плані: {recipe.Name}" : $"Додати: {recipe.Name}")"
-                                        disabled="@(!_isInteractive)" @onclick="() => ToggleRecipeAsync(recipe.Id)">
-                                    @if (selected)
-                                    {
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
-                                        <span>У плані</span>
-                                    }
-                                    else
-                                    {
-                                        <span>Додати</span>
-                                    }
-                                </button>
-                            </li>
+                            <RecipeCard @key="recipe.Id" Recipe="recipe" Selected="selected" Interactive="_isInteractive"
+                                        SavedPressed="@SavedPressed(recipe)" SaveLabel="@SaveLabel(recipe)" SavedUnknown="SavedUnknown"
+                                        OnOpen="() => OpenRecipeAsync(recipe)" OnToggleSaved="() => ToggleSavedAsync(recipe.Id)"
+                                        OnTogglePlan="() => ToggleRecipeAsync(recipe.Id)" />
                         }
                     </ul>
                 }
