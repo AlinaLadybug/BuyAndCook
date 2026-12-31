@@ -163,6 +163,13 @@ test('a search without a match says what to do and shows everything again', asyn
   await expect(field(page)).toBeEnabled();
   const status = help(page).getByRole('status');
   await expect(status).toHaveText('');
+  // Punctuation alone searches for nothing: everything stays, without a count.
+  for (const query of ['?!', '-']) {
+    await field(page).fill(query);
+    await expect(page.getByRole('button', { name: 'Стерти пошук' })).toBeVisible();
+    await expect(shown(page)).toHaveCount(9);
+    await expect(status).toHaveText('');
+  }
   await field(page).fill('абракадабра');
   await expect(shown(page)).toHaveCount(0);
   // Announced without the query, which is only shown.

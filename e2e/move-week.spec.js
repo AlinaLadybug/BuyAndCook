@@ -230,6 +230,60 @@ test('a double Enter does not reopen the dialog, a later press does', async ({ p
   release();
 });
 
+// Space presses a button on release, so the second press counts both ways, however late it is released.
+test('a double Space does not reopen the dialog, a later press does', async ({ page, request }) => {
+  await page.clock.install();
+  const account = await register(page);
+  const login = await request.post('/api/auth/login', { data: account });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  await request.put('/api/calendar/2027-03-01/lunch/plov-pork', { headers, data: { servings: 2 } });
+  await page.goto('/calendar?week=2027-03-01');
+  await ready(page);
+  await openButton(page).press('Space');
+  const dialog = weekDialog(page);
+  const save = dialog.getByRole('button', { name: 'Перенести', exact: true });
+  await expect(save).toBeEnabled();
+  const moved = async (week) => {
+    await expect(page).toHaveURL(new RegExp(`week=${week}$`));
+    await expect(dialog).toBeHidden();
+    await expect(openButton(page)).toBeFocused();
+  };
+  // Clicks that reach the opening button.
+  await page.evaluate(() => {
+    window.openerClicks = 0;
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('.ui-move-week')) window.openerClicks++;
+    }, true);
+  });
+  const openerClicks = () => page.evaluate(() => window.openerClicks);
+
+  await page.clock.pauseAt(Date.now() + 2000);
+  await save.press('Space');
+  await moved('2027-03-08');
+  await page.keyboard.press('Space');
+  expect(await openerClicks()).toBe(0);
+  await expect(dialog).toBeHidden();
+
+  await page.clock.runFor(600);
+  await page.keyboard.press('Space');
+  await expect(dialog).toBeVisible();
+  expect(await openerClicks()).toBe(1);
+
+  // Pressed within the time, released after it.
+  await expect(save).toBeEnabled();
+  await save.press('Space');
+  await moved('2027-03-15');
+  await page.keyboard.down('Space');
+  await page.clock.runFor(600);
+  await page.keyboard.up('Space');
+  expect(await openerClicks()).toBe(1);
+  await expect(dialog).toBeHidden();
+
+  await page.keyboard.press('Space');
+  await expect(dialog).toBeVisible();
+  expect(await openerClicks()).toBe(2);
+});
+
 test('says what happens to listed days when a conflict keeps one listed', async ({ page, request }) => {
   const account = await register(page);
   const login = await request.post('/api/auth/login', { data: account });

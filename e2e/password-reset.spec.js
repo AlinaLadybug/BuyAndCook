@@ -11,6 +11,12 @@ async function letterLink(page, email) {
   return letters[0].text.match(/\S+\/reset-password\?\S+/)[0];
 }
 
+// The letter may be there before the browser has finished the form post: wait for the answer page.
+async function sendLetter(page) {
+  await page.getByRole('button', { name: 'Надіслати листа' }).click();
+  await expect(page.getByRole('status')).toContainText('Якщо такий акаунт є');
+}
+
 // DESIGN.md: no sideways scrolling, targets from 44px.
 async function expectUiRules(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -34,8 +40,7 @@ for (const width of [360, 1440]) {
     await expect(page.getByRole('heading', { level: 1, name: 'Забутий пароль' })).toBeVisible();
     await expectUiRules(page);
     await page.getByLabel('Email').fill(account.email);
-    await page.getByRole('button', { name: 'Надіслати листа' }).click();
-    await expect(page.getByRole('status')).toContainText('Якщо такий акаунт є');
+    await sendLetter(page);
     await expectUiRules(page);
 
     const link = await letterLink(page, account.email);
@@ -222,8 +227,11 @@ test('a guest page that reconnects after a sign-in is not loaded again', async (
 
 test('a guest page that reconnected as one account is loaded again when it reconnects as another', async ({ page, context }) => {
   const reconnect = await switchable(page);
-  await page.goto('/help');
-  await page.waitForLoadState('networkidle');
+  // By the footer link: the home page says when its circuit is live, the help page opened directly does not.
+  await page.goto('/');
+  await ready(page);
+  await page.locator('.ui-footer').getByRole('link', { name: 'Допомога' }).click();
+  await expect(page.getByRole('searchbox', { name: 'Пошук у допомозі' })).toBeEnabled();
   await page.evaluate(() => (window.stale = true));
 
   const other = await context.newPage();
@@ -285,7 +293,7 @@ test('an open page is loaded again, once, after a password reset', async ({ page
   const other = await context.newPage();
   await other.goto('/forgot-password');
   await other.getByLabel('Email').fill(account.email);
-  await other.getByRole('button', { name: 'Надіслати листа' }).click();
+  await sendLetter(other);
   await other.goto(await letterLink(other, account.email));
   await other.getByLabel('Новий пароль').fill('New-password-2');
   await other.getByRole('button', { name: 'Змінити пароль' }).click();
@@ -311,7 +319,7 @@ async function openResetForm(page) {
   await page.context().clearCookies();
   await page.goto('/forgot-password');
   await page.getByLabel('Email').fill(account.email);
-  await page.getByRole('button', { name: 'Надіслати листа' }).click();
+  await sendLetter(page);
   await page.goto(await letterLink(page, account.email));
   await page.getByLabel('Новий пароль').fill('New-password-2');
 }
@@ -350,7 +358,7 @@ test.describe('with scripts off', () => {
     await page.context().clearCookies();
     await page.goto('/forgot-password');
     await page.getByLabel('Email').fill(email);
-    await page.getByRole('button', { name: 'Надіслати листа' }).click();
+    await sendLetter(page);
     await page.goto(await letterLink(page, email));
     await page.getByLabel('Новий пароль').fill('New-password-2');
     await page.getByRole('button', { name: 'Змінити пароль' }).click();
@@ -430,7 +438,7 @@ test('a page that ignores the reload can change nothing after a password reset',
   const reset = await other.newPage();
   await reset.goto('/forgot-password');
   await reset.getByLabel('Email').fill(account.email);
-  await reset.getByRole('button', { name: 'Надіслати листа' }).click();
+  await sendLetter(reset);
   await reset.goto(await letterLink(reset, account.email));
   await reset.getByLabel('Новий пароль').fill('New-password-2');
   await reset.getByRole('button', { name: 'Змінити пароль' }).click();
