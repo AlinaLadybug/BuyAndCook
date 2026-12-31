@@ -33,6 +33,19 @@ public class SilpoShopTests
     }
 
     [Fact]
+    public async Task Nothing_is_created_when_a_cart_has_appeared()
+    {
+        var cart = await CreateCartAsync();
+        _mcp.Tools.Clear();
+
+        // The page still believes there is no cart.
+        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => CreateCartAsync());
+
+        Assert.Equal(cart.Id, changed.Cart.Id);
+        Assert.DoesNotContain(_mcp.Tools, tool => tool is "silpo_create_shopping_cart" or "silpo_update_shopping_cart");
+    }
+
+    [Fact]
     public async Task Adding_keeps_what_is_already_in_the_cart()
     {
         var cart = await CreateCartAsync();
@@ -259,6 +272,27 @@ public class SilpoShopTests
     {
         public Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default) =>
             Task.FromResult(JsonSerializer.SerializeToElement(answer));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"Service unavailable\"")]
+    [InlineData("[]")]
+    [InlineData("{\"success\":true,\"exists\":true}")]
+    [InlineData("{\"success\":true,\"exists\":true,\"shoppingCartId\":null}")]
+    public async Task An_unreadable_cart_answer_is_not_no_cart(string answer)
+    {
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(answer)));
+        await Assert.ThrowsAsync<SilpoToolException>(() => shop.GetCartAsync(User));
+    }
+
+    [Theory]
+    [InlineData("{\"success\":true}")]
+    [InlineData("{\"success\":true,\"exists\":false}")]
+    public async Task An_answer_without_a_cart_means_there_is_none(string answer)
+    {
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(answer)));
+        Assert.Null(await shop.GetCartAsync(User));
     }
 
     [Fact]

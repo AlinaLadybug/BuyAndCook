@@ -83,7 +83,7 @@
                 else if (_loaded && _userId == null)
                 {
                     <section class="ui-silpo-block">
-                        <h2>Підключи свій акаунт Сільпо</h2>
+                        <h2 @ref="_heading" tabindex="-1">Підключи свій акаунт Сільпо</h2>
                         <p>Вхід відбувається на сторінці Сільпо: номер телефону й код з SMS. BuyAndCook не бачить ні номера, ні коду й отримує лише ключ доступу.</p>
                         <p class="ui-muted">
                             Застосунок прочитає твої адреси доставки, слоти, товари й кошик, а після твого підтвердження додасть товари в кошик.
@@ -101,11 +101,30 @@
                         <a class="ui-btn ui-btn-lime" href="/">До рецептів</a>
                     </section>
                 }
+                else if (_loaded && !_cartRead)
+                {
+                    @* Unread is not the same as no cart: nothing that could write is offered. *@
+                    <section class="ui-silpo-block">
+                        @Message(Spot.Delivery)
+                        @if (_retry)
+                        {
+                            <div class="ui-actions">
+                                <button class="ui-btn ui-btn-lime" aria-disabled="@AriaBusy" @onclick="() => RetryAsync(turn)">Спробувати ще</button>
+                                <a class="ui-btn ui-btn-outline" href="/?list=1">До списку покупок</a>
+                            </div>
+                        }
+                    </section>
+                }
                 else if (_loaded)
                 {
                     <section class="ui-silpo-block">
-                        <h2>Доставка</h2>
+                        <h2 @ref="_heading" tabindex="-1">Доставка</h2>
                         @Message(Spot.Delivery)
+                        @* An address chosen by hand stays: reading the addresses again would wipe it. *@
+                        @if (_retry && (_cart is { IsReady: true } ? !_editingDelivery : _address == null))
+                        {
+                            <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="() => RetryAsync(turn)">Спробувати ще</button>
+                        }
                         @if (_cart is { IsReady: true } && !_editingDelivery)
                         {
                             <div class="ui-silpo-block ui-silpo-panel" data-testid="silpo-delivery">
@@ -462,6 +481,10 @@
     private IReadOnlyList<IngredientNeed> _needs = Array.Empty<IngredientNeed>();
     private List<Row> _rows = new();
     private SilpoCart? _cart;
+    private bool _cartRead; // only then does a null cart mean that there is none
+    private bool _retry; // reading the cart, the addresses or the products failed
+    private ElementReference _heading;
+    private bool _focusHeading;
     private CartAdditionResult? _result;
 
     private bool _editingDelivery;
@@ -604,6 +627,19 @@
             await script;
         }
 
+        if (_focusHeading)
+        {
+            _focusHeading = false;
+            try
+            {
+                await _heading.FocusAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // The person has left the page.
+            }
+        }
+
         if (_module != null && _reveal)
         {
             _reveal = false;
@@ -727,12 +763,43 @@
 
         if (_userId != null && _needs.Count > 0)
         {
-            await RunAsync("Читаю твій кошик у Сільпо…", Spot.Page, async () =>
-            {
-                _cart = await Shop.GetCartAsync(_userId);
-                await ContinueAsync();
-            });
+            await ReadCartAsync();
         }
+    }
+
+    private Task ReadCartAsync() => RunAsync(_cartRead ? "Завантажую…" : "Читаю твій кошик у Сільпо…", Spot.Delivery, async () =>
+    {
+        if (!_cartRead)
+        {
+            try
+            {
+                _cart = await Shop.GetCartAsync(_userId!);
+            }
+            catch (Exception ex) when (ex is not SilpoSignInRequiredException)
+            {
+                Logger.LogWarning("Silpo cart read failed: {Type}", ex.GetType().Name);
+                (_retry, _error) = (true, "Не вдалося прочитати кошик у Сільпо. Нічого не змінено, твій список покупок на місці.");
+                return;
+            }
+
+            (_cartRead, _retry) = (true, false);
+        }
+
+        await ContinueAsync();
+    });
+
+    private async Task RetryAsync(int turn)
+    {
+        // A second click may arrive after the first one has already finished.
+        if (IsBusy || turn != _turn)
+        {
+            return;
+        }
+
+        var unread = !_cartRead;
+        await ReadCartAsync();
+        // The pressed button is gone: the focus goes to the heading of what took its place.
+        _focusHeading = _userId == null || (unread ? _cartRead : !_retry);
     }
 
     // Without the ticks the page still works: it only says that nothing is left out.
@@ -753,14 +820,24 @@
     /// <summary>With a usable cart goes straight to products, otherwise asks for what is missing.</summary>
     private async Task ContinueAsync()
     {
-        if (_cart is { IsReady: true })
+        try
         {
-            _editingDelivery = false;
-            await FindProductsAsync();
+            if (_cart is { IsReady: true })
+            {
+                _editingDelivery = false;
+                await FindProductsAsync();
+            }
+            else
+            {
+                await LoadEditorAsync();
+            }
+
+            _retry = false;
         }
-        else
+        catch
         {
-            await LoadEditorAsync();
+            _retry = true;
+            throw;
         }
     }
 
@@ -998,7 +1075,18 @@
 
     private Task SaveDeliveryAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю доставку й підбираю товари…", Spot.NewSlot, async () =>
     {
-        _cart = await Shop.SetDeliveryAsync(_userId!, _cart, _address!, _option!.Type, _pickup, _pickup?.Id ?? _option.BranchId!, slot);
+        try
+        {
+            _cart = await Shop.SetDeliveryAsync(_userId!, _cart, _address!, _option!.Type, _pickup, _pickup?.Id ?? _option.BranchId!, slot);
+        }
+        catch (SilpoCartChangedException ex)
+        {
+            _cart = ex.Cart;
+            await AfterDeliveryChangeAsync();
+            _error = "У Сільпо вже є кошик, тому нічого не змінено. Показуємо його.";
+            return;
+        }
+
         await AfterDeliveryChangeAsync();
     });
 

@@ -65,7 +65,14 @@ public sealed class SilpoShop(ISilpoMcp mcp)
     {
         var mine = await mcp.CallAsync(userId, "silpo_get_my_shopping_cart", new { });
         var id = Text(mine, "shoppingCartId");
-        if (id == "" || (Find(mine, "exists") is { ValueKind: JsonValueKind.False }))
+        var exists = Find(mine, "exists")?.ValueKind;
+        // An answer that cannot be read is not "no cart".
+        if (mine.ValueKind != JsonValueKind.Object || (exists == JsonValueKind.True && id == ""))
+        {
+            throw new SilpoToolException("Не вдалося прочитати кошик.");
+        }
+
+        if (id == "" || exists == JsonValueKind.False)
         {
             return null;
         }
@@ -187,6 +194,12 @@ public sealed class SilpoShop(ISilpoMcp mcp)
 
         if (cart == null)
         {
+            // There may be one by now: an earlier create whose answer was lost, or one made in the Silpo app.
+            if (await GetCartAsync(userId) is { } existing)
+            {
+                throw new SilpoCartChangedException(existing);
+            }
+
             var arguments = WithoutNulls(new { addressType, latitude, longitude, city, street, house, district, deliveryType, timeslot, branchId });
             await mcp.CallAsync(userId, "silpo_create_shopping_cart", arguments);
         }
