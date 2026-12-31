@@ -1,4 +1,5 @@
 ﻿@using Microsoft.AspNetCore.Components.Authorization
+@using BuyAndCook.Web.Silpo
 @inject NavigationManager Navigation
 @inject AuthenticationStateProvider Authentication
 @inject ILogger<Routes> Logger
@@ -21,8 +22,8 @@
 }
 
 @code {
-    private bool _signedIn; // whether this page started with an account
-    private bool _revoked; // and has lost it: nothing of it is rendered any more
+    private string? _userId; // the account this page works for: it started with it or, as a guest, reconnected with it
+    private bool _revoked; // it is no longer the browser's: nothing of it is rendered any more
 
     protected override async Task OnInitializedAsync()
     {
@@ -30,20 +31,21 @@
         {
             var state = Authentication.GetAuthenticationStateAsync();
             Authentication.AuthenticationStateChanged += OnAuthenticationChanged;
-            _signedIn = (await state).User.Identity?.IsAuthenticated == true;
+            _userId = SilpoSignInEndpoints.UserId((await state).User);
         }
     }
 
-    // The page's account stopped being valid. The server drops the page itself first, then asks for a full load,
-    // which starts again as a guest. A reconnect raises this event too: a page that had no account to lose stays
-    // as it is, and a revoked one asks again, because a request made while the connection was down is lost.
+    // The page's account stopped being valid, or a reconnect brought another account's cookie: the page still holds
+    // the first one and must not act for it. The server drops the page itself first, then asks for a full load,
+    // which starts again as the browser is now. The same account after a reconnect changes nothing, and a revoked
+    // page asks again, because a request made while the connection was down is lost. A guest page stays as it is when
+    // a reconnect brings an account, but works for it from then on, so it is held to that account too.
     private async void OnAuthenticationChanged(Task<AuthenticationState> state)
     {
         try
         {
-            if (_revoked || (_signedIn && (await state).User.Identity?.IsAuthenticated != true))
+            if (_revoked || (_userId != null && SilpoSignInEndpoints.UserId((await state).User) != _userId))
             {
-                _signedIn = false;
                 Circuit.Revoke();
                 await InvokeAsync(() =>
                 {
@@ -52,6 +54,10 @@
                     StateHasChanged();
                     Navigation.Refresh(forceReload: true);
                 });
+            }
+            else
+            {
+                _userId ??= SilpoSignInEndpoints.UserId((await state).User);
             }
         }
         catch (Exception exception)
