@@ -503,7 +503,6 @@
         {
             Logger.LogError(ex, "Recipe loading failed");
             _loadFailed = true;
-            await ShowRecipeFromAddressAsync();
             return;
         }
 
@@ -653,12 +652,6 @@
         // Not ready yet: the first render or the end of loading calls this again.
         if (_module == null || _recipes == null)
         {
-            // No recipes will come, yet the parameter must not say it again after a reload.
-            if (_loadFailed && _failed != null)
-            {
-                await WriteAddressAsync();
-            }
-
             return;
         }
 
@@ -692,7 +685,12 @@
                 StateHasChanged();
             }
 
-            ShowFailure(failedHere, found.Id);
+            // Another recipe may have been opened meanwhile.
+            if (_activeRecipe is null || _activeRecipe.Id == found.Id)
+            {
+                ShowFailure(failedHere, found.Id);
+            }
+
             return;
         }
 
@@ -722,7 +720,7 @@
     }
 
     // Not said when the recipe is there after all: the write can succeed and its reply get lost.
-    // An error already shown, such as PlanLoadFailed, stays.
+    // It replaces PlanLoadFailed, which would hide that the action was not done; other errors stay.
     private void ShowFailure(string? failed, string? recipeId)
     {
         var message = failed switch
@@ -731,7 +729,7 @@
             "save" when _savedIds?.Contains(recipeId ?? "") != true => SaveFailed,
             _ => null
         };
-        if (message == null || _userId == null || _mealPlanError.Length > 0)
+        if (message == null || _userId == null || (_mealPlanError.Length > 0 && _mealPlanError != PlanLoadFailed))
         {
             return;
         }
@@ -942,7 +940,7 @@
         // Not to be read as said about this recipe.
         if (recipe.Id != _failedRecipeId && _mealPlanError is AddFailed or SaveFailed)
         {
-            _mealPlanError = string.Empty;
+            _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
         }
 
         // The content must be on the page before the dialog opens and takes the focus.
