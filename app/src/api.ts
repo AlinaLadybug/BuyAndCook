@@ -1,7 +1,8 @@
 // Client for docs/CONTRACT.md. No React Native imports, so `node --test` can load it.
 import type { NewRecipe } from './draft.ts';
 
-export type Tokens = { accessToken: string; refreshToken: string };
+/** `email` says whose session it is; sessions stored before it was added have none. */
+export type Tokens = { accessToken: string; refreshToken: string; email?: string };
 export type TokenStore = { get(): Promise<Tokens | null>; set(tokens: Tokens | null): Promise<void> };
 
 export type RecipeSummary = { id: string; name: string; imageUrl: string | null; ingredientCount: number; isOwn?: boolean };
@@ -117,7 +118,7 @@ export function createClient(options: Options) {
       if ((await store.get())?.refreshToken !== tokens.refreshToken) return store.get();
       if (result.status === 401) return null;
       const data = unwrap(result);
-      const next = { accessToken: data.accessToken, refreshToken: data.refreshToken };
+      const next = { ...tokens, accessToken: data.accessToken, refreshToken: data.refreshToken };
       await store.set(next);
       return next;
     })().finally(() => {
@@ -137,6 +138,8 @@ export function createClient(options: Options) {
       // Another request may have refreshed already.
       let next = await store.get();
       if (next?.accessToken === tokens.accessToken) next = await refresh(tokens);
+      // Another account signed in meanwhile: never repeat this request as them, and keep their session.
+      if (next && next.email !== tokens.email) throw new ApiError(401);
       if (next) result = await send(method, path, body, next.accessToken);
       if (!next || result.status === 401) {
         await logOut();
@@ -148,7 +151,7 @@ export function createClient(options: Options) {
 
   async function login(email: string, password: string) {
     const data = unwrap(await send('POST', '/api/auth/login', { email, password }));
-    await store.set({ accessToken: data.accessToken, refreshToken: data.refreshToken });
+    await store.set({ accessToken: data.accessToken, refreshToken: data.refreshToken, email });
   }
 
   const id = encodeURIComponent;

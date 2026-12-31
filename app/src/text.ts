@@ -28,6 +28,14 @@ export function plural(n: number, one: string, few: string, many: string) {
   return `${n} ${last === 1 ? one : last >= 2 && last <= 4 ? few : many}`;
 }
 
+// Accents, variation selectors, keycap, skin tones and the tags of subdivision flags.
+const tail = String.raw`[\u0300-\u036F\u20D0-\u20FF\uFE00-\uFE0F\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]*`;
+// A flag is two regional indicators; other emoji may be joined by U+200D. Not Intl.Segmenter: Hermes may lack it.
+const grapheme = new RegExp(String.raw`^(?:[\u{1F1E6}-\u{1F1FF}]{2}|[\s\S]${tail}(?:\u200D[\s\S]${tail})*)`, 'u');
+
+/** The first character as a person sees it; empty for an empty text. */
+export const firstGrapheme = (text: string) => grapheme.exec(text)?.[0] ?? '';
+
 const codes: Record<string, string> = {
   DuplicateUserName: 'Такий email уже зареєстрований.',
   DuplicateEmail: 'Такий email уже зареєстрований.',
