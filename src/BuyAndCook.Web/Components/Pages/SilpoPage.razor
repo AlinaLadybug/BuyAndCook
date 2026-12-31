@@ -51,6 +51,7 @@
         <div class="ui-sr">
             <div role="alert">@_error</div>
             <div role="status">@_busy</div>
+            <div role="status">@SuggestionsSaid</div>
         </div>
         <div class="ui-wrap">
             <div class="ui-silpo">
@@ -126,7 +127,7 @@
                                         <h3>@(_cart.IsReady ? "Інший час" : "Час доставки минув, обери новий")</h3>
                                         <p class="ui-muted">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
                                     </div>
-                                    <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
+                                    <SlotPicker Slots="_currentSlots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
                                     @Message(Spot.CurrentSlot)
                                 }
                                 <div>
@@ -144,12 +145,46 @@
                                     </div>
                                     @Message(address)
                                 }
-                                <form class="ui-silpo-form" @onsubmit="SearchAddressAsync">
-                                    <label class="ui-label">Адреса з номером будинку
-                                        <input class="ui-input" @bind="_addressText" placeholder="Київ, вулиця Хрещатик, 1" />
-                                    </label>
+                                <form class="ui-silpo-form" @onsubmit="SubmitAddressAsync">
+                                    <div class="ui-suggest">
+                                        <label class="ui-label">Адреса з номером будинку
+                                            <input class="ui-input" role="combobox" autocomplete="off" aria-autocomplete="list" aria-controls="silpo-suggest" aria-describedby="silpo-address-hint"
+                                                   aria-expanded="@(Suggesting ? "true" : "false")" aria-activedescendant="@(_active < 0 ? null : $"silpo-suggest-{_active}")"
+                                                   @bind="_addressText" @bind:event="oninput" @bind:after="SuggestAsync" @onkeydown="AddressKey" @onblur="CloseSuggestions" placeholder="Київ, вулиця Хрещатик, 1" />
+                                        </label>
+                                        @* A press inside the list must not take the focus from the field: the blur would close it. *@
+                                        <div class="ui-suggest-list" id="silpo-suggest" role="listbox" aria-label="Підказки" hidden="@(!Suggesting)" @onmousedown:preventDefault>
+                                            @if (_stores.Count > 0)
+                                            {
+                                                <div role="group" aria-labelledby="silpo-suggest-stores">
+                                                    <div class="ui-suggest-title ui-muted" id="silpo-suggest-stores">Магазини Сільпо, самовивіз</div>
+                                                    @for (var i = 0; i < _stores.Count; i++)
+                                                    {
+                                                        var (index, store) = (i, _stores[i]);
+                                                        <div class="ui-suggest-option" role="option" id="silpo-suggest-@index" aria-selected="@(index == _active ? "true" : "false")" @key="store" @onclick="() => PickStoreAsync(store)">@store.City, @store.Address</div>
+                                                    }
+                                                </div>
+                                            }
+                                            @if (_places.Count > 0)
+                                            {
+                                                <div role="group" aria-labelledby="silpo-suggest-places">
+                                                    <div class="ui-suggest-title ui-muted" id="silpo-suggest-places">Адреси доставки</div>
+                                                    @for (var i = 0; i < _places.Count; i++)
+                                                    {
+                                                        var (index, place) = (_stores.Count + i, _places[i]);
+                                                        <div class="ui-suggest-option" role="option" id="silpo-suggest-@index" aria-selected="@(index == _active ? "true" : "false")" @key="place" @onclick="() => PickSuggestionAsync(place)">@place.Text</div>
+                                                    }
+                                                </div>
+                                            }
+                                            @if (_suggestNote != "")
+                                            {
+                                                <div class="ui-suggest-title ui-muted" role="presentation">@_suggestNote</div>
+                                            }
+                                        </div>
+                                    </div>
                                     <button class="ui-btn ui-btn-outline" aria-disabled="@AriaBusy">Знайти</button>
                                 </form>
+                                <p class="ui-muted" id="silpo-address-hint">@(_houseHint != "" ? _houseHint : "Почни вводити місто чи вулицю: підкажемо магазини Сільпо й адреси.")</p>
                                 @Message(Spot.Search)
                                 @if (_address != null)
                                 {
@@ -410,7 +445,22 @@
     private SilpoDeliveryOption? _option;
     private IReadOnlyList<SilpoBranchInfo> _branches = Array.Empty<SilpoBranchInfo>();
     private SilpoBranchInfo? _pickup;
-    private IReadOnlyList<SilpoSlot> _slots = Array.Empty<SilpoSlot>();
+    private IReadOnlyList<SilpoSlot> _slots = Array.Empty<SilpoSlot>(); // for the new address
+    private IReadOnlyList<SilpoSlot> _currentSlots = Array.Empty<SilpoSlot>(); // for the store of the current cart
+
+    // Suggestions under the address field. Stores are kept in memory only, while the editor is open.
+    private IReadOnlyList<SilpoBranchInfo> _stores = Array.Empty<SilpoBranchInfo>();
+    private IReadOnlyList<SilpoAddress> _places = Array.Empty<SilpoAddress>();
+    private Task<IReadOnlyList<SilpoBranchInfo>?>? _storeList;
+    private string _suggestNote = "";
+    private int _active = -1; // the option chosen with the arrows: stores first, then addresses
+    private int _asked; // the newest request: an older answer is dropped
+    private string _houseHint = ""; // what to add to the chosen place
+    private bool _reveal; // the list or the active option may be out of sight
+
+    private bool Suggesting => _stores.Count > 0 || _places.Count > 0 || _suggestNote != "";
+
+    private string SuggestionsSaid => !Suggesting ? "" : _suggestNote != "" ? _suggestNote : $"Підказок: {_stores.Count + _places.Count}";
 
     private bool IsBusy => _busy != "";
 
@@ -505,6 +555,19 @@
             await script;
         }
 
+        if (_module != null && _reveal)
+        {
+            _reveal = false;
+            try
+            {
+                await _module.InvokeVoidAsync("reveal");
+            }
+            catch (JSDisconnectedException)
+            {
+                // The person has left the page.
+            }
+        }
+
         // A new message near the bottom edge can fall under the tab bar or off the screen.
         // Once when the progress appears, and once for an error; a new step of the same work does not scroll.
         var message = _error != "" ? _error : _busy != "" ? "busy" : "";
@@ -545,6 +608,7 @@
     public async ValueTask DisposeAsync()
     {
         _left = true;
+        DropSuggestions();
         if (_module == null)
         {
             return;
@@ -567,6 +631,7 @@
         {
             _editingDelivery = false;
             _error = "";
+            DropSuggestions();
         }
     }
 
@@ -659,10 +724,11 @@
         _option = null;
         _pickup = null;
         _slots = Array.Empty<SilpoSlot>();
+        _currentSlots = Array.Empty<SilpoSlot>();
         _addresses = await Shop.GetSavedAddressesAsync(_userId!);
         if (_cart != null && _cart.BranchId != "")
         {
-            _slots = await Shop.GetSlotsAsync(_userId!, _cart.BranchId, _cart.DeliveryType);
+            _currentSlots = await Shop.GetSlotsAsync(_userId!, _cart.BranchId, _cart.DeliveryType);
         }
     }
 
@@ -676,11 +742,179 @@
         }
     });
 
-    private Task PickAddressAsync(SilpoAddress address) => RunAsync("Перевіряю способи доставки…", address, async () =>
+    // Not RunAsync: typing stays free and the buttons stay enabled.
+    private async Task SuggestAsync()
+    {
+        (_houseHint, _active) = ("", -1);
+        var text = _addressText.Trim();
+        if (text.Length < 3)
+        {
+            CloseSuggestions();
+            return;
+        }
+
+        var asked = ++_asked;
+        await Task.Delay(400);
+        // No calls while an action runs: an expired sign-in would clear _userId under it.
+        if (asked != _asked || IsBusy)
+        {
+            return;
+        }
+
+        IReadOnlyList<SilpoBranchInfo>? stores;
+        IReadOnlyList<SilpoAddress>? places;
+        try
+        {
+            // No cancelling: it could cut a token refresh in half. A late answer is dropped instead.
+            var storeList = LoadStoresAsync(_userId!);
+            var found = TryLoadAsync(Shop.SuggestAddressesAsync(_userId!, text, CancellationToken.None));
+            // We may return before awaiting this call: its failure must not stay unobserved.
+            _ = found.ContinueWith(task => task.Exception, TaskScheduler.Default);
+            stores = await storeList;
+
+            // With the arrows in use the shown list stays.
+            if (asked != _asked || _active >= 0)
+            {
+                return;
+            }
+
+            // Stores first: addresses may take much longer.
+            _stores = SilpoShop.MatchBranches(stores ?? Array.Empty<SilpoBranchInfo>(), text);
+            (_suggestNote, _reveal) = ("", true);
+            StateHasChanged();
+            places = await found;
+        }
+        catch (SilpoSignInRequiredException)
+        {
+            if (asked == _asked)
+            {
+                SignInExpired();
+            }
+
+            return;
+        }
+
+        // An address chosen with the arrows must not turn into another one.
+        if (asked != _asked || _active >= _stores.Count)
+        {
+            return;
+        }
+
+        _places = places ?? Array.Empty<SilpoAddress>();
+        _suggestNote = _stores.Count > 0 || _places.Count > 0 ? ""
+            : stores == null || places == null ? "Підказки зараз недоступні. Введи адресу повністю й натисни «Знайти»."
+            : "Нічого не знайдено. Спробуй інакше написати місто чи вулицю.";
+        _reveal = true;
+    }
+
+    private async Task<IReadOnlyList<SilpoBranchInfo>?> LoadStoresAsync(string userId)
+    {
+        var load = _storeList ??= TryLoadAsync(Shop.GetBranchesAsync(userId, CancellationToken.None));
+        var stores = await load;
+        if (stores == null && _storeList == load)
+        {
+            _storeList = null; // try again on the next key
+        }
+
+        return stores;
+    }
+
+    // Null when it failed: stores and addresses fail on their own.
+    private async Task<IReadOnlyList<T>?> TryLoadAsync<T>(Task<IReadOnlyList<T>> load)
+    {
+        try
+        {
+            return await load;
+        }
+        catch (Exception ex) when (ex is not SilpoSignInRequiredException)
+        {
+            Logger.LogWarning("Silpo suggestions failed: {Type}", ex.GetType().Name);
+            return null;
+        }
+    }
+
+    private void CloseSuggestions()
+    {
+        _asked++;
+        _stores = Array.Empty<SilpoBranchInfo>();
+        _places = Array.Empty<SilpoAddress>();
+        _suggestNote = "";
+        _active = -1;
+    }
+
+    private void DropSuggestions()
+    {
+        CloseSuggestions();
+        _storeList = null;
+        _houseHint = "";
+    }
+
+    private void AddressKey(KeyboardEventArgs key)
+    {
+        var count = _stores.Count + _places.Count;
+        if (key.Key == "Escape")
+        {
+            CloseSuggestions();
+        }
+        else if (count > 0 && key.Key is "ArrowDown" or "ArrowUp")
+        {
+            _active = key.Key == "ArrowDown" ? (_active + 1) % count : (_active <= 0 ? count : _active) - 1;
+            _reveal = true;
+        }
+    }
+
+    // Enter submits the form: with an active option it chooses that one.
+    private Task SubmitAddressAsync() => _active < 0 ? SearchAddressAsync()
+        : _active < _stores.Count ? PickStoreAsync(_stores[_active])
+        : PickSuggestionAsync(_places[_active - _stores.Count]);
+
+    // A closed list means a second press of a double click.
+    private Task PickStoreAsync(SilpoBranchInfo store)
+    {
+        if (IsBusy || !Suggesting)
+        {
+            return Task.CompletedTask;
+        }
+
+        _addressText = $"{store.City}, {store.Address}";
+        _address = new SilpoAddress(_addressText, store.City, store.Address, "", null, false, store.Latitude, store.Longitude);
+        _option = new SilpoDeliveryOption("SelfPickup", null);
+        _options = new[] { _option };
+        _pickup = store;
+        _branches = new[] { store };
+        _slots = Array.Empty<SilpoSlot>();
+        return RunAsync("Завантажую доступний час…", Spot.Search, async () => _slots = await Shop.GetSlotsAsync(_userId!, store.Id, "SelfPickup"));
+    }
+
+    private Task PickSuggestionAsync(SilpoAddress place)
+    {
+        if (IsBusy || !Suggesting)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (string.IsNullOrEmpty(place.House))
+        {
+            // The field keeps the focus, and setting its text puts the caret at the end.
+            _addressText = place.Text + ", ";
+            CloseSuggestions();
+            _houseHint = string.IsNullOrEmpty(place.Street) ? "Допиши вулицю й номер будинку" : "Допиши номер будинку";
+            // The time chosen for another place must not stay ready to confirm.
+            (_address, _option, _pickup, _slots) = (null, null, null, Array.Empty<SilpoSlot>());
+            return Task.CompletedTask;
+        }
+
+        _addressText = place.Text;
+        return PickAddressAsync(place, Spot.Search);
+    }
+
+    private Task PickAddressAsync(SilpoAddress address, object? at = null) => RunAsync("Перевіряю способи доставки…", at ?? address, async () =>
     {
         _address = address;
         _option = null;
         _pickup = null;
+        _options = Array.Empty<SilpoDeliveryOption>();
+        _slots = Array.Empty<SilpoSlot>();
         _options = await Shop.GetDeliveryOptionsAsync(_userId!, address);
         if (_options.Count == 0)
         {
@@ -724,6 +958,7 @@
 
     private async Task AfterDeliveryChangeAsync()
     {
+        DropSuggestions();
         _result = null;
         _rows.Clear();
         await ContinueAsync();
@@ -793,6 +1028,8 @@
             return;
         }
 
+        CloseSuggestions();
+        _houseHint = "";
         _busy = message;
         _error = "";
         _at = at;
@@ -803,8 +1040,7 @@
         }
         catch (SilpoSignInRequiredException)
         {
-            _userId = null;
-            _error = "Доступ до Сільпо закінчився. Увійди ще раз.";
+            SignInExpired();
         }
         catch (SilpoToolException ex)
         {
@@ -821,6 +1057,13 @@
             _busy = "";
             _turn++;
         }
+    }
+
+    private void SignInExpired()
+    {
+        DropSuggestions();
+        _userId = null;
+        _error = "Доступ до Сільпо закінчився. Увійди ще раз.";
     }
 
     private SilpoCartLine? InCart(ProductChoice choice) => _cart?.Lines.FirstOrDefault(line => line.ProductId == choice.Product.Id);

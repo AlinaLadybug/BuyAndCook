@@ -46,20 +46,21 @@ type ButtonProps = {
   onPress: () => void;
   tone?: 'beet' | 'dill' | 'plain';
   busy?: boolean;
+  disabled?: boolean;
 };
 
-export function Button({ label, onPress, tone = 'beet', busy }: ButtonProps) {
+export function Button({ label, onPress, tone = 'beet', busy, disabled }: ButtonProps) {
   const plain = tone === 'plain';
   return (
     <Pressable
       accessibilityRole="button"
-      disabled={busy}
+      disabled={busy || disabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: plain ? color.card : color[tone] },
         pressed && styles.pressed,
-        busy && { opacity: 0.6 },
+        (busy || disabled) && { opacity: 0.6 },
       ]}
     >
       {busy ? (
@@ -71,11 +72,18 @@ export function Button({ label, onPress, tone = 'beet', busy }: ButtonProps) {
   );
 }
 
-export function Field({ label, ...props }: TextInputProps & { label: string }) {
+export function Field({ label, error, ...props }: TextInputProps & { label: string; error?: string }) {
   return (
     <View style={{ gap: 4 }}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput accessibilityLabel={label} placeholderTextColor={color.muted} style={styles.input} {...props} />
+      <TextInput
+        accessibilityLabel={label}
+        accessibilityHint={error}
+        placeholderTextColor={color.muted}
+        {...props}
+        style={[styles.input, props.multiline && styles.multiline, !!error && { borderColor: color.beet }]}
+      />
+      {error ? <Note tone="beet">{error}</Note> : null}
     </View>
   );
 }
@@ -118,7 +126,7 @@ export function Picture({ uri, name, height }: { uri: string | null; name: strin
   return (
     <View style={[styles.placeholder, { height, backgroundColor: tone }]}>
       <Text style={[styles.letter, { fontSize: height * 0.5 }, tone === color.yolk && { color: color.ink }]}>
-        {name.charAt(0)}
+        {[...name][0]}
       </Text>
     </View>
   );
@@ -153,6 +161,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: 50,
   },
+  multiline: { minHeight: 90, paddingVertical: 12, textAlignVertical: 'top' },
   note: { fontFamily: font.body, fontSize: 14, lineHeight: 20 },
   loading: { padding: 32, gap: 16, alignItems: 'center' },
   placeholder: { alignItems: 'center', justifyContent: 'center' },

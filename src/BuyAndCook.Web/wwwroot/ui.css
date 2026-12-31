@@ -118,6 +118,11 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-time-note { margin: -16px 0 24px; }
 .ui .ui-time-note:empty { margin: 0; }
 
+/* Whose recipes are shown, and the author link in the panel. */
+.ui-author { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: -8px 0 32px; }
+.ui .ui-author h2 { min-width: 0; margin: 0; font-size: 24px; font-weight: 300; line-height: 1.2; overflow-wrap: anywhere; scroll-margin-top: 16px; }
+.ui-author-link { min-width: 44px; }
+
 /* Grid */
 .ui .ui-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 24px; }
 .ui-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
@@ -156,6 +161,41 @@ html:has(dialog.ui-panel[open]) { overflow: hidden; }
 .ui .ui-saved { max-width: 720px; margin-top: 32px; }
 .ui-saved .ui-muted { display: block; }
 .ui-saved .ui-link { min-width: 44px; }
+
+.ui .ui-mine h2, .ui h2.ui-mine-title { margin: 32px 0 12px; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui .ui-mine .ui-saved { margin-top: 0; margin-bottom: 12px; }
+
+/* Adding a recipe */
+.ui-own { color: var(--forest); font-weight: 600; }
+.ui-menus-link + .ui-menus-link { margin-left: 24px; }
+.ui-toast:empty { box-shadow: none; }
+.ui-form { max-width: 720px; }
+.ui .ui-lead { margin: 16px 0 0; }
+.ui-form fieldset { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
+.ui-form fieldset fieldset { align-self: stretch; margin: 0; }
+.ui .ui-form .ui-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.ui-form fieldset > :is(.ui-label, .ui-ingredient, .ui-step, .ui-pair, .ui-error) { align-self: stretch; }
+.ui .ui-form h2 { margin: 24px 0 0; font-size: 24px; font-weight: 300; line-height: 1.2; }
+.ui .ui-form p { margin: 0; }
+.ui-form .ui-input { width: 100%; }
+.ui-ask { display: flex; flex-wrap: wrap; gap: 8px; align-self: stretch; }
+.ui-ask p { flex-basis: 100%; margin: 0; }
+.ui .ui-form :is(input, select, textarea).ui-input { font: inherit; font-size: 16px; color: var(--ink); }
+.ui .ui-form textarea.ui-input { padding: 12px 16px; line-height: 1.4; resize: vertical; }
+.ui .ui-form .ui-input[aria-invalid] { border-color: var(--error); }
+.ui .ui-form .ui-field-error { color: var(--error); font-size: 14px; }
+.ui-field-error { align-self: stretch; }
+.ui-ingredient { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 8px; align-items: end; padding-bottom: 8px; border-bottom: 1px solid rgba(14, 21, 14, .12); }
+.ui-ingredient-wide { grid-column: 1 / -1; min-width: 0; }
+.ui-ingredient-wide:empty { display: none; }
+.ui-ingredient > .ui-icon-btn { margin-bottom: 6px; }
+.ui-step { display: flex; align-items: flex-end; gap: 8px; }
+.ui-step .ui-label { flex: 1; min-width: 0; }
+.ui-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 699px) {
+    .ui-ingredient { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 44px; }
+    .ui-ingredient-name { grid-column: 1 / -1; }
+}
 
 /* Calendar */
 .ui-range-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 12px; }
@@ -349,7 +389,14 @@ details.ui-sources { display: block; }
 .ui-silpo-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(14, 21, 14, .12); }
 .ui-silpo-choice span { min-width: 0; overflow-wrap: anywhere; }
 .ui-silpo-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.ui-silpo-form > .ui-label, .ui-silpo-form > .ui-input { flex: 1 1 200px; }
+.ui-silpo-form > .ui-label, .ui-silpo-form > .ui-input, .ui-silpo-form > .ui-suggest { flex: 1 1 200px; }
+/* Address suggestions lie over the page: a list in the flow would shift it when it closes. */
+.ui-suggest { position: relative; min-width: 0; }
+.ui-suggest-list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: min(336px, 40vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.ui-suggest-title { padding: 10px 16px 6px; }
+.ui-suggest-option { display: flex; align-items: center; min-height: 44px; padding: 6px 16px; cursor: pointer; }
+.ui-suggest-option:hover, .ui-suggest-option[aria-selected="true"] { background: var(--sage); }
+.ui-suggest-option[aria-selected="true"] { outline: 3px solid var(--forest); outline-offset: -3px; }
 .ui .ui-silpo select.ui-input, .ui .ui-silpo input.ui-input { max-width: 100%; font: inherit; font-size: 16px; color: var(--ink); }
 .ui-silpo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0 4px; border-bottom: 1px solid rgba(14, 21, 14, .12); overflow-wrap: anywhere; }
 .ui-silpo-row > * { flex: 0 0 100%; min-width: 0; }
@@ -476,7 +523,7 @@ details.ui-sources { display: block; }
 /* Login page */
 .ui a.ui-wordmark { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .ui .ui-auth { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; max-width: 528px; padding-top: 32px; }
-.ui-auth p { margin: 0; }
+.ui-auth p { margin: 0; overflow-wrap: anywhere; }
 .ui-auth > .ui-error { align-self: stretch; }
 .ui-auth-zone, .ui-auth-form { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 16px; }
 .ui-auth-zone { margin-top: 24px; }

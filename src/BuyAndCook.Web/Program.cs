@@ -6,6 +6,7 @@ using BuyAndCook.Infrastructure.Integrations;
 using BuyAndCook.Infrastructure.Services;
 using BuyAndCook.Web.Components;
 using BuyAndCook.Web.Data;
+using BuyAndCook.Web.Import;
 using BuyAndCook.Web.Services;
 using BuyAndCook.Web.Silpo;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -18,7 +19,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents();
+    .AddInteractiveServerComponents()
+    // A field's event carries its text twice: the default 32 KB drops the connection on a long paste.
+    .AddHubOptions(options => options.MaximumReceiveMessageSize = 128 * 1024);
 
 builder.Services.AddSingleton<IRecipeDataSource, WebRecipeDataSource>();
 builder.Services.AddSingleton<RecipeDataService>();
@@ -32,6 +35,17 @@ builder.Services.AddSingleton<IDatabasePathProvider, WebDatabasePathProvider>();
 builder.Services.AddAppDatabase();
 builder.Services.AddSingleton<UserStore>();
 builder.Services.AddSingleton<RecipeLibrary>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<RecipePageFetcher>();
+// Invented pages for the tests, in Development only: the fetcher itself refuses local addresses.
+if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("RecipeImport:UseStub"))
+{
+    builder.Services.AddSingleton<IRecipePageSource, StubRecipePageSource>();
+}
+else
+{
+    builder.Services.AddSingleton<IRecipePageSource>(sp => sp.GetRequiredService<RecipePageFetcher>());
+}
 
 builder.Services.AddSingleton<IGroceryProvider, MetroGroceryProvider>();
 builder.Services.AddSingleton<IGroceryProviderRegistry, GroceryProviderRegistry>();
