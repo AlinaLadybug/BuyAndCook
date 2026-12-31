@@ -134,6 +134,10 @@
                                     <SlotPicker Slots="_currentSlots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
                                     @Message(Spot.CurrentSlot)
                                 }
+                                else
+                                {
+                                    @CartLink()
+                                }
                                 <div>
                                     <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
                                     @if (_cart is { Lines.Count: > 0 })

@@ -89,5 +89,12 @@ test.describe('a Linux desktop', () => {
     await expect(page.getByRole('heading', { name: 'Інший час' })).toBeVisible();
     await expect(delivery(page)).toHaveCount(0);
     await expect(cartLink(page)).toHaveCount(1);
+
+    // And it stays once another address is picked.
+    await page.getByLabel('Адреса з номером будинку').fill('Київ, Тестова, 1');
+    await page.getByRole('button', { name: 'Знайти' }).click();
+    await page.getByRole('button', { name: 'Обрати', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Доставка додому' })).toBeVisible();
+    await expect(cartLink(page)).toHaveCount(1);
   });
 });
