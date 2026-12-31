@@ -62,15 +62,17 @@ function* messages(frame) {
 
 // The connection with faults on demand: the browser's messages lost or its replies kept back, the server's dropped.
 async function faulty(page) {
-  const state = { deaf: false, holding: false, held: [], lose: null, seen: [], sockets: 0 };
+  // A held reply goes over the socket of the moment it is let go: the circuit outlives the connection.
+  const state = { deaf: false, holding: false, held: [], lose: null, seen: [], sent: [], sockets: 0, server: null };
   await page.routeWebSocket(/_blazor/, (ws) => {
     state.sockets++;
     state.socket = ws;
     state.deaf = false;
-    const server = ws.connectToServer();
+    const server = (state.server = ws.connectToServer());
     ws.onMessage((message) => {
       if (state.deaf) return;
-      if (state.holding && message.includes('EndInvokeJSFromDotNet')) return state.held.push(() => server.send(message));
+      if (state.holding && message.includes('EndInvokeJSFromDotNet')) return state.held.push(() => state.server.send(message));
+      if (typeof message !== 'string') for (const part of messages(message)) state.sent.push(part.toString('latin1'));
       server.send(message);
     });
     server.onMessage((message) => {
@@ -571,4 +573,115 @@ test('the question does not cover the error bar', async ({ page }) => {
   // As the framework shows it after a circuit error.
   await page.evaluate(() => document.getElementById('blazor-error-ui').style.display = 'block');
   await expect(question(page)).toHaveCount(0);
+});
+
+// The draft of what was typed is stored, and the server has the browser's reply: the next reply is the save's.
+async function draftStored(page, text) {
+  await expect.poll(() => page.evaluate(() => Object.values(sessionStorage).join())).toContain(text);
+  await page.waitForTimeout(500);
+}
+
+// A save whose next reply from the browser is kept back, so that it stays under way for as long as wanted.
+async function heldSave(page, line, button = 'Зберегти рецепт') {
+  line.holding = true;
+  await activate(page.getByRole('button', { name: button }));
+  await expect.poll(() => line.held.length).toBeGreaterThan(0);
+  line.holding = false;
+}
+
+const leave = (page) => page.evaluate(() => Blazor.navigateTo('/saved'));
+
+// Until the server answers the input event that the action raises: its reply is the one with that call's id.
+async function roundTrip(line, action) {
+  line.sent = [];
+  await action();
+  const call = () => line.sent.find((part) => part.includes('"eventName":"input"'))?.match(/BeginInvokeDotNetFromJS\x95.(\d+)/s)?.[1];
+  await expect.poll(call).toBeDefined();
+  // As MessagePack writes it: an array of three, then the id with its length, so that 1 is not taken for 12.
+  const reply = 'JS.EndInvokeDotNet\x93' + String.fromCharCode(0xa0 + call().length) + call();
+  await expect.poll(() => line.seen.some((part) => part.includes(reply))).toBe(true);
+}
+
+test('a save ended by a reconnect does not take the focus when its late reply comes', async ({ page }) => {
+  const line = await faulty(page);
+  await start(page);
+  await page.goto('/recipes/new');
+  await expect(nameField(page)).toBeEnabled();
+  // No name: the save fails on the check, and its one call to the browser opens the fields.
+  await heldSave(page, line);
+  await line.drop();
+  await expect(nameField(page)).toBeEnabled();
+  const servings = page.getByRole('textbox', { name: 'Порції' });
+  await roundTrip(line, () => servings.fill('4'));
+
+  line.held.forEach((send) => send());
+  // The server takes messages in order: an answer to a later one means that the late reply was dealt with.
+  // A key goes to whatever has the focus, where fill() would take it back. Twice: a focus asked for by the late
+  // reply follows the browser's word on the render, which may come after the first key.
+  for (const key of ['5', '6']) await roundTrip(line, () => page.keyboard.press(key));
+
+  await expect(servings).toBeFocused();
+  await expect(page.locator('#e-name')).toBeVisible();
+});
+
+test.describe('a save that fails while the question about leaving is open', () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  // The save ends under the question, which keeps the focus; then the person stays.
+  async function failUnderQuestion(page, line, how) {
+    // Still under way: the held reply is the save's own.
+    await expect(page.locator('#f-save')).toHaveText('Зберігаю…');
+    await leave(page);
+    await expect(question(page)).toBeFocused();
+    line.held.forEach((send) => send());
+    // The save has ended.
+    await expect(page.locator('#f-save')).toHaveText('Зберегти рецепт');
+    await expect(question(page)).toBeFocused();
+    if (how === 'Escape') await page.keyboard.press('Escape');
+    else await activate(answer(page, how));
+    await expect(question(page)).toHaveCount(0);
+    await at(page, '/recipes/new');
+  }
+
+  test('shows the field after a stay', async ({ page }) => {
+    const line = await faulty(page);
+    await start(page);
+    await page.goto('/recipes/new');
+    await expect(nameField(page)).toBeEnabled();
+    await page.getByRole('textbox', { name: 'Автор' }).fill('Author-test');
+    await draftStored(page, 'Author-test');
+    await heldSave(page, line);
+
+    await failUnderQuestion(page, line, 'Залишитися');
+
+    await expect(nameField(page)).toBeFocused();
+    await expect(nameField(page)).toBeInViewport();
+  });
+
+  test('shows the message at the save button after Escape', async ({ page }) => {
+    const line = await faulty(page);
+    await start(page);
+    await page.goto('/recipes/new');
+    await expect(nameField(page)).toBeEnabled();
+    const name = `Відмова ${Date.now()}`;
+    await nameField(page).fill(name);
+    await page.getByRole('textbox', { name: /^Вставити списком/ }).fill('Крупа - 1 кг');
+    await activate(page.getByRole('button', { name: 'Додати з тексту' }));
+    await page.getByRole('textbox', { name: 'Крок 1', exact: true }).fill('Boil-test');
+    await draftStored(page, 'Boil-test');
+    const trigger = `refuse_${Date.now()}`;
+    sql((db) => db.exec(`CREATE TRIGGER ${trigger} BEFORE INSERT ON OwnRecipes WHEN NEW.Name = '${name}' BEGIN SELECT RAISE(ABORT, 'no'); END`));
+    try {
+      await heldSave(page, line);
+      // The button keeps the focus, and the person has scrolled away from it.
+      await page.evaluate(() => window.scrollTo(0, 0));
+
+      await failUnderQuestion(page, line, 'Escape');
+
+      await expect(page.getByRole('button', { name: 'Зберегти рецепт' })).toBeFocused();
+      await expect(page.getByRole('alert').filter({ hasText: 'Не вдалося зберегти' })).toBeInViewport({ ratio: 0.99 });
+    } finally {
+      sql((db) => db.exec(`DROP TRIGGER ${trigger}`));
+    }
+  });
 });

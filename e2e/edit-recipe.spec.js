@@ -373,3 +373,41 @@ test('errors are shown as when adding, and go when corrected', async ({ page }) 
   await activate(save(page));
   await expect(page.getByRole('dialog', { name })).toContainText('2 кг');
 });
+
+test('a conflict found while the question about leaving is open is shown after a stay, at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const state = { holding: false, held: null };
+  await page.routeWebSocket(/_blazor/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      if (!state.holding || !message.includes('EndInvokeJSFromDotNet')) return server.send(message);
+      state.holding = false;
+      state.held = () => server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  const { id, name } = await withRecipe(page);
+  await open(page, id);
+  await nameField(page).fill(`${name} тут`);
+  await kept(page, `${name} тут`);
+  // The server has the reply of that storing: the next one is the save's.
+  await page.waitForTimeout(500);
+  query((db) => db.prepare('UPDATE OwnRecipes SET Name = ? WHERE Id = ?').run(`${name} з телефону`, id));
+
+  state.holding = true;
+  await activate(save(page));
+  await expect.poll(() => Boolean(state.held)).toBe(true);
+  await page.evaluate(() => Blazor.navigateTo('/saved'));
+  const leaving = page.getByRole('alertdialog').filter({ hasText: 'Покинути сторінку?' });
+  await expect(leaving).toBeFocused();
+  state.held();
+  const conflicted = page.locator('#f-conflict');
+  await expect(conflicted).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await expect(leaving).toBeFocused();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await activate(leaving.getByRole('button', { name: 'Залишитися' }));
+
+  await expect(conflicted).toBeFocused();
+  await expect(conflicted).toBeInViewport();
+});

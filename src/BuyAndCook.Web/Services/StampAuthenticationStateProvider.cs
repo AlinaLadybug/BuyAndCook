@@ -34,8 +34,15 @@ public sealed class StampAuthenticationStateProvider(ILoggerFactory loggers, ISe
             await using var scope = scopes.CreateAsyncScope();
             var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>();
             var valid = await signIn.ValidateSecurityStampAsync(authenticationState.User) != null;
-            _checked = started;
-            return valid;
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                _checked = started;
+                return valid;
+            }
+
+            // The state was replaced meanwhile (a reconnect), and false still signs the page out: the new state
+            // decides. _checked stays, so the check of the new state asks too.
+            return valid || await signIn.ValidateSecurityStampAsync((await GetAuthenticationStateAsync()).User) != null;
         }
         catch (Exception exception)
         {

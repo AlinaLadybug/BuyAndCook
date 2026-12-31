@@ -28,6 +28,13 @@ export function focus(id) {
     document.getElementById(id)?.focus();
 }
 
+// Centred, so that the text beside it is seen too. focus() alone does not scroll to what has the focus already.
+export function show(id) {
+    const element = document.getElementById(id);
+    element?.scrollIntoView({ block: 'center' });
+    element?.focus({ preventScroll: true });
+}
+
 // Focus on the question, not on a button: Enter alone answers nothing. Closing gives the focus back.
 export function ask(dialog) {
     if (dialog.open) return;

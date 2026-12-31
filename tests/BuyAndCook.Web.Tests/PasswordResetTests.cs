@@ -433,10 +433,38 @@ public sealed class PasswordResetTests : IDisposable
         Assert.Equal(left, await LoginsAsync());
     }
 
-    private static Task<bool> ValidAsync(StampAuthenticationStateProvider provider, ClaimsPrincipal principal) =>
+    private static Task<bool> ValidAsync(StampAuthenticationStateProvider provider, ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default) =>
         (Task<bool>)typeof(StampAuthenticationStateProvider)
             .GetMethod("ValidateAuthenticationStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(provider, [new AuthenticationState(principal), CancellationToken.None])!;
+            .Invoke(provider, [new AuthenticationState(principal), cancellationToken])!;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_cancelled_check_of_an_open_page_is_decided_by_the_state_that_replaced_it(bool signedInAgain)
+    {
+        await CreateAsync(_app);
+        async Task<ClaimsPrincipal> SignedInAsync()
+        {
+            using var own = _app.Services.CreateScope();
+            var user = await own.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByEmailAsync(Email);
+            return await own.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().CreateUserPrincipalAsync(user!);
+        }
+
+        using var scope = _app.Services.CreateScope();
+        var provider = (StampAuthenticationStateProvider)scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>();
+        var before = await SignedInAsync();
+        await ResetAsync(Client(_app), await RequestLinkAsync(_app));
+        // A reconnect: the same account, with the old stamp or with one from a new sign-in.
+        var replacement = signedInAgain ? await SignedInAsync() : before;
+        provider.SetAuthenticationState(Task.FromResult(new AuthenticationState(replacement)));
+
+        // The base class signs the page out on false, also for a check whose state was replaced meanwhile.
+        Assert.Equal(signedInAgain, await ValidAsync(provider, before, new CancellationToken(canceled: true)));
+
+        Assert.False(await ValidAsync(provider, before));
+    }
 
     [Fact]
     public async Task An_open_page_asks_the_database_only_after_a_reset()

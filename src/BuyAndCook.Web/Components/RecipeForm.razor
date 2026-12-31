@@ -254,6 +254,7 @@
     private string _pasted = "";
     private int _attempt;
     private string? _focus; // the field to focus after the next render
+    private string? _missed; // where a save's error came while the question about leaving was open
     private bool _ready;
     private bool _restored;
     private bool _dirty;
@@ -782,8 +783,11 @@
         {
             _summary = Summary(errors);
             _summaryOfCheck = true;
-            await UnlockAsync();
-            _focus = errors[0].Key;
+            if (await UnlockAsync())
+            {
+                FocusError(errors[0].Key);
+            }
+
             return;
         }
 
@@ -829,10 +833,9 @@
         }
         catch (Exception ex)
         {
-            await FailSaveAsync(ex);
-            if (_conflict != null)
+            if (await FailSaveAsync(ex) && _conflict != null)
             {
-                _focus = "conflict";
+                FocusError("conflict");
             }
 
             return;
@@ -845,10 +848,9 @@
                 break;
             case OwnRecipeUpdate.Invalid:
                 _conflict = null;
-                await RefuseAsync(updated.Error!.Value);
-                if (_focus == null)
+                if (await RefuseAsync(updated.Error!.Value) && RecipeFormModel.FieldOf(updated.Error.Value) == null)
                 {
-                    _focus = "save";
+                    FocusError("save");
                 }
 
                 break;
@@ -856,27 +858,58 @@
                 // Changed, or gone: a recipe that changed and then went is gone too.
                 _conflict = latest;
                 _summary = latest == null ? Gone : "";
-                await UnlockAsync();
-                _focus = latest == null ? "save" : "conflict";
+                if (await UnlockAsync())
+                {
+                    FocusError(latest == null ? "save" : "conflict");
+                }
+
                 break;
         }
     }
 
-    private async Task FailSaveAsync(Exception ex)
+    // Like RefuseAsync, false when the attempt was ended meanwhile: see UnlockAsync.
+    private async Task<bool> FailSaveAsync(Exception ex)
     {
         Logger.LogError(ex, "Own recipe saving failed");
         _summary = "Не вдалося зберегти рецепт. Набране лишилося на місці, спробуй ще раз.";
-        await UnlockAsync();
+        var current = await UnlockAsync();
+        if (current)
+        {
+            FocusError(null);
+        }
+
+        return current;
     }
 
-    private async Task RefuseAsync(OwnRecipeError error)
+    private async Task<bool> RefuseAsync(OwnRecipeError error)
     {
         _summary = RecipeFormModel.Explain(error);
-        await UnlockAsync();
-        if (RecipeFormModel.FieldOf(error) is { } field)
+        var current = await UnlockAsync();
+        var field = RecipeFormModel.FieldOf(error);
+        if (field != null)
         {
             _errors[field] = _summary;
-            _focus = field;
+        }
+
+        if (current)
+        {
+            FocusError(field);
+        }
+
+        return current;
+    }
+
+    // The focus for a save's error; null: the pressed button has it already. While the question about leaving is
+    // open, the focus stays in it: the error is shown after a stay.
+    private void FocusError(string? key)
+    {
+        if (_leave != null)
+        {
+            _missed = key ?? "save";
+        }
+        else if (key != null)
+        {
+            _focus = key;
         }
     }
 
@@ -976,6 +1009,9 @@
 
         _leave = null;
         _ = CloseAsync();
+        // Taken with this question, whatever the answer: a later one must not show an old error.
+        var missed = _missed;
+        _missed = null;
         // A newer navigation may have begun right after the answer: it asks anew, and the draft is still needed.
         if (leave && !context.CancellationToken.IsCancellationRequested)
         {
@@ -986,6 +1022,23 @@
         else
         {
             context.PreventNavigation();
+            if (missed != null)
+            {
+                // After the closing, which gives the focus back to an earlier element.
+                _ = ShowAsync(missed);
+            }
+        }
+    }
+
+    private async Task ShowAsync(string key)
+    {
+        try
+        {
+            await _module!.InvokeVoidAsync("show", "f-" + key);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Save error could not be shown");
         }
     }
 
@@ -1022,7 +1075,9 @@
     // Still "saving" until the browser has opened them: a press before that is locked there and ignored here,
     // and this unlock, which reaches the browser after the press, opens the fields for it too. Were such a press
     // taken, the fields would open in the middle of its save.
-    private async Task UnlockAsync()
+    // False when a reconnect or a newer attempt has ended this one: the person may type elsewhere by now, so the
+    // caller leaves the focus alone.
+    private async Task<bool> UnlockAsync()
     {
         var attempt = _attempt;
         _unlocking = true;
@@ -1034,14 +1089,15 @@
         {
             Logger.LogWarning(ex, "Recipe fields could not be unlocked");
         }
-        finally
+
+        // A lost connection may have ended this attempt already, and another one may run by now.
+        var current = attempt == _attempt && _unlocking;
+        if (attempt == _attempt)
         {
-            // A lost connection may have ended this attempt already, and another one may run by now.
-            if (attempt == _attempt)
-            {
-                _saving = _unlocking = false;
-            }
+            _saving = _unlocking = false;
         }
+
+        return current;
     }
 
     private async Task ForgetAsync()
