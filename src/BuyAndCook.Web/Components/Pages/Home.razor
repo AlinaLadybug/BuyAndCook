@@ -320,154 +320,12 @@
             <div class="ui-panel-scroll" tabindex="-1">
                 @if (_activeRecipe is { } active)
                 {
-                    @if (!string.IsNullOrWhiteSpace(active.ImageUrl))
-                    {
-                        <img class="ui-panel-photo" src="@active.ImageUrl" alt="" />
-                    }
-                    <div class="ui-panel-body">
-                        <h2 id="ui-recipe-title" class="ui-panel-title @(string.IsNullOrWhiteSpace(active.ImageUrl) ? "ui-clear-close" : "")">@active.Name</h2>
-                        @if (active.IsOwn)
-                        {
-                            <p class="ui-muted ui-noprint" role="status">@_added</p>
-                        }
-                        @if (!string.IsNullOrWhiteSpace(active.Author))
-                        {
-                            <p class="ui-muted">Автор: <a class="ui-link ui-author-link" href="@AuthorUrl(active.Author)" aria-label="@active.Author, усі рецепти автора">@active.Author</a></p>
-                        }
-                        @if (active.TotalMinutes is > 0)
-                        {
-                            <p class="ui-muted">@Duration(active.TotalMinutes.Value)</p>
-                        }
-                        <div class="ui-actions">
-                            <button type="button" class="ui-btn @(IsSelected(active) ? "ui-btn-outline" : "ui-btn-lime")" @onclick="() => ToggleRecipeAsync(active.Id)">
-                                @(IsSelected(active) ? "Прибрати з плану" : "Додати в план")
-                            </button>
-                            <button type="button" class="ui-btn ui-btn-outline" aria-pressed="@SavedPressed(active)" aria-label="@SaveLabel(active)"
-                                    disabled="@SavedUnknown" @onclick="() => ToggleSavedAsync(active.Id)">
-                                <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
-                                @(IsSaved(active) ? "Збережено" : "Зберегти")
-                            </button>
-                        </div>
-                        @* Home.razor.js does both presses itself: Safari shares and copies only inside the click. *@
-                        <div class="ui-share ui-noprint" @key="_opening">
-                            @{ var link = RecipeLink(active.Id); }
-                            <div class="ui-actions">
-                                @* The address of an own recipe opens for its owner only. *@
-                                @if (!active.IsOwn)
-                                {
-                                    <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-share data-title="@active.Name" data-url="@link">Поділитися</button>
-                                }
-                                <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-print>Надрукувати</button>
-                            </div>
-                            <p class="ui-muted" role="status" data-share-status></p>
-                            <label class="ui-label" hidden data-share-field>
-                                Адреса рецепта
-                                <input class="ui-input ui-copy" readonly value="@link" />
-                            </label>
-                        </div>
-                        @if (SavedUnknown)
-                        {
-                            <div class="ui-error" role="alert">@SavedLoadError</div>
-                        }
-                        @if (_mealPlanError.Length > 0)
-                        {
-                            <div class="ui-error" role="alert">@_mealPlanError</div>
-                        }
-                        <h3>Інгредієнти</h3>
-                        @if (active.Ingredients.Count == 0)
-                        {
-                            <p class="ui-muted">@NoIngredients</p>
-                        }
-                        else
-                        {
-                            var written = active.Servings is > 0 ? active.Servings.Value : 0; // 0: unknown
-                            var chosen = _servings ?? written;
-                            var changed = chosen != written;
-                            if (written > 0)
-                            {
-                                var most = Math.Max(20, written);
-                                @* A new status region for each opening: opening a recipe announces nothing. *@
-                                <div class="ui-actions ui-portions" @key="@($"portions-{_opening}")">
-                                    <div class="ui-stepper" role="group" aria-label="Порції">
-                                        <button type="button" class="ui-icon-btn" @ref="_fewer" aria-label="Менше порцій" aria-disabled="@(chosen <= 1 ? "true" : null)"
-                                                @onclick="() => _servings = Math.Max(1, (_servings ?? written) - 1)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
-                                        </button>
-                                        <span role="status">@Plural(chosen, "порція", "порції", "порцій")</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="Більше порцій" aria-disabled="@(chosen >= most ? "true" : null)"
-                                                @onclick="() => _servings = Math.Min(most, (_servings ?? written) + 1)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
-                                        </button>
-                                    </div>
-                                    @if (changed)
-                                    {
-                                        <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="AsWrittenAsync">Як у рецепті (@written)</button>
-                                    }
-                                </div>
-                                if (changed)
-                                {
-                                    <p class="ui-muted ui-noprint">Ці порції лише для перегляду рецепта. Порції для списку покупок задаються в календарі.</p>
-                                }
-                                <p class="ui-print-only">Порції: @chosen</p>
-                            }
-                            <ul class="ui-rows">
-                                @foreach (var ingredient in active.Ingredients)
-                                {
-                                    var (mark, item) = ServingsScale.Scale(ingredient, written, chosen);
-                                    <li>
-                                        <span>@ingredient.Name</span>
-                                        <span>
-                                            @(mark + Amount(item))
-                                            @if (changed && ingredient.Quantity <= 0)
-                                            {
-                                                <small>без перерахунку</small>
-                                            }
-                                        </span>
-                                    </li>
-                                }
-                            </ul>
-                        }
-                        <h3 class="@StepsPrintClass(active)">Приготування</h3>
-                        @if (active.Steps.Count == 0)
-                        {
-                            <p class="ui-muted">@(IsWebUrl(active.SourceUrl) ? "Кроки приготування дивись в оригіналі." : "Кроків приготування немає.")</p>
-                        }
-                        else if (_userId == null)
-                        {
-                            <p class="ui-muted ui-noprint">Кроки приготування видно після входу.</p>
-                            <a class="ui-link ui-noprint" href="@LoginUrl(active.Id)" target="_top">Увійти</a>
-                        }
-                        else
-                        {
-                            @if (active.Ingredients.Count > 0 && active.Servings is > 0 && _servings is { } picked && picked != active.Servings)
-                            {
-                                <p class="ui-muted">Кількість у кроках не перераховано: вона на @Plural(active.Servings.Value, "порцію", "порції", "порцій"), як у рецепті.</p>
-                            }
-                            <ol class="ui-steps">
-                                @foreach (var step in active.Steps)
-                                {
-                                    <li>@step</li>
-                                }
-                            </ol>
-                        }
-                        @if (IsWebUrl(active.SourceUrl))
-                        {
-                            <a class="ui-link ui-noprint" href="@active.SourceUrl" target="_blank" rel="noopener" aria-label="Рецепт на @SourceName(active.SourceUrl), відкриється в новій вкладці">Рецепт на @SourceName(active.SourceUrl)</a>
-                            <p class="ui-print-only">Джерело: @active.SourceUrl</p>
-                        }
-                        @if (active.IsOwn)
-                        {
-                            @* Next to the button: the top of a long recipe is out of view. *@
-                            @if (_deleteError.Length > 0)
-                            {
-                                <div class="ui-error ui-noprint" role="alert">@_deleteError</div>
-                            }
-                            <div class="ui-actions">
-                                <a class="ui-btn ui-btn-outline ui-btn-small" href="/recipes/@active.Id/edit">Редагувати</a>
-                                <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="() => DeleteRecipeAsync(active)">Видалити рецепт</button>
-                            </div>
-                        }
-                    </div>
+                    <RecipePanel Recipe="active" Opening="_opening" UserId="@_userId" Added="@_added" Selected="IsSelected(active)"
+                                 Saved="IsSaved(active)" SavedPressed="@SavedPressed(active)" SaveLabel="@SaveLabel(active)" SavedUnknown="SavedUnknown"
+                                 MealPlanError="@_mealPlanError" DeleteError="@_deleteError"
+                                 LoginLink="@LoginUrl(active.Id)" ShareLink="@RecipeLink(active.Id)"
+                                 OnTogglePlan="() => ToggleRecipeAsync(active.Id)" OnToggleSaved="() => ToggleSavedAsync(active.Id)"
+                                 OnDelete="() => DeleteRecipeAsync(active)" />
                 }
             </div>
         </div>
@@ -551,8 +409,7 @@
 
 @code {
     private const int PageSize = 24;
-    private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
-    private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
+    internal const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
 
     private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
 
@@ -575,8 +432,6 @@
     private int _shown = PageSize;
     private bool _heroWasShown = true;
     private int _opening; // counts the recipes opened in the panel
-    private int? _servings; // chosen in the panel; null: as the recipe is written
-    private ElementReference _fewer;
     private readonly HashSet<string> _selectedIds = new();
     private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
     private List<Recipe> _toBuy = new(); // with repetitions
@@ -1069,9 +924,6 @@
         await WriteAddressAsync();
     }
 
-    // All of the author's recipes: the search and the filters are not carried over.
-    private static string AuthorUrl(string author) => QueryHelpers.AddQueryString("/", "author", author.Trim());
-
     private IEnumerable<Recipe> Chosen() => _recipes?.Where(r => _selectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
 
     private bool IsSelected(Recipe recipe) => _selectedIds.Contains(recipe.Id);
@@ -1113,7 +965,6 @@
     {
         _opening++;
         _activeRecipe = recipe;
-        _servings = null;
         _recipeId = recipe.Id;
         _added = _deleted = _deleteError = string.Empty;
         // The content must be on the page before the dialog opens and takes the focus.
@@ -1192,18 +1043,8 @@
         }
     }
 
-    private async Task AsWrittenAsync()
-    {
-        _servings = null;
-        // The pressed button goes away.
-        await _fewer.FocusAsync();
-    }
-
     // This recipe alone: nothing of the search or the list that the address may hold.
     private string RecipeLink(string id) => NavigationManager.ToAbsoluteUri($"/?recipe={Uri.EscapeDataString(id)}").AbsoluteUri;
-
-    // On paper a guest gets no heading for steps that are not there.
-    private string? StepsPrintClass(Recipe recipe) => _userId == null && recipe.Steps.Count > 0 ? "ui-noprint" : null;
 
     // The login page with the way back: built from the state, as NavigationManager.Uri misses replaceState.
     private string LoginUrl(string? recipeId = null, bool add = false, bool save = false, bool list = false)
