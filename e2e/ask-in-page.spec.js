@@ -333,6 +333,7 @@ test('a second press after keeping the recipe leaves the focus on the delete but
 
   await freeze(page);
   await page.mouse.click(...point);
+  await expect(question(page)).toHaveCount(0);
   await expect(remove(page)).toBeFocused();
   // The server has already answered: a press on what is now there would take the focus.
   await page.mouse.click(...point);
