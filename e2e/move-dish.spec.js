@@ -175,6 +175,7 @@ test('a held Enter does not reopen a dialog, a new press does', async ({ page, r
   const dialog = moveDialog(page);
   const save = dialog.getByRole('button', { name: 'Перенести' });
   const hold = async (opener) => {
+    await expect(save).toBeEnabled();
     await save.focus();
     await page.keyboard.down('Enter');
     await expect(dialog).toBeHidden();
