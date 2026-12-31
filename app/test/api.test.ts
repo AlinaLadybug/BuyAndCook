@@ -133,3 +133,24 @@ test('the session remembers whose it is, through a refresh', async () => {
   await s.client.plan();
   assert.deepEqual(s.tokens(), { accessToken: 'new', refreshToken: 'r2', email: 'a@b.c' });
 });
+
+test('a request is never repeated as another account', async () => {
+  let answer = () => {};
+  const sent: (string | undefined)[] = [];
+  const s = setup((path, token) => {
+    if (path === '/api/auth/login') return json(200, { accessToken: 'b', refreshToken: 'rb' });
+    sent.push(token);
+    // Only A's first try waits; a repeat would be answered at once, so the test fails and does not hang.
+    if (sent.length > 1) return json(201, { id: 'own-1' });
+    return new Promise<Response>((done) => (answer = () => done(json(401))));
+  });
+  const recipe = { name: 'x', ingredients: [], steps: [], servings: null, totalMinutes: null, author: '', sourceUrl: '', submissionId: '0'.repeat(32) };
+  const save = s.client.addRecipe(recipe);
+  await new Promise((done) => setImmediate(done));
+  await s.client.login('b@x.com', 'x');
+  answer();
+  await assert.rejects(save, (e: ApiError) => e.status === 401);
+  assert.deepEqual(sent, ['old']);
+  assert.deepEqual(s.tokens(), { accessToken: 'b', refreshToken: 'rb', email: 'b@x.com' });
+  assert.equal(s.loggedOut(), 0);
+});

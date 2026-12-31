@@ -138,6 +138,8 @@ export function createClient(options: Options) {
       // Another request may have refreshed already.
       let next = await store.get();
       if (next?.accessToken === tokens.accessToken) next = await refresh(tokens);
+      // Another account signed in meanwhile: never repeat this request as them, and keep their session.
+      if (next && next.email !== tokens.email) throw new ApiError(401);
       if (next) result = await send(method, path, body, next.accessToken);
       if (!next || result.status === 401) {
         await logOut();
