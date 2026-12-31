@@ -57,8 +57,11 @@ public class SilpoShopTests
         await Task.Delay(200);
         release.SetResult();
 
-        var cart = await first;
-        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => second);
+        // Either of the two may be the first at the lock.
+        await ((Task)Task.WhenAll(first, second)).ContinueWith(_ => { });
+        var winner = first.IsFaulted ? second : first;
+        var cart = await winner;
+        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => winner == first ? second : first);
         Assert.Equal(cart.Id, changed.Cart.Id);
         Assert.Single(_mcp.Tools, tool => tool == "silpo_create_shopping_cart");
     }
