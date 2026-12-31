@@ -1009,6 +1009,9 @@
 
         _leave = null;
         _ = CloseAsync();
+        // Taken with this question, whatever the answer: a later one must not show an old error.
+        var missed = _missed;
+        _missed = null;
         // A newer navigation may have begun right after the answer: it asks anew, and the draft is still needed.
         if (leave && !context.CancellationToken.IsCancellationRequested)
         {
@@ -1019,11 +1022,10 @@
         else
         {
             context.PreventNavigation();
-            if (_missed is { } key)
+            if (missed != null)
             {
-                _missed = null;
                 // After the closing, which gives the focus back to an earlier element.
-                _ = ShowAsync(key);
+                _ = ShowAsync(missed);
             }
         }
     }

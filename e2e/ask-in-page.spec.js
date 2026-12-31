@@ -590,6 +590,14 @@ async function heldSave(page, line, button = 'Зберегти рецепт') {
 
 const leave = (page) => page.evaluate(() => Blazor.navigateTo('/saved'));
 
+// Until the server answers the event that the action raises.
+async function roundTrip(line, action) {
+  const replies = () => line.seen.filter((part) => part.includes('JS.EndInvokeDotNet')).length;
+  const before = replies();
+  await action();
+  await expect.poll(replies).toBeGreaterThan(before);
+}
+
 test('a save ended by a reconnect does not take the focus when its late reply comes', async ({ page }) => {
   const line = await faulty(page);
   await start(page);
@@ -600,10 +608,11 @@ test('a save ended by a reconnect does not take the focus when its late reply co
   await line.drop();
   await expect(nameField(page)).toBeEnabled();
   const servings = page.getByRole('textbox', { name: 'Порції' });
-  await servings.fill('4');
+  await roundTrip(line, () => servings.fill('4'));
 
   line.held.forEach((send) => send());
-  await page.waitForTimeout(500);
+  // The server takes messages in order: an answer to a later one means that the late reply was dealt with.
+  await roundTrip(line, () => servings.dispatchEvent('change'));
 
   await expect(servings).toBeFocused();
   await expect(page.locator('#e-name')).toBeVisible();
@@ -619,7 +628,8 @@ test.describe('a save that fails while the question about leaving is open', () =
     await leave(page);
     await expect(question(page)).toBeFocused();
     line.held.forEach((send) => send());
-    await page.waitForTimeout(500);
+    // The save has ended.
+    await expect(page.locator('#f-save')).toHaveText('Зберегти рецепт');
     await expect(question(page)).toBeFocused();
     if (how === 'Escape') await page.keyboard.press('Escape');
     else await activate(answer(page, how));
