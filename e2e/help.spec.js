@@ -191,3 +191,43 @@ test('the search fits every width', async ({ page }) => {
     }
   }
 });
+
+const signInHeading = (page) => page.getByRole('heading', { level: 2, name: 'Не вдається увійти' });
+
+async function expectOnSignInHelp(page) {
+  await expect(field(page)).toBeEnabled();
+  await expect(signInHeading(page)).toBeFocused();
+  await expect(signInHeading(page)).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+}
+
+test('the focus lands on the sign-in section, from the address and from the login page', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto('/help#vhid');
+  await expectOnSignInHelp(page);
+  await page.goto('/login');
+  await page.getByRole('link', { name: 'Не вдається увійти?' }).click();
+  await expect(page).toHaveURL(/\/help#vhid$/);
+  await expectOnSignInHelp(page);
+  // Without the hash the heading of the page takes it, as before.
+  await page.goto('/help');
+  await expect(heading(page)).toBeFocused();
+});
+
+test('the sign-in section does not take the focus from where the person has put it', async ({ page }) => {
+  // The circuit starts only after the person has moved.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.routeWebSocket(/\/_blazor\?/, async (socket) => {
+    await held;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => socket.send(message));
+  });
+  await page.goto('/help#vhid');
+  await footerLink(page).focus();
+  await page.keyboard.press('Shift+Tab');
+  release();
+  await expect(field(page)).toBeEnabled();
+  await expect(signInHeading(page)).not.toBeFocused();
+});
