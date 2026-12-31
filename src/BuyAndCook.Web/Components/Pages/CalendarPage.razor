@@ -410,7 +410,7 @@
                         <p>@(nothing.Staying.Count == 0 ? "На цьому тижні вже немає страв." : "Усі страви вже є в тому тижні. Вибери інший.")</p>
                     }
                 </div>
-                <button type="button" class="ui-btn ui-btn-lime" disabled="@(Preview is not { Moving.Count: > 0 })"
+                <button type="button" class="ui-btn ui-btn-lime" data-once-enter disabled="@(Preview is not { Moving.Count: > 0 })"
                         aria-disabled="@(_movingWeek ? "true" : null)" @onclick="MoveWeekAsync">Перенести</button>
             </div>
         </div>
