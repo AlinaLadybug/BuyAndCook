@@ -100,6 +100,121 @@ for (const who of ['a guest', 'a signed-in person']) {
   });
 }
 
+// Another tab signs out and signs in while this one's connection is down. Returns what drops this tab's
+// connection and waits for it to come back.
+async function switchable(page) {
+  let connections = 0;
+  let socket;
+  await page.routeWebSocket(/_blazor/, (ws) => {
+    connections++;
+    socket = ws;
+    ws.connectToServer();
+  });
+  return async () => {
+    const before = connections;
+    await socket.close();
+    await expect.poll(() => connections).toBeGreaterThan(before);
+  };
+}
+
+// A new tab of the same browser, signed out of whatever it had.
+async function signedOutTab(context) {
+  const tab = await context.newPage();
+  await tab.goto('/');
+  await ready(tab);
+  await tab.locator('.ui-header').getByRole('button', { name: 'Вийти' }).click();
+  await expect(tab.locator('.ui-header').getByRole('link', { name: 'Увійти' })).toBeVisible();
+  return tab;
+}
+
+async function signIn(tab, account) {
+  await tab.goto('/login');
+  const form = tab.locator('form[action="/account/login"]');
+  await form.getByLabel('Email').fill(account.email);
+  await form.getByLabel('Пароль').fill(account.password);
+  await form.getByRole('button', { name: 'Увійти' }).click();
+  await ready(tab);
+}
+
+const savedRecipes = (tab) => tab.getByRole('button', { name: /^Збережено: / });
+
+test('a page that reconnects as another account is loaded again and writes nothing to the first', async ({ page, context }) => {
+  const reconnect = await switchable(page);
+  const first = await register(page);
+  await page.goto('/');
+  await ready(page);
+  await page.evaluate(() => (window.stale = true));
+
+  const other = await signedOutTab(context);
+  await register(other);
+  await reconnect();
+  await expect.poll(() => page.evaluate(() => window.stale).catch(() => true)).toBeUndefined();
+  await ready(page);
+
+  // What is pressed here now belongs to the second account.
+  await page.getByTestId('recipe-card').first().getByRole('button', { name: /^Зберегти: / }).click();
+  await expect(savedRecipes(page)).toHaveCount(1);
+  await other.goto('/');
+  await ready(other);
+  await expect(savedRecipes(other)).toHaveCount(1);
+
+  await other.locator('.ui-header').getByRole('button', { name: 'Вийти' }).click();
+  await signIn(other, first);
+  await expect(other.getByTestId('recipe-card').first()).toBeVisible();
+  await expect(savedRecipes(other)).toHaveCount(0);
+});
+
+test('a new recipe typed by the first account is not in the second one\'s form', async ({ page, context }) => {
+  const reconnect = await switchable(page);
+  await register(page);
+  await page.goto('/recipes/new');
+  const name = page.getByRole('textbox', { name: 'Назва рецепта', exact: true });
+  await expect(name).toBeEnabled();
+  await name.fill('Борщ першого');
+  await name.blur();
+  await page.evaluate(() => (window.stale = true));
+
+  await register(await signedOutTab(context));
+  await reconnect();
+  await expect.poll(() => page.evaluate(() => window.stale).catch(() => true)).toBeUndefined();
+
+  await expect(name).toBeEnabled();
+  await expect(name).toHaveValue('');
+});
+
+test('signing in again as the same account does not reload an open page', async ({ page, context }) => {
+  const reconnect = await switchable(page);
+  const account = await register(page);
+  await page.goto('/recipes/new');
+  const name = page.getByRole('textbox', { name: 'Назва рецепта', exact: true });
+  await expect(name).toBeEnabled();
+  await name.fill('Мій борщ');
+  await page.evaluate(() => (window.stale = true));
+
+  await signIn(await signedOutTab(context), account);
+  await reconnect();
+  await expect(page.locator('#components-reconnect-modal')).toBeHidden();
+  // Long enough for a reload, asked for by the server after the reconnect, to happen.
+  await page.waitForTimeout(3000);
+
+  expect(await page.evaluate(() => window.stale)).toBe(true);
+  await expect(name).toHaveValue('Мій борщ');
+});
+
+test('a guest page that reconnects after a sign-in is not loaded again', async ({ page, context }) => {
+  const reconnect = await switchable(page);
+  await page.goto('/');
+  await ready(page);
+  await page.evaluate(() => (window.stale = true));
+
+  await register(await context.newPage());
+  await reconnect();
+  await expect(page.locator('#components-reconnect-modal')).toBeHidden();
+  await page.waitForTimeout(3000);
+
+  expect(await page.evaluate(() => window.stale)).toBe(true);
+});
+
 test('an open page is loaded again, once, after a password reset', async ({ page, context: own, browser, baseURL }) => {
   // The server checks open pages once a minute.
   test.setTimeout(180 * 1000);
