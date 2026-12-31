@@ -4,7 +4,7 @@ import { Unbounded_700Bold } from '@expo-google-fonts/unbounded/700Bold';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, BackHandler, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { createClient, type Client, type Ingredient } from './src/api';
 import { API_URL } from './src/config';
@@ -26,6 +26,8 @@ const tabs = [
   ['account', 'Акаунт'],
 ] as const;
 type Tab = (typeof tabs)[number][0];
+
+const waking = 'Сервер прокидається… Це може тривати до хвилини.';
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({ Onest_400Regular, Onest_600SemiBold, Unbounded_700Bold });
@@ -56,17 +58,21 @@ export default function App() {
     );
   }, []);
 
+  useEffect(() => {
+    // Not a live region: VoiceOver has none, and TalkBack can miss one that mounts with its text.
+    if (slow && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibilityWithOptions(waking, { queue: true });
+  }, [slow]);
+
   if ((!fontsLoaded && !fontError) || signedIn === undefined) return null;
 
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.app}>
         <StatusBar style="dark" />
-        {slow ? (
-          <Text accessibilityLiveRegion="polite" style={styles.waking}>
-            Сервер прокидається… Це може тривати до хвилини.
-          </Text>
-        ) : null}
+        {/* For the web: the region stays, empty and without height, so that the text appears inside it. */}
+        <View aria-live={Platform.OS === 'web' ? 'polite' : undefined}>
+          {slow ? <Text style={styles.waking}>{waking}</Text> : null}
+        </View>
         <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           {signedIn ? (
             <Main client={client} draft={draft} setDraft={setDraft} />

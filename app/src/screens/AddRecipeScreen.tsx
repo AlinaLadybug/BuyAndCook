@@ -37,6 +37,13 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   // Counts the failed saves: each one brings the summary into view.
   const [failures, setFailures] = useState(0);
+  // From a failed save to the next change of the draft: only then is the summary an alert.
+  const [alerting, setAlerting] = useState(false);
+
+  function fail() {
+    setFailures((n) => n + 1);
+    setAlerting(true);
+  }
 
   useEffect(() => {
     if (!failures) return;
@@ -54,6 +61,7 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
 
   function change(next: Draft) {
     setProblem(undefined);
+    setAlerting(false);
     onChange(next);
   }
   const set = (patch: Partial<Draft>) => change({ ...draft, ...patch });
@@ -65,7 +73,7 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
     setProblem(undefined);
     const { recipe, errors: now } = checkDraft(draft);
     setWrong(Object.keys(now));
-    if (Object.keys(now).length) return setFailures((n) => n + 1);
+    if (Object.keys(now).length) return fail();
     sent.current = true;
     setSending(true);
     onBusy(true);
@@ -78,7 +86,7 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
       setSending(false);
       onBusy(false);
       setProblem(saveProblem(error));
-      setFailures((n) => n + 1);
+      fail();
     }
   }
 
@@ -191,7 +199,8 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
         />
         {summary ? (
           // For the web, where the role announces: a new node per failed save, so the same text is read again.
-          <Text key={failures} accessibilityRole="alert" style={styles.summary}>
+          // The role goes with the first correction, or every new text would be read.
+          <Text key={failures} accessibilityRole={alerting ? 'alert' : undefined} style={styles.summary}>
             {summary}
           </Text>
         ) : null}
