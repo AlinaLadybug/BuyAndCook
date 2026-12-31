@@ -112,7 +112,7 @@ public sealed class ErrorPagesTests : IDisposable
     [Fact]
     public async Task A_failing_page_is_a_500_in_plain_words()
     {
-        var app = Start("Production", services => services.AddSingleton<IGroceryProviderRegistry>(_ => throw new InvalidOperationException("boom")));
+        var app = Start("Production", services => services.AddSingleton<IRecipeProvider>(_ => throw new InvalidOperationException("boom")));
 
         var response = await app.CreateClient().GetAsync("/");
 
