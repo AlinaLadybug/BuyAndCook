@@ -119,7 +119,7 @@ test('the email changes only after the link from the letter to the new address',
   await page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
 });
 
-test('a taken address gets the same answer and no letter', async ({ page }) => {
+test('a taken address gets the same answer and no link', async ({ page }) => {
   const taken = await register(page);
   await page.context().clearCookies();
   const account = await register(page);
@@ -128,14 +128,9 @@ test('a taken address gets the same answer and no letter', async ({ page }) => {
   await expect(page).toHaveURL(/\/profile\?sent=1$/);
   await expect(page.getByRole('status').first()).toContainText('Якщо ця адреса вільна');
 
-  // Letters are sent in order: once a later one is here, the taken address has had its turn.
-  await page.context().clearCookies();
-  const later = await register(page);
-  await page.goto('/profile');
-  const email = address();
-  await askFor(page, email, later.password);
-  await letterLink(page, email);
-  expect(await letters(page, taken.email)).toEqual([]);
+  // Its owner is only told.
+  await expect.poll(async () => (await letters(page, taken.email)).length).toBe(1);
+  expect((await letters(page, taken.email))[0].text).not.toContain('confirm-email');
 });
 
 test('another account cannot confirm the change', async ({ page }) => {

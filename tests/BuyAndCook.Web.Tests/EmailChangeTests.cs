@@ -215,7 +215,7 @@ public sealed class EmailChangeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_taken_address_is_answered_like_a_free_one_and_gets_no_letter()
+    public async Task A_taken_address_is_answered_like_a_free_one_and_its_owner_is_told()
     {
         await CreateAsync(_app);
         await CreateAsync(_app, "taken@example.com");
@@ -238,7 +238,168 @@ public sealed class EmailChangeTests : IDisposable
         Assert.Equal(free, taken);
         // Both used their place: the limit tells nothing either.
         Assert.StartsWith("/profile?sent=1 /profile?error=wait ", taken);
+        Assert.Equal(["taken@example.com", New], await SentToAsync());
+        var told = await LetterAsync(_app, "taken@example.com");
+        Assert.Contains("Нічого не змінилося", told.Text);
+        Assert.DoesNotContain("confirm-email", told.Text + told.Html);
+        Assert.DoesNotContain(Old, told.Text + told.Html);
+    }
+
+    [Fact]
+    public async Task One_mailbox_is_not_flooded_by_many_accounts()
+    {
+        foreach (var from in new[] { Old, "second@example.com" })
+        {
+            await CreateAsync(_app, from);
+            Assert.Equal("/profile?sent=1", To(await ChangeAsync(await SignedInAsync(_app, from), from == Old ? New : New.ToUpperInvariant())));
+        }
+
         Assert.Equal([New], await SentToAsync());
+    }
+
+    [Fact]
+    public async Task The_old_address_is_told_of_the_change_without_the_new_one()
+    {
+        await CreateAsync(_app);
+        var client = await SignedInAsync(_app);
+        var code = await RequestAsync(_app, client);
+
+        // Within the five minutes of the letter just asked for.
+        Assert.Equal("/profile?changed=1", To(await ConfirmAsync(client, code)));
+
+        var notice = await LetterAsync(_app, Old);
+        Assert.Contains("змінено", notice.Text);
+        Assert.Contains("olegolegovich1996@gmail.com", notice.Text);
+        Assert.Contains("olegolegovich1996@gmail.com", notice.Html);
+        Assert.DoesNotContain(New, notice.Text + notice.Html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task The_notice_stays_within_the_day_total()
+    {
+        await CreateAsync(_app);
+        var client = await SignedInAsync(_app);
+        var limiter = _app.Services.GetRequiredService<LetterLimiter>();
+        for (var taken = 0; taken < 249; taken++)
+        {
+            Assert.True(limiter.TryTake($"account-{taken}"));
+        }
+
+        var code = await RequestAsync(_app, client);
+        Assert.Equal("/profile?changed=1", To(await ConfirmAsync(client, code)));
+
+        await Task.Delay(500);
+        Assert.DoesNotContain(_app.Services.GetRequiredService<StubMailer>().Letters, letter => letter.To == Old);
+    }
+
+    [Fact]
+    public async Task A_notice_that_cannot_be_sent_does_not_stop_the_change()
+    {
+        var logs = new Logs();
+        var mailer = new RefusingMailer(Old);
+        using var app = Start(builder => builder
+            .ConfigureLogging(logging => logging.AddProvider(logs))
+            .ConfigureTestServices(services => services.AddSingleton<IMailer>(mailer)));
+        var user = await CreateAsync(app);
+        var client = await SignedInAsync(app);
+        await ChangeAsync(client);
+        var code = Code(await mailer.SentAsync());
+
+        Assert.Equal("/profile?changed=1", To(await ConfirmAsync(client, code)));
+
+        Assert.Equal((New, New), await StoredAsync(app, user.Id));
+        await WaitForAsync(logs, "letter was not sent");
+        Assert.DoesNotContain(logs.Lines, line => line.Contains(Old) || line.Contains(New));
+    }
+
+    private static async Task WaitForAsync(Logs logs, string text)
+    {
+        for (var attempt = 0; attempt < 200 && !logs.Lines.Any(line => line.Contains(text)); attempt++)
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.Contains(logs.Lines, line => line.Contains(text));
+    }
+
+    // The account of a Google or Facebook sign-in with a second factor key and an open session: no password.
+    private async Task<HttpClient> ProviderSessionAsync(bool confirmed)
+    {
+        await CreateAsync(_app);
+        await UsersAsync(_app, async users => await users.ResetAuthenticatorKeyAsync((await users.FindByEmailAsync(Old))!));
+        var client = await SignedInAsync(_app);
+        await UsersAsync(_app, async users =>
+        {
+            var user = (await users.FindByEmailAsync(Old))!;
+            // Behind the back of the cookie: the stamp stays, so the session does.
+            user.PasswordHash = null;
+            user.EmailConfirmed = confirmed;
+            return await users.AddLoginAsync(user, new UserLoginInfo("Google", "g-1", "Google"));
+        });
+        return client;
+    }
+
+    private static Task<(bool Marked, bool Key)> TokensAsync(WebApplicationFactory<Program> app) => UsersAsync(app, async users =>
+    {
+        var user = (await users.FindByEmailAsync(Old))!;
+        return (await EmailChange.PasswordUnprovenAsync(users, user), await users.GetAuthenticatorKeyAsync(user) != null);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_password_added_by_a_session_cannot_move_the_account_until_a_letter_proves_one(bool confirmed)
+    {
+        var session = await ProviderSessionAsync(confirmed);
+        Assert.Equal("/set-password?done=1", To(await PostAsync(session, "/account/set-password", ("password", Password))));
+
+        var page = await PageAsync(session, "/profile");
+        Assert.Contains("спочатку задай новий пароль через листа", page);
+        Assert.Contains("href=\"/forgot-password\"", page);
+        Assert.DoesNotContain("action=\"/account/change-email\"", page);
+        Assert.Equal("/profile", To(await ChangeAsync(session)));
+        Assert.Empty(await SentToAsync());
+
+        // The owner of the mailbox sets a password through the letter.
+        await PostAsync(Client(_app), "/account/forgot-password", ("email", Old));
+        var letter = await LetterAsync(_app, Old);
+        var link = Regex.Match(letter.Text, @"/reset-password\?id=([^&\s]+)&code=(\S+)");
+        var fields = new[] { ("id", link.Groups[1].Value), ("code", link.Groups[2].Value) };
+        await PostAsync(Client(_app), "/account/reset-password", [.. fields, ("password", "short")]);
+        Assert.True((await TokensAsync(_app)).Marked);
+        Assert.StartsWith("/login?reset=", To(await PostAsync(Client(_app), "/account/reset-password", [.. fields, ("password", Password)])));
+
+        // Only the mark goes from a proven account; a first proof removes the second factor too.
+        Assert.Equal((false, confirmed), await TokensAsync(_app));
+        // The reset letter has just used the account's five minutes; a restart starts the counts again.
+        Assert.Equal("/profile?error=wait", To(await ChangeAsync(await SignedInAsync(_app))));
+        using var later = Start();
+        var client = await SignedInAsync(later);
+        Assert.Contains("action=\"/account/change-email\"", await PageAsync(client, "/profile"));
+        Assert.Equal("/profile?sent=1", To(await ChangeAsync(client)));
+    }
+
+    [Fact]
+    public async Task A_marked_account_cannot_confirm_either()
+    {
+        var user = await CreateAsync(_app);
+        var client = await SignedInAsync(_app);
+        var code = await RequestAsync(_app, client);
+        await UsersAsync(_app, async users => await users.SetAuthenticationTokenAsync(
+            (await users.FindByIdAsync(user.Id))!, EmailChange.MarkProvider, EmailChange.MarkName, "1"));
+
+        Assert.Equal("/profile", To(await ConfirmAsync(client, code)));
+        Assert.Equal((Old, Old), await StoredAsync(_app, user.Id));
+    }
+
+    [Fact]
+    public async Task An_account_that_has_a_password_is_never_marked()
+    {
+        await CreateAsync(_app);
+
+        await PostAsync(await SignedInAsync(_app), "/account/set-password", ("password", "Another-password-2"));
+
+        Assert.False((await TokensAsync(_app)).Marked);
     }
 
     [Fact]
@@ -358,23 +519,19 @@ public sealed class EmailChangeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_letter_that_was_refused_gives_its_place_back()
+    public async Task A_refused_letter_keeps_its_place()
     {
         var logs = new Logs();
         using var app = Start(builder => builder
             .ConfigureLogging(logging => logging.AddProvider(logs))
-            .ConfigureTestServices(services => services.AddSingleton<IMailer, RefusingMailer>()));
+            .ConfigureTestServices(services => services.AddSingleton<IMailer>(new RefusingMailer(New))));
         await CreateAsync(app);
         var client = await SignedInAsync(app);
 
         Assert.Equal("/profile?sent=1", To(await ChangeAsync(client)));
-        for (var attempt = 0; attempt < 200 && !logs.Lines.Any(line => line.Contains("letter was not sent")); attempt++)
-        {
-            await Task.Delay(25);
-        }
-
+        await WaitForAsync(logs, "letter was not sent");
         await Task.Delay(100);
-        Assert.Equal("/profile?sent=1", To(await ChangeAsync(client)));
+        Assert.Equal("/profile?error=wait", To(await ChangeAsync(client)));
     }
 
     [Fact]
@@ -470,7 +627,12 @@ public sealed class EmailChangeTests : IDisposable
         api.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("accessToken").GetString());
 
         // Its letter goes to a sender that does nothing, so its code never leaves the server.
-        await api.PostAsJsonAsync("/api/auth/manage/info", new { newEmail = New });
+        Assert.Equal(HttpStatusCode.OK, (await api.PostAsJsonAsync("/api/auth/manage/info", new { newEmail = New })).StatusCode);
+        // And the code of our own letter is sealed: it is no token to this route.
+        var code = await RequestAsync(_app, await SignedInAsync(_app));
+        var confirmed = await _app.CreateClient().GetAsync(
+            $"/api/auth/confirmEmail?userId={user.Id}&code={code}&changedEmail={Uri.EscapeDataString(New)}");
+        Assert.Equal(HttpStatusCode.Unauthorized, confirmed.StatusCode);
 
         Assert.Equal((Old, Old), await StoredAsync(_app, user.Id));
         Assert.IsType<NoOpEmailSender>(_app.Services.GetRequiredService<IEmailSender>());
@@ -500,10 +662,23 @@ public sealed class EmailChangeTests : IDisposable
         public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Shift;
     }
 
-    private sealed class RefusingMailer : IMailer
+    // Refuses the letters to one address and keeps the others.
+    private sealed class RefusingMailer(string refused) : IMailer
     {
-        public Task SendAsync(Letter letter, CancellationToken cancellationToken) =>
-            throw new HttpRequestException("refused", null, HttpStatusCode.BadRequest);
+        private readonly TaskCompletionSource<Letter> _sent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Letter> SentAsync() => _sent.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        public Task SendAsync(Letter letter, CancellationToken cancellationToken)
+        {
+            if (letter.To == refused)
+            {
+                throw new HttpRequestException("refused", null, HttpStatusCode.BadRequest);
+            }
+
+            _sent.TrySetResult(letter);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class Logs : ILoggerProvider, ILogger

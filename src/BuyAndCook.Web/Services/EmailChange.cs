@@ -10,13 +10,21 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BuyAndCook.Web.Services;
 
-/// <summary>The letter of an email change: whose it is, and the code of its link.</summary>
-public sealed record EmailChangeLetter(string UserId, string Code);
+/// <summary>A letter of an email change: to the new address with the code of its link, or, without one, the notice to the old.</summary>
+public sealed record EmailChangeLetter(string? Code);
 
 /// <summary>Form posts behind /profile and /confirm-email. Not mapped while there is no mail.</summary>
 public static class EmailChange
 {
     public const string Form = "/account/change-email";
+
+    // A password added by an open session alone proves nothing: it must not move the account to another address. The
+    // mark is a user token, set by /account/set-password and removed by the reset letter.
+    public const string MarkProvider = "BuyAndCook";
+    public const string MarkName = "PasswordAddedBySession";
+
+    public static async Task<bool> PasswordUnprovenAsync(UserManager<IdentityUser> users, IdentityUser user) =>
+        await users.GetAuthenticationTokenAsync(user, MarkProvider, MarkName) != null;
 
     public static void MapEmailChange(this WebApplication app)
     {
@@ -36,8 +44,8 @@ public static class EmailChange
                 return Results.LocalRedirect("/login?returnUrl=%2Fprofile");
             }
 
-            // A provider-only account has nothing to prove itself with: the page says to add a password first.
-            if (!await users.HasPasswordAsync(user))
+            // A provider-only account has nothing to prove itself with: the page says what to do first.
+            if (!await users.HasPasswordAsync(user) || await PasswordUnprovenAsync(users, user))
             {
                 return Results.LocalRedirect("/profile");
             }
@@ -79,9 +87,9 @@ public static class EmailChange
             var token = await users.GenerateChangeEmailTokenAsync(user, email);
             // One sealed value: no address appears in the link or in a log of it.
             var code = Protector(protection).Protect($"{user.Id}\n{email}\n{token}");
-            if (!queue.TryAdd(email, new(user.Id, code)))
+            // The place is never given back: whether it was would tell what happened to the address.
+            if (!queue.TryAdd(email, new(code)))
             {
-                limiter.GiveBack(user.Id);
                 logger.LogWarning("An email change request was dropped: the queue is full.");
                 return Refuse("wait");
             }
@@ -90,7 +98,8 @@ public static class EmailChange
         });
 
         limited.MapPost("/confirm-email", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
-            AppDbContext db, PasswordResets resets, IDataProtectionProvider protection, ILogger<PasswordResetQueue> logger,
+            AppDbContext db, PasswordResets resets, PasswordResetQueue queue, IDataProtectionProvider protection,
+            ILogger<PasswordResetQueue> logger,
             [FromForm] string? code) =>
         {
             if (await signIn.ValidateSecurityStampAsync(context.User) is not { } user)
@@ -105,6 +114,12 @@ public static class EmailChange
                 return Results.LocalRedirect("/confirm-email?error=link");
             }
 
+            if (await PasswordUnprovenAsync(users, user))
+            {
+                return Results.LocalRedirect("/profile");
+            }
+
+            var previous = user.Email!;
             // Set on the tracked user, so that the one save of ChangeEmailAsync writes both or nothing.
             user.UserName = email;
             try
@@ -134,6 +149,12 @@ public static class EmailChange
             // As after a password reset: other sessions end and open pages ask again. This browser gets a new cookie.
             resets.Happened();
             await signIn.RefreshSignInAsync(user);
+            // Sent after the answer: a failed letter does not undo the change.
+            if (!queue.TryAdd(previous, new(null)))
+            {
+                logger.LogWarning("An email change notice was dropped: the queue is full.");
+            }
+
             return Results.LocalRedirect("/profile?changed=1");
         });
     }

@@ -164,6 +164,13 @@ public static class AccountEndpoints
                 return Results.LocalRedirect("/login?returnUrl=%2Fset-password");
             }
 
+            // Marked before the password is there, so that no failure in between leaves it unmarked (see EmailChange).
+            if (!await users.HasPasswordAsync(user)
+                && !(await users.SetAuthenticationTokenAsync(user, EmailChange.MarkProvider, EmailChange.MarkName, "1")).Succeeded)
+            {
+                return Results.LocalRedirect("/set-password?error=password");
+            }
+
             // Adds only: AddPasswordAsync refuses an account that has a password already.
             var result = await users.AddPasswordAsync(user, password ?? "");
             if (!result.Succeeded)

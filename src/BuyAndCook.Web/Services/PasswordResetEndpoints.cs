@@ -40,6 +40,12 @@ public static class PasswordResetEndpoints
 
             // Everything is changed on the tracked user first, so that the one save of ResetPasswordAsync commits it
             // all or nothing: it saves only after the token and the password are accepted, and nothing else here saves.
+            // All tokens go on a first proof of the address. After one, only the mark of a password added by a session:
+            // the letter has now proven it (see EmailChange).
+            var unproven = !user.EmailConfirmed;
+            db.UserTokens.RemoveRange(await db.UserTokens.Where(stored => stored.UserId == user.Id
+                && (unproven || stored.LoginProvider == EmailChange.MarkProvider && stored.Name == EmailChange.MarkName))
+                .ToListAsync());
             if (!user.EmailConfirmed)
             {
                 // A second factor set up before the address was proven would lock its owner out. The only tokens
@@ -47,7 +53,6 @@ public static class PasswordResetEndpoints
                 // A provider linked before that may be a stranger's (Facebook does not verify addresses) and would
                 // keep its way in. The owner links theirs again by entering the new password once.
                 user.TwoFactorEnabled = false;
-                db.UserTokens.RemoveRange(await db.UserTokens.Where(stored => stored.UserId == user.Id).ToListAsync());
                 db.UserLogins.RemoveRange(await db.UserLogins.Where(login => login.UserId == user.Id).ToListAsync());
                 user.EmailConfirmed = true;
             }

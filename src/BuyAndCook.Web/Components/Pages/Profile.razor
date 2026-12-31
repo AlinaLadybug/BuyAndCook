@@ -25,7 +25,7 @@
         }
         @if (Sent != null)
         {
-            <p role="status">Якщо ця адреса вільна, ми надіслали на неї листа з посиланням. Воно діє 1 годину. Поки ти його не відкриєш, для входу працює старий email.</p>
+            <p role="status">Якщо ця адреса вільна, ми надіслали на неї листа з посиланням. Воно діє 1 годину. Відкрий посилання й натисни кнопку «Змінити email»: доти для входу працює старий email.</p>
             <p>Не бачиш листа? Перевір спам.</p>
         }
         @if (Changed != null)
@@ -47,6 +47,11 @@
                     <p>Щоб змінити email, спочатку додай пароль.</p>
                 }
                 <a class="ui-link" href="/set-password" target="_top">Додати пароль</a>
+            }
+            else if (Reset.Enabled && unproven)
+            {
+                <p>Щоб змінити email, спочатку задай новий пароль через листа.</p>
+                <a class="ui-link" href="/forgot-password" target="_top">Задати новий пароль листом</a>
             }
             else if (Reset.Enabled)
             {
@@ -81,6 +86,7 @@
 
     private IdentityUser? user;
     private bool hasPassword;
+    private bool unproven;
     private List<string> providers = [];
     private string? typed;
 
@@ -108,6 +114,7 @@
         }
 
         hasPassword = await Users.HasPasswordAsync(user);
+        unproven = await EmailChange.PasswordUnprovenAsync(Users, user);
         // A provider that is switched off here lets nobody in, so it is not shown.
         var linked = (await Users.GetLoginsAsync(user)).Select(login => login.LoginProvider).ToHashSet();
         providers = [.. (await SignIn.GetExternalAuthenticationSchemesAsync())

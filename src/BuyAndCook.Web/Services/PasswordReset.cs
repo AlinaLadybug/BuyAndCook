@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Threading.Channels;
+using BuyAndCook.Web.Components.Pages;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -44,8 +45,8 @@ public sealed class PasswordResets(TimeProvider time)
 
 /// <summary>
 /// Addresses waiting for a letter. The request only puts the address here, so that its answer and its time are the
-/// same whether or not there is such an account. A full queue drops the request. With a change the address is the
-/// new one of an email change, otherwise the one of a forgotten password.
+/// same whether or not there is such an account. A full queue drops the request. With a change the letter belongs to
+/// an email change, otherwise to a forgotten password.
 /// </summary>
 public sealed class PasswordResetQueue
 {
@@ -85,6 +86,23 @@ public sealed class LetterLimiter(TimeProvider time)
         }
     }
 
+    /// <summary>A place in the day's total only: a notice that no pause or account limit may hold back.</summary>
+    public bool TryTakeNotice()
+    {
+        lock (_sent)
+        {
+            var now = time.GetUtcNow();
+            _sent.RemoveAll(letter => now - letter.At >= TimeSpan.FromDays(1));
+            if (_sent.Count >= PerDay)
+            {
+                return false;
+            }
+
+            _sent.Add(("", now));
+            return true;
+        }
+    }
+
     /// <summary>Frees the place of the account's last letter: it was refused and never left.</summary>
     public void GiveBack(string account)
     {
@@ -100,8 +118,11 @@ public sealed class LetterLimiter(TimeProvider time)
 
 /// <summary>Sends the queued letters, one at a time, after the request has been answered.</summary>
 public sealed class PasswordResetSender(PasswordResetQueue queue, LetterLimiter limiter, PasswordResetSettings settings,
-    IMailer mailer, IServiceScopeFactory scopes, IServer server, ILogger<PasswordResetSender> logger) : BackgroundService
+    IMailer mailer, IServiceScopeFactory scopes, IServer server, TimeProvider time, ILogger<PasswordResetSender> logger) : BackgroundService
 {
+    // Email change letters per recipient, so that many accounts cannot flood one mailbox.
+    private readonly LetterLimiter _recipients = new(time);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await foreach (var (address, change) in queue.Addresses.ReadAllAsync(stoppingToken))
@@ -137,42 +158,80 @@ public sealed class PasswordResetSender(PasswordResetQueue queue, LetterLimiter 
         var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(await users.GeneratePasswordResetTokenAsync(user)));
         var link = QueryHelpers.AddQueryString($"{BaseUrl()}/reset-password",
             new Dictionary<string, string?> { ["id"] = user.Id, ["code"] = code });
-        await DeliverAsync(user.Id, Write(email, "Новий пароль для BuyAndCook", "Щоб задати новий пароль для BuyAndCook",
-            "Задати новий пароль для BuyAndCook", link, "Посилання діє 1 годину й спрацює один раз.",
-            "пароль не зміниться"), cancellationToken);
-    }
-
-    // The request has taken the limiter's place and made the code without looking at the new address: only here is it
-    // looked up. A taken one gets nothing and keeps the place, so that the limit tells nothing about it either.
-    private async Task SendChangeAsync(string address, EmailChangeLetter change, CancellationToken cancellationToken)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-        if (await users.FindByEmailAsync(address) != null || await users.FindByNameAsync(address) != null)
-        {
-            return;
-        }
-
-        var link = $"{BaseUrl()}/confirm-email?code={change.Code}";
-        await DeliverAsync(change.UserId, Write(address, "Новий email для BuyAndCook", "Щоб зробити цю адресу своїм email у BuyAndCook",
-            "Підтвердити новий email для BuyAndCook", link,
-            "Посилання діє 1 годину й спрацює один раз. Якщо сторінка попросить увійти, увійди зі старим email.",
-            "нічого не зміниться"), cancellationToken);
-    }
-
-    private async Task DeliverAsync(string userId, Letter letter, CancellationToken cancellationToken)
-    {
         try
         {
-            await mailer.SendAsync(letter, cancellationToken);
+            await mailer.SendAsync(Write(email, "Новий пароль для BuyAndCook", "Щоб задати новий пароль для BuyAndCook",
+                "Задати новий пароль для BuyAndCook", link, "Посилання діє 1 годину й спрацює один раз.",
+                "пароль не зміниться"), cancellationToken);
         }
         catch (HttpRequestException exception) when (exception.StatusCode != null)
         {
             // An answer that refuses it. After a timeout the letter may still go out, so the place stays taken.
-            limiter.GiveBack(userId);
+            limiter.GiveBack(user.Id);
             throw;
         }
     }
+
+    // The request has taken the limiter's place and made the code without looking at the new address: only here is it
+    // looked up. Free or taken, one letter goes to it, and no place is given back: neither tells which it was.
+    private async Task SendChangeAsync(string address, EmailChangeLetter change, CancellationToken cancellationToken)
+    {
+        if (change.Code is not { } code)
+        {
+            if (!limiter.TryTakeNotice())
+            {
+                logger.LogWarning("An email change notice was not sent: the limit is reached.");
+                return;
+            }
+
+            await mailer.SendAsync(Plain(address, "Email акаунта BuyAndCook змінено",
+                "Email твого акаунта в BuyAndCook змінено: ця адреса для входу більше не працює.",
+                $"Якщо це не ти, напиши на {HelpPage.SupportEmail}."), cancellationToken);
+            return;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        if (!_recipients.TryTake(users.NormalizeEmail(address)))
+        {
+            return;
+        }
+
+        var byEmail = await users.FindByEmailAsync(address);
+        var byName = await users.FindByNameAsync(address);
+        if (byEmail != null || byName != null)
+        {
+            await mailer.SendAsync(Plain(address, "Спроба вказати твій email у BuyAndCook",
+                "Хтось спробував вказати цю адресу для іншого акаунта BuyAndCook.",
+                "Нічого не змінилося, тобі нічого не треба робити."), cancellationToken);
+            return;
+        }
+
+        var link = $"{BaseUrl()}/confirm-email?code={code}";
+        await mailer.SendAsync(Write(address, "Новий email для BuyAndCook", "Щоб зробити цю адресу своїм email у BuyAndCook",
+            "Підтвердити новий email для BuyAndCook", link,
+            "Посилання діє 1 годину й спрацює один раз. Відкрий його й натисни «Змінити email». Якщо сторінка попросить увійти, увійди зі старим email.",
+            "нічого не зміниться"), cancellationToken);
+    }
+
+    private static Letter Plain(string to, string subject, string first, string second) => new(to, subject,
+        $"""
+        Привіт!
+
+        {first}
+
+        {second}
+        """,
+        $"""
+        <!DOCTYPE html>
+        <html lang="uk">
+        <body>
+        <p>Привіт!</p>
+        <p>{first}</p>
+        <p>{second}</p>
+        </body>
+        </html>
+        """);
 
     // Never from the request: a forged Host header would send the token to someone else's site.
     private string BaseUrl() => settings.PublicUrl != ""
