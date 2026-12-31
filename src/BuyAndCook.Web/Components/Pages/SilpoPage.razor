@@ -245,8 +245,19 @@
                             {
                                 <p>Сільпо має зауваження до кошика, подробиці буде видно під час оформлення.</p>
                             }
-                            <p class="ui-muted">Перевір кошик, оформи й оплати замовлення на сайті Сільпо.</p>
-                            <a class="ui-btn ui-btn-lime" href="@(_result.Cart.CheckoutUrl ?? "https://silpo.ua/basket")" target="_blank" rel="noopener">Відкрити кошик у Сільпо</a>
+                            @{ var webUrl = _result.Cart.CheckoutUrl ?? "https://silpo.ua/basket"; }
+                            @if (_android)
+                            {
+                                <p class="ui-muted">Перевір кошик, оформи й оплати замовлення у Сільпо. Якщо на сайті кошик порожній, увійди там у той самий акаунт.</p>
+                                @* No target: an intent launches most reliably in the same tab. *@
+                                <a class="ui-btn ui-btn-lime" href="@SilpoShop.AndroidIntentUrl(_result.Cart.MobileUrl, _result.Cart.CheckoutUrl)">Відкрити кошик у Сільпо</a>
+                                <a class="ui-btn ui-btn-outline" href="@webUrl" target="_blank" rel="noopener">Відкрити на сайті</a>
+                            }
+                            else
+                            {
+                                <p class="ui-muted">Перевір кошик, оформи й оплати замовлення на сайті Сільпо.</p>
+                                <a class="ui-btn ui-btn-lime" href="@webUrl" target="_blank" rel="noopener">Відкрити кошик у Сільпо</a>
+                            }
                         </section>
                     }
                     else if (ProductsShown)
@@ -436,6 +447,7 @@
     private int _turn; // finished actions
     private bool _left; // the script may arrive after the person has gone
     private IJSObjectReference? _module; // SilpoPage.razor.js
+    private bool _android;
     private string _recipeNames = "";
     private string _wholeNote = "";
     private bool _ticksFailed;
@@ -611,6 +623,9 @@
             if (!_left)
             {
                 await _module.InvokeVoidAsync("start");
+                _android = await _module.InvokeAsync<bool>("isAndroid");
+                // Completion of OnAfterRenderAsync does not rerender: a result already on screen would keep the website-only button.
+                StateHasChanged();
             }
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)

@@ -219,6 +219,42 @@ public class SilpoShopTests
 
     private static SilpoBranchInfo Store(string id, string city, string address) => new(id, "company", city, address, 50, 30);
 
+    private const string IntentEnd = ";package=ua.silpo.android;S.browser_fallback_url=https%3A%2F%2Fsilpo.ua%2Fcheckout;end";
+
+    [Fact]
+    public async Task The_cart_carries_the_mobile_link()
+    {
+        Assert.Equal("silpo://checkout", (await CreateCartAsync()).MobileUrl);
+    }
+
+    [Theory]
+    [InlineData("silpo://checkout", "intent://checkout#Intent;scheme=silpo")]
+    [InlineData("https://silpo.ua/app/cart?id=1&x=%20a#/step", "intent://silpo.ua/app/cart?id=1&x=%20a#/step#Intent;scheme=https")]
+    [InlineData("silpo:cart", "intent:cart#Intent;scheme=silpo")]
+    [InlineData("", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData(null, "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("/checkout", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("checkout", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("javascript:alert(1)", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("INTENT://checkout", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("data:text/html,x", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("content://x/y", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("silpo://check out", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("silpo://checkout\n", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    [InlineData("silpo://checkout#Intent;package=other;end", "intent://silpo.ua/checkout#Intent;scheme=https")]
+    public void The_Android_intent_opens_the_app_or_the_checked_web_link(string? mobileLink, string start)
+    {
+        Assert.Equal(start + IntentEnd, SilpoShop.AndroidIntentUrl(mobileLink, "https://silpo.ua/checkout"));
+    }
+
+    [Fact]
+    public void Without_any_link_the_Android_intent_opens_the_basket()
+    {
+        Assert.Equal(
+            "intent://silpo.ua/basket#Intent;scheme=https;package=ua.silpo.android;S.browser_fallback_url=https%3A%2F%2Fsilpo.ua%2Fbasket;end",
+            SilpoShop.AndroidIntentUrl(null, null));
+    }
+
     private sealed class Answering(object answer) : ISilpoMcp
     {
         public Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default) =>
