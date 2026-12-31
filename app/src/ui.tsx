@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -92,12 +94,27 @@ export function Note({ children, tone = 'muted' }: { children: ReactNode; tone?:
   return <Text style={[styles.note, { color: color[tone] }]}>{children}</Text>;
 }
 
+/** The error of a press, read out by screen readers. To have the same text read again, mount a new one. */
+export function Failure({ children }: { children: string }) {
+  useEffect(() => {
+    // Not a live region: VoiceOver has none, and TalkBack can miss one that mounts with its text.
+    // Queued (iOS only), so that the focus leaving a removed button does not cut it off.
+    if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibilityWithOptions(children, { queue: true });
+  }, [children]);
+  // On the web the role is enough: with aria-live too, VoiceOver in iOS Safari can read it twice.
+  return (
+    <Text accessibilityRole="alert" style={[styles.note, { color: color.beet }]}>
+      {children}
+    </Text>
+  );
+}
+
 export function Loading({ error, reload }: { error?: string; reload: () => void }) {
   return (
     <View style={styles.loading}>
       {error ? (
         <>
-          <Note tone="beet">{error}</Note>
+          <Failure>{error}</Failure>
           <Button label="Спробувати ще раз" tone="plain" onPress={reload} />
         </>
       ) : (
