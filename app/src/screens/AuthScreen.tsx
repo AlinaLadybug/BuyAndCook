@@ -58,6 +58,7 @@ export function AuthScreen({ client, onDone }: { client: Client; onDone: (email:
         <Button
           label={register ? 'У мене вже є акаунт' : 'Створити акаунт'}
           tone="plain"
+          disabled={busy}
           onPress={() => {
             setRegister(!register);
             setError('');

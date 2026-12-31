@@ -97,11 +97,13 @@ export function Note({ children, tone = 'muted' }: { children: ReactNode; tone?:
 /** The error of a press, read out by screen readers. To have the same text read again, mount a new one. */
 export function Failure({ children }: { children: string }) {
   useEffect(() => {
-    // VoiceOver has no live regions. Queued, so that the focus leaving a removed button does not cut it off.
-    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(children, { queue: true });
+    // Not a live region: VoiceOver has none, and TalkBack can miss one that mounts with its text.
+    // Queued (iOS only), so that the focus leaving a removed button does not cut it off.
+    if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibilityWithOptions(children, { queue: true });
   }, [children]);
+  // On the web the role is enough: with aria-live too, VoiceOver in iOS Safari can read it twice.
   return (
-    <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={[styles.note, { color: color.beet }]}>
+    <Text accessibilityRole="alert" style={[styles.note, { color: color.beet }]}>
       {children}
     </Text>
   );

@@ -41,6 +41,7 @@ export function AccountScreen({ client }: { client: Client }) {
           <Button
             label="Скасувати"
             tone="plain"
+            disabled={busy}
             onPress={() => {
               setConfirming(false);
               // Kept, it would be announced again when the panel reopens.
