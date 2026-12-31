@@ -97,6 +97,13 @@ public sealed class HelpPageTests : IDisposable
         Assert.Equal(titles, HelpPage.AllTopics([], reset: true).Where(topic => HelpPage.Matches(topic, query)).Select(topic => topic.Title));
 
     [Theory]
+    [InlineData("?!")]
+    [InlineData("-")]
+    [InlineData("--- ( ) : ; … '")]
+    public void Punctuation_alone_is_an_empty_query(string query) =>
+        Assert.All(HelpPage.AllTopics([], reset: true), topic => Assert.True(HelpPage.Matches(topic, query)));
+
+    [Theory]
     [InlineData("додати пароль")]
     [InlineData("увійти через Google")]
     public void With_a_provider_the_sign_in_help_is_found_by_its_actions(string query) =>

@@ -318,6 +318,20 @@ public sealed class UserDataTests : IDisposable
         Assert.Equal("gone", Assert.Single(await _store.GetCalendarAsync("a", Day, Day)).RecipeId);
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task A_moved_hidden_dish_unlists_its_day_only_when_it_leaves_it(int days, bool listed)
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "gone", 1);
+        await _store.AddListDayAsync("a", Day);
+
+        Assert.Equal(CalendarMove.Moved,
+            await _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "gone", Day.AddDays(days), Meal.Dinner, ["plov"]));
+
+        Assert.Equal(listed ? [Day] : [], await _store.GetListDaysAsync("a"));
+    }
+
     public static TheoryData<string, string[]?, bool> Arrivals()
     {
         var data = new TheoryData<string, string[]?, bool>();

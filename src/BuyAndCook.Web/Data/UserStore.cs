@@ -291,7 +291,12 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
                     return CalendarMove.Missing;
                 }
 
-                await DropEmptyListDayAsync(db, userId, date, catalogueIds);
+                // Within a day nothing leaves it, even when the dish is a hidden one.
+                if (toDate != date)
+                {
+                    await DropEmptyListDayAsync(db, userId, date, catalogueIds);
+                }
+
                 return CalendarMove.Moved;
             });
         }

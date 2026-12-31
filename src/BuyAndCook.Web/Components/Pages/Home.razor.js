@@ -19,11 +19,15 @@ export function open(dialog) {
             // After either answer the content moves, or the panel closes: a second press must not reach what comes there.
             if (event.detail > 0 && event.target.closest('.ui-ask button')) dropRepeat(event);
         });
-        // A double Enter: the panel may close in between, and the focus is then back on the button that opened it.
-        dialog.addEventListener('keydown', event => {
-            const button = event.key === 'Enter' && !event.repeat && event.target.closest('[data-once-enter]');
-            if (button) dropSecondEnter(button.dataset.onceEnter);
-        });
+        // A double Enter or Space: the panel may close in between, and the focus is then back on the button that opened it.
+        // Enter presses a button on the way down, Space on release: each guard starts where the press counts.
+        const guard = event => {
+            const key = event.type === 'keydown' ? 'Enter' : ' ';
+            const button = event.key === key && !event.repeat && event.target.closest('[data-once-press]');
+            if (button) dropSecondPress(button.dataset.oncePress);
+        };
+        dialog.addEventListener('keydown', guard);
+        dialog.addEventListener('keyup', guard);
         // Not through the server: Safari allows sharing and copying only inside the click itself.
         dialog.addEventListener('click', event => {
             const button = event.target.closest('[data-share], [data-copy], [data-print]');
@@ -63,22 +67,38 @@ function dropRepeat(first, harmless) {
     setTimeout(stop, 500);
 }
 
-// An Enter on the opening button soon after is the same double press. The time counts from the first press.
-let droppingEnter = false;
+// An Enter or a Space on the opening button soon after is the same double press.
+// The time counts from when the first press took effect.
+let droppingPress = false;
 
-function dropSecondEnter(opener) {
-    if (droppingEnter) return;
-    droppingEnter = true;
+function dropSecondPress(opener) {
+    if (droppingPress) return;
+    droppingPress = true;
     const drop = event => {
-        if (event.key !== 'Enter' || !event.target.matches(opener)) return;
+        if ((event.key !== 'Enter' && event.key !== ' ') || !event.target.matches(opener)) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.type === 'keydown' && event.key === ' ') {
+            window.addEventListener('keydown', dropRelease, true);
+            window.addEventListener('keyup', dropRelease, true);
+        }
     };
     window.addEventListener('keydown', drop, true);
+    window.addEventListener('keyup', drop, true);
     setTimeout(() => {
         window.removeEventListener('keydown', drop, true);
-        droppingEnter = false;
+        window.removeEventListener('keyup', drop, true);
+        droppingPress = false;
     }, 500);
+}
+
+// A button is pressed by Space on release, and a dropped press may be released after the time is up.
+function dropRelease(event) {
+    // A new press that is not dropped: the release was lost, say to another window.
+    if (event.key !== ' ' || (event.type === 'keydown' && (event.repeat || event.defaultPrevented))) return;
+    if (event.type === 'keyup') event.preventDefault();
+    window.removeEventListener('keydown', dropRelease, true);
+    window.removeEventListener('keyup', dropRelease, true);
 }
 
 async function share(button) {

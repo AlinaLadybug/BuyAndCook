@@ -17,6 +17,8 @@ public sealed class MenuDataTests
     {
         public int Opened { get; private set; }
 
+        public string Json { get; set; } = json;
+
         // Set to hold the stream back until the test completes it.
         public Task Gate { get; set; } = Task.CompletedTask;
 
@@ -24,7 +26,7 @@ public sealed class MenuDataTests
         {
             Opened++;
             await Gate;
-            return new MemoryStream(Encoding.UTF8.GetBytes(json));
+            return new MemoryStream(Encoding.UTF8.GetBytes(Json));
         }
     }
 
@@ -167,6 +169,40 @@ public sealed class MenuDataTests
 
         Assert.Equal(2, (await service.GetRecipesAsync()).Count);
         Assert.True(Assert.Single((await service.GetMenusAsync())[0].Dishes).Available);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"menus":[]}""")]
+    [InlineData("""{"recipes":null}""")]
+    [InlineData("null")]
+    public async Task A_file_without_recipes_cannot_be_read(string json)
+    {
+        var service = new RecipeDataService(new Source(json));
+
+        await Assert.ThrowsAsync<InvalidDataException>(service.GetRecipesAsync);
+        await Assert.ThrowsAsync<InvalidDataException>(service.GetMenusAsync);
+    }
+
+    [Fact]
+    public async Task An_empty_list_of_recipes_is_an_empty_catalogue()
+    {
+        var service = new RecipeDataService(new Source("""{"recipes":[]}"""));
+
+        Assert.Empty(await service.GetRecipesAsync());
+        Assert.Empty(await service.GetMenusAsync());
+    }
+
+    [Fact]
+    public async Task A_repaired_file_is_read_by_the_next_call()
+    {
+        var source = new Source("{}");
+        var service = new RecipeDataService(source);
+        await Assert.ThrowsAsync<InvalidDataException>(service.GetRecipesAsync);
+
+        source.Json = $$"""{"recipes":{{Recipes}}}""";
+
+        Assert.Equal(2, (await service.GetRecipesAsync()).Count);
     }
 
     [Fact]
