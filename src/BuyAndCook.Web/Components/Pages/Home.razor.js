@@ -148,7 +148,10 @@ export function keepInView(element) {
 // The pressed category may be outside a narrow row. Only the row moves: not the page, not the focus.
 export async function showTab(row) {
     // A font that arrives late changes the widths.
+    const before = row?.scrollLeft;
     await document.fonts.ready;
+    // Scrolled by hand meanwhile: it stays there.
+    if (row?.scrollLeft !== before) return;
     const tab = row?.querySelector('[aria-pressed="true"]');
     if (!tab) return;
 

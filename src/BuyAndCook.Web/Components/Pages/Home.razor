@@ -762,7 +762,7 @@
     // On a narrow screen the row of tabs scrolls: only a new category moves it, so a scroll by hand stays.
     private async Task ShowTabAsync()
     {
-        if (_left || _module == null || _recipes == null || _category == _tabInView)
+        if (_left || _module == null || _recipes == null || _tabs.Id == null || _category == _tabInView)
         {
             return;
         }
@@ -779,6 +779,10 @@
         catch (JSException) when (_left)
         {
             // Left meanwhile: the tabs are gone.
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or JSDisconnectedException)
+        {
+            // Fonts that take too long, or a lost connection: the row stays where it is.
         }
     }
 
