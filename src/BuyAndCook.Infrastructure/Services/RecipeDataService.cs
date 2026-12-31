@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using BuyAndCook.Application.Abstractions;
 using BuyAndCook.Domain.Models;
@@ -45,8 +46,13 @@ namespace BuyAndCook.Infrastructure.Services
                 }
 
                 using var stream = await _dataSource.OpenStreamAsync();
-                var data = await JsonSerializer.DeserializeAsync<RecipeData>(stream, _jsonOptions) ?? new RecipeData();
-                data.Recipes ??= new List<Recipe>();
+                var data = await JsonSerializer.DeserializeAsync<RecipeData>(stream, _jsonOptions);
+                // Read as empty, every dish would be gone and a calendar change would unlist days. Not cached.
+                if (data?.Recipes == null)
+                {
+                    throw new InvalidDataException("The recipe file has no recipes.");
+                }
+
                 data.Menus ??= new List<Menu>();
 
                 var known = new HashSet<string>(data.Recipes.Where(r => r != null).Select(r => r.Id));
