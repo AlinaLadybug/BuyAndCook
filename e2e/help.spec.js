@@ -169,6 +169,9 @@ test('a search without a match says what to do and shows everything again', asyn
     await expect(page.getByRole('button', { name: 'Стерти пошук' })).toBeVisible();
     await expect(shown(page)).toHaveCount(9);
     await expect(status).toHaveText('');
+    // Cleared, so that the next case cannot pass on this one's render.
+    await field(page).fill('');
+    await expect(page.getByRole('button', { name: 'Стерти пошук' })).toBeHidden();
   }
   await field(page).fill('абракадабра');
   await expect(shown(page)).toHaveCount(0);

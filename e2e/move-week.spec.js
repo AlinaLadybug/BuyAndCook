@@ -258,7 +258,11 @@ test('a double Space does not reopen the dialog, a later press does', async ({ p
   const openerClicks = () => page.evaluate(() => window.openerClicks);
 
   await page.clock.pauseAt(Date.now() + 2000);
-  await save.press('Space');
+  // Held longer than the time itself: it counts from the release.
+  await save.focus();
+  await page.keyboard.down('Space');
+  await page.clock.runFor(600);
+  await page.keyboard.up('Space');
   await moved('2027-03-08');
   await page.keyboard.press('Space');
   expect(await openerClicks()).toBe(0);
