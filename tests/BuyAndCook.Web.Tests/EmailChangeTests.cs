@@ -371,8 +371,8 @@ public sealed class EmailChangeTests : IDisposable
 
         // Only the mark goes from a proven account; a first proof removes the second factor too.
         Assert.Equal((false, confirmed), await TokensAsync(_app));
-        // The reset letter has just used the account's five minutes; a restart starts the counts again.
-        Assert.Equal("/profile?error=wait", To(await ChangeAsync(await SignedInAsync(_app))));
+        // The reset letter does not hold back the change: they are counted apart.
+        Assert.Equal("/profile?sent=1", To(await ChangeAsync(await SignedInAsync(_app))));
         using var later = Start();
         var client = await SignedInAsync(later);
         Assert.Contains("action=\"/account/change-email\"", await PageAsync(client, "/profile"));

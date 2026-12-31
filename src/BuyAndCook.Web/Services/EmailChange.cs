@@ -79,7 +79,8 @@ public static class EmailChange
                 return Refuse("same");
             }
 
-            if (!limiter.TryTake(user.Id))
+            // Counted apart from reset letters: the person who has just set a password through one need not wait.
+            if (!limiter.TryTake($"change:{user.Id}"))
             {
                 return Refuse("wait");
             }
