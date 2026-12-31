@@ -130,7 +130,7 @@ const shown = (page) => help(page).locator('section:visible h2');
 test('the search keeps the sections found by title and by term', async ({ page }) => {
   await page.goto('/help');
   await expect(field(page)).toBeEnabled();
-  await expect(shown(page)).toHaveCount(9);
+  await expect(shown(page)).toHaveCount(10);
 
   await field(page).fill('СПИСОК покуп');
   await expect(shown(page)).toHaveText(['Список покупок']);
@@ -155,7 +155,7 @@ test('the search keeps the sections found by title and by term', async ({ page }
 
   await page.getByRole('button', { name: 'Стерти пошук' }).click();
   await expect(field(page)).toBeFocused();
-  await expect(shown(page)).toHaveCount(9);
+  await expect(shown(page)).toHaveCount(10);
 });
 
 test('a search without a match says what to do and shows everything again', async ({ page }) => {
@@ -167,7 +167,7 @@ test('a search without a match says what to do and shows everything again', asyn
   for (const query of ['?!', '-']) {
     await field(page).fill(query);
     await expect(page.getByRole('button', { name: 'Стерти пошук' })).toBeVisible();
-    await expect(shown(page)).toHaveCount(9);
+    await expect(shown(page)).toHaveCount(10);
     await expect(status).toHaveText('');
     // Cleared, so that the next case cannot pass on this one's render.
     await field(page).fill('');
@@ -179,8 +179,9 @@ test('a search without a match says what to do and shows everything again', asyn
   await expect(status).toHaveText('Нічого не знайдено');
   await expect(help(page).getByText('Нічого не знайшли за запитом «абракадабра»')).toBeVisible();
   await expect(help(page).getByText('Напиши інакше або коротше')).toBeVisible();
+  await expect(help(page).getByText('є адреса підтримки')).toBeVisible();
   await page.getByRole('button', { name: 'Показати всі розділи' }).click();
-  await expect(shown(page)).toHaveCount(9);
+  await expect(shown(page)).toHaveCount(10);
   await expect(field(page)).toHaveValue('');
   await expect(field(page)).toBeFocused();
   await expect(status).toHaveText('');
@@ -254,4 +255,17 @@ test('the sign-in section does not take the focus from where the person has put 
   // The focus is moved after the render: look only once the browser has done what it was asked.
   await expect.poll(() => answered).toBe(true);
   await expect(signInHeading(page)).not.toBeFocused();
+});
+
+test('the help gives the support address, also after a search and at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/help');
+  await expect(field(page)).toBeEnabled();
+  await field(page).fill('підтримка');
+  await expect(shown(page)).toHaveText(['Написати в підтримку']);
+  const address = help(page).getByRole('link', { name: 'olegolegovich1996@gmail.com' });
+  await expect(address).toHaveAttribute('href', 'mailto:olegolegovich1996@gmail.com');
+  await expect(address).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: '/tmp/support-320.png', fullPage: true });
 });

@@ -40,7 +40,7 @@ public sealed class HelpPageTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
-        foreach (var heading in new[] { "Як знайти рецепт", "Готові меню", "Коли потрібен акаунт", "План і календар", "Список покупок", "Кошик Сільпо", "Звідки рецепти" })
+        foreach (var heading in new[] { "Як знайти рецепт", "Готові меню", "Коли потрібен акаунт", "План і календар", "Список покупок", "Кошик Сільпо", "Звідки рецепти", "Написати в підтримку" })
         {
             Assert.Matches($"<h2[^>]*>{heading}</h2>", html);
         }
@@ -56,7 +56,7 @@ public sealed class HelpPageTests : IDisposable
         var html = WebUtility.HtmlDecode(await _app.CreateClient().GetStringAsync("/help"));
 
         Assert.Matches("<input id=\"ui-help-search\"[^>]* disabled", html);
-        Assert.Equal(9, Regex.Matches(html, "<section[ >]").Count);
+        Assert.Equal(10, Regex.Matches(html, "<section[ >]").Count);
         Assert.DoesNotMatch("<section[^>]* hidden", html);
     }
 
@@ -91,6 +91,12 @@ public sealed class HelpPageTests : IDisposable
     [InlineData("зберегти рецепт", "Свої рецепти")]
     [InlineData("не можу зайти", "Не вдається увійти")]
     [InlineData("скинути пароль", "Не вдається увійти")]
+    [InlineData("підтримка", "Написати в підтримку")]
+    [InlineData("контакти", "Написати в підтримку")]
+    [InlineData("помилка", "Написати в підтримку")]
+    [InlineData("є питання", "Написати в підтримку")]
+    [InlineData("написати листа", "Написати в підтримку")]
+    [InlineData("email", "Не вдається увійти", "Написати в підтримку")]
     [InlineData("абракадабра")]
     [InlineData("як абракадабра")]
     public void An_everyday_query_finds_its_sections(string query, params string[] titles) =>

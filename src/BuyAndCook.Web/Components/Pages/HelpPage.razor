@@ -80,7 +80,7 @@
                     {
                         <div>
                             <p>Нічого не знайшли за запитом «@_query.Trim()»</p>
-                            <p class="ui-muted">Напиши інакше або коротше, наприклад «пароль», чи покажи всі розділи.</p>
+                            <p class="ui-muted">Напиши інакше або коротше, наприклад «пароль», чи покажи всі розділи: в останньому є адреса підтримки.</p>
                         </div>
                         <button type="button" class="ui-btn ui-btn-outline" @onclick="ClearAsync">Показати всі розділи</button>
                     }
@@ -173,6 +173,13 @@
                     <h2>@Sources.Title</h2>
                     <p>Рецепти взято з інших сайтів. У рецепті є посилання на оригінал, а якщо автор відомий, то і його ім'я.</p>
                 </section>
+
+                <section hidden="@Hidden(Support)">
+                    <h2>@Support.Title</h2>
+                    <p>Щось не працює або є питання? Напиши листа на цю адресу:</p>
+                    <a class="ui-link" href="mailto:olegolegovich1996@gmail.com">olegolegovich1996@gmail.com</a>
+                    <p>У листі розкажи, що ти робив і що побачив, додай адресу сторінки та вкажи, телефон це чи комп'ютер і який браузер. Ніколи не надсилай свій пароль.</p>
+                </section>
             </div>
 
             <HelpFooter Current="true" />
@@ -213,6 +220,8 @@
     private static readonly Topic Shopping = new("Список покупок", "продукти грами кілограми мілілітри літри столові ложки ложок одиниці за смаком");
     private static readonly Topic Cart = new("Кошик Сільпо", "silpo замовлення оплата оплатити товари кількість продукти куплені");
     private static readonly Topic Sources = new("Звідки рецепти", "джерело оригінал автор сайти посилання");
+    // No "пароль" or "пошта": those queries are about signing in.
+    private static readonly Topic Support = new("Написати в підтримку", "підтримка контакт помилка питання email лист напиши адреса");
 
     private static Topic SignInTopic(IEnumerable<string?> providers, bool reset) => new("Не вдається увійти",
         "можу вхід увійти реєстрація зареєструватися акаунт пароль пам'ятаю забув забутий відновити email пошта блокується заблоковано відновлення скинути зайти логін "
@@ -221,7 +230,7 @@
         + (reset ? " новий лист спам посилання" : ""));
 
     public static IReadOnlyList<Topic> AllTopics(IEnumerable<string?> providers, bool reset) =>
-        [Finding, Menus, Account, SignInTopic(providers, reset), Own, Plan, Shopping, Cart, Sources];
+        [Finding, Menus, Account, SignInTopic(providers, reset), Own, Plan, Shopping, Cart, Sources, Support];
 
     private Topic SignInHelp => SignInTopic(_providers?.Select(provider => provider.DisplayName) ?? [], Reset.Enabled);
 
