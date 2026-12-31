@@ -189,7 +189,8 @@ export function AddRecipeScreen({ client, draft, onChange, onSaved, onClose, onB
           onChangeText={(sourceUrl) => set({ sourceUrl })}
         />
         {summary ? (
-          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.summary}>
+          // A new node per failed save: the same text twice would not be announced again.
+          <Text key={failures} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.summary}>
             {summary}
           </Text>
         ) : null}

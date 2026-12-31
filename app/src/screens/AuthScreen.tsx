@@ -5,7 +5,7 @@ import { errorText } from '../text';
 import { ApiError } from '../api';
 import { Button, Field, Note, Title } from '../ui';
 
-export function AuthScreen({ client, onDone }: { client: Client; onDone: () => void }) {
+export function AuthScreen({ client, onDone }: { client: Client; onDone: (email: string) => void }) {
   const [register, setRegister] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,7 +19,7 @@ export function AuthScreen({ client, onDone }: { client: Client; onDone: () => v
     setError('');
     try {
       await (register ? client.register : client.login)(email.trim(), password);
-      onDone();
+      onDone(email.trim());
     } catch (e) {
       const wrong = !register && e instanceof ApiError && e.status === 401;
       setError(wrong ? 'Неправильний email або пароль.' : errorText(e));

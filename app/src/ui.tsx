@@ -9,7 +9,7 @@ import {
   View,
   type TextInputProps,
 } from 'react-native';
-import { errorText } from './text';
+import { errorText, firstGrapheme } from './text';
 import { color, font } from './theme';
 
 /** Runs `load` on mount and whenever it changes; `reload` retries. */
@@ -126,7 +126,7 @@ export function Picture({ uri, name, height }: { uri: string | null; name: strin
   return (
     <View style={[styles.placeholder, { height, backgroundColor: tone }]}>
       <Text style={[styles.letter, { fontSize: height * 0.5 }, tone === color.yolk && { color: color.ink }]}>
-        {[...name][0]}
+        {firstGrapheme(name)}
       </Text>
     </View>
   );
