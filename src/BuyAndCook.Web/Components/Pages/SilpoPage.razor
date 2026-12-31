@@ -890,14 +890,14 @@
     private async Task RetryTimesAsync()
     {
         await RunAsync("Завантажую доступний час…", Spot.NewSlot, async () => _times = await LoadTimesAsync(_pickup?.Id ?? _option!.BranchId!, _option!.Type));
-        // The pressed button is gone once the times are there.
-        _focusHeading = !_times.Failed;
+        // The pressed button is gone once the times are there, or once the sign-in has expired.
+        _focusHeading = _userId == null || !_times.Failed;
     }
 
     private async Task RetryCurrentTimesAsync()
     {
         await RunAsync("Завантажую доступний час…", Spot.CurrentSlot, async () => _currentTimes = await LoadTimesAsync(_cart!.BranchId, _cart.DeliveryType));
-        _focusHeading = !_currentTimes.Failed;
+        _focusHeading = _userId == null || !_currentTimes.Failed;
     }
 
     private Task SearchAddressAsync() => string.IsNullOrWhiteSpace(_addressText) ? Task.CompletedTask : RunAsync("Шукаю адресу…", Spot.Search, async () =>
@@ -1131,7 +1131,18 @@
 
     private Task ChangeSlotAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю час і підбираю товари…", Spot.CurrentSlot, async () =>
     {
-        _cart = await Shop.SetSlotAsync(_userId!, _cart!, slot);
+        try
+        {
+            _cart = await Shop.SetSlotAsync(_userId!, _cart!, slot);
+        }
+        catch (SilpoCartChangedException ex)
+        {
+            _cart = ex.Cart;
+            await AfterDeliveryChangeAsync();
+            _error = "Кошик у Сільпо змінився, тому час не змінено. Показуємо його.";
+            return;
+        }
+
         await AfterDeliveryChangeAsync();
     });
 

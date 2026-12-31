@@ -359,22 +359,30 @@ public sealed class MenuCalendarPageTests : IDisposable
         Assert.Empty(Entries());
     }
 
-    [Fact]
-    public async Task Unreadable_menus_are_reported_as_a_failed_save()
+    [Theory]
+    [InlineData(false, "&error=save")]
+    [InlineData(true, "")] // only the preview was asked for: nothing failed to save
+    public async Task Unreadable_menus_are_reported_as_a_failed_save_only_for_an_add(bool show, string error)
     {
         var client = await SignedInAsync();
         var token = Token(await client.GetStringAsync(Step));
         _menus.Broken = true; // after the preview, which is where the token comes from
 
-        var done = await client.PostAsync(Add, new FormUrlEncodedContent(new Dictionary<string, string>
+        var fields = new Dictionary<string, string>
         {
             ["week"] = "2026-12-30",
             ["servings"] = "3",
             ["__RequestVerificationToken"] = token
-        }));
+        };
+        if (show)
+        {
+            fields["show"] = "1";
+        }
+
+        var done = await client.PostAsync(Add, new FormUrlEncodedContent(fields));
 
         Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
-        Assert.Equal($"{Step}?{Week}&error=save", done.Headers.Location!.OriginalString);
+        Assert.Equal($"{Step}?{Week}{error}", done.Headers.Location!.OriginalString);
     }
 
     [Fact]

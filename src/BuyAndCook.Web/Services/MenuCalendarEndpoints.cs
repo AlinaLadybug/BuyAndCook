@@ -56,7 +56,8 @@ public static class MenuCalendarEndpoints
             catch (Exception ex)
             {
                 logger.LogError(ex, "Adding a menu to the calendar failed");
-                return Results.LocalRedirect(back + "&error=save");
+                // A preview saves nothing: the page itself says that it cannot read.
+                return Results.LocalRedirect(form.ContainsKey("show") ? back : back + "&error=save");
             }
 
             if (menu == null)

@@ -128,6 +128,34 @@ public class SilpoShopTests
         Assert.Single(changed.Lines);
     }
 
+    [Theory]
+    [InlineData("SelfPickup", "stub-branch")]
+    [InlineData("DeliveryHome", "other-branch")]
+    public async Task A_time_for_a_store_the_cart_has_left_is_not_written(string deliveryType, string branchId)
+    {
+        var cart = await CreateCartAsync();
+        var slot = (await _shop.GetSlotsAsync(User, cart.BranchId, cart.DeliveryType)).Last();
+        _mcp.Tools.Clear();
+
+        // What the person was looking at before the cart moved.
+        var seen = cart with { DeliveryType = deliveryType, BranchId = branchId };
+        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => _shop.SetSlotAsync(User, seen, slot));
+
+        Assert.Equal(cart.BranchId, changed.Cart.BranchId);
+        Assert.DoesNotContain("silpo_update_shopping_cart", _mcp.Tools);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"slots":null}""")]
+    [InlineData("""{"slots":"none"}""")]
+    public async Task A_reply_without_a_list_of_times_is_a_failure(string reply)
+    {
+        var shop = new SilpoShop(new Answering(JsonSerializer.Deserialize<JsonElement>(reply)));
+
+        await Assert.ThrowsAsync<SilpoToolException>(() => shop.GetSlotsAsync(User, "branch", "DeliveryHome"));
+    }
+
     [Fact]
     public async Task A_missing_ingredient_gets_a_labelled_substitute()
     {

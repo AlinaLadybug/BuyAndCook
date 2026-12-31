@@ -3,7 +3,11 @@
 
 @if (Failed)
 {
-    <div class="ui-error" role="alert">Не вдалося завантажити вільний час.</div>
+    // Gone while asking again, so that a second failure is announced too. The button stays for the focus.
+    if (!Busy)
+    {
+        <div class="ui-error" role="alert">Не вдалося завантажити вільний час.</div>
+    }
     <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@(Busy ? "true" : null)" @onclick="OnRetry">Спробувати ще</button>
 }
 else if (Slots == null)

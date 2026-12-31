@@ -176,7 +176,13 @@ public sealed class SilpoShop(ISilpoMcp mcp)
     public async Task<IReadOnlyList<SilpoSlot>> GetSlotsAsync(string userId, string branchId, string deliveryType)
     {
         var response = await mcp.CallAsync(userId, "silpo_get_time_slots", new { branchId, deliveryTypes = new[] { deliveryType }, limit = 100 });
-        return Items(response, "slots")
+        // An answer that cannot be read is not "no free time".
+        if (Find(response, "slots") is not { ValueKind: JsonValueKind.Array } slots)
+        {
+            throw new SilpoToolException("Не вдалося прочитати вільний час.");
+        }
+
+        return slots.EnumerateArray()
             .Where(item => Find(item, "available") is { ValueKind: JsonValueKind.True })
             .Select(item => new SilpoSlot(Text(item, "start"), Text(item, "end")))
             .Where(slot => slot.EndsAt > DateTimeOffset.UtcNow.AddMinutes(5))
@@ -245,6 +251,13 @@ public sealed class SilpoShop(ISilpoMcp mcp)
     public async Task<SilpoCart> SetSlotAsync(string userId, SilpoCart cart, SilpoSlot slot)
     {
         var raw = await GetRawCartAsync(userId, cart.Id);
+        // The time was offered for the store on screen: another tab or the Silpo app may have changed it.
+        var now = ParseCart(cart.Id, raw);
+        if (now.BranchId != cart.BranchId || now.DeliveryType != cart.DeliveryType)
+        {
+            throw new SilpoCartChangedException(now);
+        }
+
         await mcp.CallAsync(userId, "silpo_update_shopping_cart", new
         {
             shoppingCartId = cart.Id,
