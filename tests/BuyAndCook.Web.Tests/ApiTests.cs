@@ -283,6 +283,37 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task A_calendar_change_with_a_broken_recipe_file_keeps_the_day_on_the_list()
+    {
+        var recipes = Path.Combine(Path.GetTempPath(), $"api-{Guid.NewGuid():N}.json");
+        File.WriteAllText(recipes, "{}");
+        try
+        {
+            using var app = _app.WithWebHostBuilder(builder => builder.UseSetting("Recipes:Path", recipes));
+            var client = app.CreateClient();
+            var credentials = new { email = "a@example.com", password = Password };
+            await client.PostAsJsonAsync("/api/auth/register", credentials);
+            var tokens = await JsonAsync(await client.PostAsJsonAsync("/api/auth/login", credentials));
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("accessToken").GetString());
+            var store = app.Services.GetRequiredService<UserStore>();
+            await using var db = await app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+            var id = (await db.Users.SingleAsync()).Id;
+            await store.SetCalendarEntryAsync(id, new(2026, 12, 31), Meal.Lunch, "plov-pork", 1);
+            await store.SetCalendarEntryAsync(id, new(2026, 12, 31), Meal.Dinner, "greek-salad", 1);
+            await store.AddListDayAsync(id, new(2026, 12, 31));
+
+            var removed = await client.DeleteAsync("/api/calendar/2026-12-31/lunch/plov-pork");
+
+            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+            Assert.Equal(new DateOnly(2026, 12, 31), Assert.Single(await store.GetListDaysAsync(id)));
+        }
+        finally
+        {
+            File.Delete(recipes);
+        }
+    }
+
+    [Fact]
     public async Task A_dish_moves_with_its_servings_for_its_owner_only()
     {
         var (first, _) = await SignUpAsync("a@example.com");
