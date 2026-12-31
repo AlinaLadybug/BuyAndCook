@@ -39,6 +39,7 @@ public sealed class StubSilpoMcp : ISilpoMcp
     private readonly ConcurrentDictionary<string, bool> _slow = new(); // accounts whose answers take a while
     // Accounts that asked about Kyiv see the Kyiv store only, so the pickup tests keep their single store.
     private readonly ConcurrentDictionary<string, bool> _kyivOnly = new();
+    private readonly ConcurrentDictionary<(string User, string Tool), bool> _failOnce = new();
 
     public async Task<JsonElement> CallAsync(string userId, string tool, object arguments, CancellationToken cancellationToken = default)
     {
@@ -64,6 +65,11 @@ public sealed class StubSilpoMcp : ISilpoMcp
 
     private JsonNode Respond(string userId, string tool, JsonObject input)
     {
+        if (_failOnce.TryRemove((userId, tool), out _))
+        {
+            throw new HttpRequestException("Stub failure.");
+        }
+
         _carts.TryGetValue(userId, out var cart);
         switch (tool)
         {
@@ -81,6 +87,17 @@ public sealed class StubSilpoMcp : ISilpoMcp
                 }
 
                 var typed = input["address"]!.GetValue<string>();
+                // A test asks for one failure of a later call with these words.
+                if (typed.Contains("збій кошика"))
+                {
+                    _failOnce[(userId, "silpo_get_my_shopping_cart")] = true;
+                }
+
+                if (typed.Contains("збій пошуку"))
+                {
+                    _failOnce[(userId, "silpo_find_products_batch")] = true;
+                }
+
                 if (typed.Contains("Київ"))
                 {
                     _kyivOnly[userId] = true;

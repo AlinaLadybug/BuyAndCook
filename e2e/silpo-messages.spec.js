@@ -288,3 +288,78 @@ test('a late second time confirmation writes once', async ({ page }) => {
   await expect(page.getByTestId('silpo-delivery')).toContainText(times[0]);
   expect(blocked.length).toBeGreaterThan(0);
 });
+
+const retry = (page) => page.getByRole('button', { name: 'Спробувати ще' });
+const delivery = (page) => page.getByRole('heading', { name: 'Доставка', exact: true });
+const addressField = (page) => page.getByLabel('Адреса з номером будинку');
+
+// The stub fails the next cart read after an address with these words was looked up.
+async function failNextCartRead(page) {
+  await page.getByRole('button', { name: 'Змінити' }).click();
+  await addressField(page).fill('Київ, Тестова, 1 збій кошика');
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await page.getByRole('button', { name: 'Обрати', exact: true }).waitFor();
+  await page.reload();
+}
+
+test('an unread cart offers no delivery editor, and can be read again in place', async ({ page }) => {
+  await openSilpo(page);
+  await chooseDelivery(page);
+  const chosen = await page.getByTestId('silpo-delivery').textContent();
+  await failNextCartRead(page);
+
+  for (const width of [320, 1440]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(message(page)).toContainText('Не вдалося прочитати кошик у Сільпо. Нічого не змінено');
+    await expect(message(page)).toBeInViewport({ ratio: 1 });
+    await expect(retry(page)).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+
+  await expect(page.getByRole('alert').filter({ hasText: 'Не вдалося прочитати кошик' })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'До списку покупок' })).toHaveAttribute('href', '/?list=1');
+  await expect(page.getByRole('heading', { name: 'Куди доставити?' })).toHaveCount(0);
+  await expect(addressField(page)).toHaveCount(0);
+  await expect(page.getByTestId('silpo-row')).toHaveCount(0);
+
+  await activate(retry(page));
+  await page.getByTestId('silpo-row').first().waitFor();
+  await expect(page.getByTestId('silpo-delivery')).toHaveText(chosen);
+  await expect(retry(page)).toHaveCount(0);
+  await expect(message(page)).toHaveCount(0);
+  await expect(delivery(page)).toBeFocused();
+});
+
+test('a failed product search can be repeated', async ({ page }) => {
+  await openSilpo(page);
+  await chooseHomeDelivery(page, 'Київ, Тестова, 1 збій пошуку');
+  await confirm(page).click();
+  await expect(message(page)).toContainText('Не вдалося зв\'язатися із Сільпо.');
+  await expect(page.getByTestId('silpo-delivery')).toBeVisible();
+  await expect(page.getByTestId('silpo-row')).toHaveCount(0);
+
+  await activate(retry(page));
+  await page.getByTestId('silpo-row').first().waitFor();
+  await expect(retry(page)).toHaveCount(0);
+  await expect(message(page)).toHaveCount(0);
+  await expect(delivery(page)).toBeFocused();
+});
+
+test('a cart made meanwhile is shown, not replaced', async ({ page }) => {
+  await openSilpo(page);
+  await chooseHomeDelivery(page, 'Київ, Тестова, 1');
+
+  const other = await page.context().newPage();
+  await other.goto('/silpo');
+  await chooseHomeDelivery(other, 'Київ, Тестова, 1');
+  const times = await other.getByLabel('Час').locator('option').allTextContents();
+  await other.getByLabel('Час').selectOption('1');
+  await confirm(other).click();
+  await other.getByTestId('silpo-row').first().waitFor();
+  await other.close();
+
+  await confirm(page).click();
+  await expect(message(page)).toContainText('У Сільпо вже є кошик, тому нічого не змінено.');
+  await page.getByTestId('silpo-row').first().waitFor();
+  await expect(page.getByTestId('silpo-delivery')).toContainText(times[1]);
+});

@@ -33,6 +33,19 @@ public class SilpoShopTests
     }
 
     [Fact]
+    public async Task Nothing_is_created_when_a_cart_has_appeared()
+    {
+        var cart = await CreateCartAsync();
+        _mcp.Tools.Clear();
+
+        // The page still believes there is no cart.
+        var changed = await Assert.ThrowsAsync<SilpoCartChangedException>(() => CreateCartAsync());
+
+        Assert.Equal(cart.Id, changed.Cart.Id);
+        Assert.DoesNotContain(_mcp.Tools, tool => tool is "silpo_create_shopping_cart" or "silpo_update_shopping_cart");
+    }
+
+    [Fact]
     public async Task Adding_keeps_what_is_already_in_the_cart()
     {
         var cart = await CreateCartAsync();

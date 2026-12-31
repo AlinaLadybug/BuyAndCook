@@ -187,6 +187,12 @@ public sealed class SilpoShop(ISilpoMcp mcp)
 
         if (cart == null)
         {
+            // There may be one by now: an earlier create whose answer was lost, or one made in the Silpo app.
+            if (await GetCartAsync(userId) is { } existing)
+            {
+                throw new SilpoCartChangedException(existing);
+            }
+
             var arguments = WithoutNulls(new { addressType, latitude, longitude, city, street, house, district, deliveryType, timeslot, branchId });
             await mcp.CallAsync(userId, "silpo_create_shopping_cart", arguments);
         }
