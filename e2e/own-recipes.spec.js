@@ -123,6 +123,11 @@ test('a recipe deleted in one tab is not added from a tab opened earlier', async
   await panel.getByRole('button', { name: 'Додати в план' }).click();
   await expect(panel.getByRole('alert')).toHaveText(gone);
   await expect(panel.getByRole('button', { name: 'Додати в план' })).toBeVisible();
+  // Reopened: the alert of the refused add must not pass for the one of the refused save.
+  await home.keyboard.press('Escape');
+  await home.getByTestId('recipe-card').filter({ hasText: name }).getByRole('button', { name, exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Додати в план' })).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
   await panel.getByRole('button', { name: `Зберегти: ${name}` }).click();
   await expect(panel.getByRole('alert')).toHaveText(gone);
   await expect(panel.getByRole('button', { name: `Зберегти: ${name}` })).toBeVisible();
@@ -143,6 +148,26 @@ test('a recipe deleted in one tab is not added from a tab opened earlier', async
   } finally {
     db.close();
   }
+});
+
+test('a refused add takes a deleted recipe out of a listed day read earlier', async ({ page, request }) => {
+  page.setDefaultTimeout(10000);
+  const account = await register(page);
+  const headers = await bearer(request, account);
+  const data = { name, ingredients: [{ name: 'Лемінці', quantity: 3, unit: 'шт' }] };
+  const { id } = await (await request.post('/api/own-recipes', { headers, data })).json();
+  expect((await request.put(`/api/calendar/2026-12-30/lunch/${id}`, { headers, data: { servings: 2 } })).status()).toBe(204);
+  expect((await request.put('/api/list-days/2026-12-30', { headers })).status()).toBe(204);
+
+  await page.goto(`/?recipe=${id}`);
+  await ready(page);
+  const panel = page.getByRole('dialog', { name });
+  await expect(page.getByTestId('plan-bar')).toContainText('1 страва');
+
+  expect((await request.delete(`/api/own-recipes/${id}`, { headers })).status()).toBe(204);
+  await panel.getByRole('button', { name: 'Додати в план' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Цей рецепт уже видалено.');
+  await expect(page.getByTestId('plan-bar')).toHaveCount(0);
 });
 
 test('the Silpo page never fills the cart from a list it could not read in full', async ({ page, request }) => {

@@ -607,7 +607,8 @@
             {
                 _mealPlanError = PlanLoadFailed;
             }
-            else if (_mealPlanError == PlanLoadFailed)
+            // RecipeGone was about a recipe, not about the list just read.
+            else if (_mealPlanError is PlanLoadFailed or RecipeGone)
             {
                 _mealPlanError = string.Empty;
             }
@@ -1045,10 +1046,7 @@
             }
             else if (!await UserData.AddToPlanAsync(_userId, id))
             {
-                // Deleted in another tab. The recipe itself stays on screen.
-                _selectedIds.Remove(id);
-                GenerateShoppingList();
-                _mealPlanError = RecipeGone;
+                RefuseGone(id);
             }
         }
         catch (Exception ex)
@@ -1062,6 +1060,16 @@
         {
             await ForgetTicksOfRemovedAsync();
         }
+    }
+
+    // Deleted elsewhere: it counts nowhere, a listed day read earlier included. It stays in the grid and the panel.
+    private void RefuseGone(string id)
+    {
+        _selectedIds.Remove(id);
+        _savedIds?.Remove(id);
+        _listDays.RemoveAll(entry => entry.RecipeId == id);
+        GenerateShoppingList();
+        _mealPlanError = RecipeGone;
     }
 
     private async Task ForgetTicksOfRemovedAsync()
@@ -1115,7 +1123,7 @@
                 }
                 else
                 {
-                    _mealPlanError = RecipeGone;
+                    RefuseGone(id);
                 }
             }
             else
