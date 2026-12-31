@@ -1,27 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Client, Ingredient } from '../api';
-import { loadTicks, saveTicks } from '../storage';
+import type { Ingredient } from '../api';
 import { listAmount } from '../servings';
 import { plural } from '../text';
 import { color, font } from '../theme';
+import { keyOf } from '../ticks';
 import { Button, Loading, Note, Title, useLoad } from '../ui';
 
-// The amount is part of the key: a bigger amount needs buying again.
-const keyOf = (item: Ingredient) => JSON.stringify([item.name, item.unit, item.quantity]);
+type Props = {
+  load: () => Promise<Ingredient[]>;
+  /** Undefined until read from the device. */
+  ticks: string[] | undefined;
+  onTicks: (ticks: string[]) => void;
+  onBrowse: () => void;
+};
 
-export function ShoppingScreen({ client, onBrowse }: { client: Client; onBrowse: () => void }) {
-  const { data, error, reload } = useLoad(useCallback(() => client.shoppingList(), [client]));
-  const [ticks, setTicks] = useState<string[]>();
-
-  useEffect(() => {
-    loadTicks().then(setTicks, () => setTicks([]));
-  }, []);
+export function ShoppingScreen({ load, ticks, onTicks, onBrowse }: Props) {
+  const { data, error, reload } = useLoad(load);
 
   function toggle(key: string) {
     const next = ticks!.includes(key) ? ticks!.filter((t) => t !== key) : [...ticks!, key];
-    setTicks(next);
-    void saveTicks(next);
+    onTicks(next);
   }
 
   const left = data && ticks ? data.filter((item) => !ticks.includes(keyOf(item))).length : 0;

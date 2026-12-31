@@ -6,7 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { createClient, type Client } from './src/api';
+import { createClient, type Client, type Ingredient } from './src/api';
 import { API_URL } from './src/config';
 import { draftAfterSignIn, emptyDraft, isBlank, type Draft } from './src/draft';
 import { AccountScreen } from './src/screens/AccountScreen';
@@ -15,8 +15,9 @@ import { AuthScreen } from './src/screens/AuthScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { RecipesScreen } from './src/screens/RecipesScreen';
 import { ShoppingScreen } from './src/screens/ShoppingScreen';
-import { clearTicks, tokenStore } from './src/storage';
+import { clearTicks, loadTicks, saveTicks, tokenStore } from './src/storage';
 import { color, font } from './src/theme';
+import { planGate, presentTicks } from './src/ticks';
 import { useLoad } from './src/ui';
 
 const tabs = [
@@ -127,7 +128,36 @@ function Main({ client, draft, setDraft }: MainProps) {
   }, [dirty]);
 
   // Ticks belong to the signed-in user; Main unmounts on every sign-out.
-  useEffect(() => () => void clearTicks(), []);
+  const signedOut = useRef(false);
+  useEffect(
+    () => () => {
+      signedOut.current = true;
+      void clearTicks();
+    },
+    [],
+  );
+
+  // Held here, not on the list screen: a removal from the plan forgets ticks while the list is closed.
+  const [ticks, setTicks] = useState<string[]>();
+  useEffect(() => {
+    loadTicks().then(setTicks, () => setTicks([]));
+  }, []);
+  const gate = useMemo(planGate, []);
+  /** Reads the list; a trusted answer also forgets the ticks of products that left it. */
+  const loadList = useCallback(async (): Promise<Ingredient[]> => {
+    const { data, settled } = await gate.read(() => client.shoppingList());
+    // A late answer must not write the ticks back after a sign-out.
+    if (settled && !signedOut.current) {
+      setTicks((current) => {
+        const next = current && presentTicks(current, data);
+        if (next && next !== current) void saveTicks(next);
+        return next;
+      });
+    }
+    return data;
+  }, [client, gate]);
+  // A failure changes nothing: the next read of the list forgets them.
+  const forgetStaleTicks = () => void loadList().catch(() => {});
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -140,7 +170,8 @@ function Main({ client, draft, setDraft }: MainProps) {
   });
 
   async function toggle(id: string, add: boolean) {
-    await (add ? client.addToPlan(id) : client.removeFromPlan(id));
+    await gate.change(() => (add ? client.addToPlan(id) : client.removeFromPlan(id)));
+    if (!add) forgetStaleTicks();
     setChanged((current) => {
       const others = (current ?? plan.data ?? []).filter((x) => x !== id);
       return add ? [...others, id] : others;
@@ -153,7 +184,15 @@ function Main({ client, draft, setDraft }: MainProps) {
         {tab === 'account' ? (
           <AccountScreen client={client} />
         ) : tab === 'list' ? (
-          <ShoppingScreen client={client} onBrowse={() => setTab('recipes')} />
+          <ShoppingScreen
+            load={loadList}
+            ticks={ticks}
+            onTicks={(next) => {
+              setTicks(next);
+              void saveTicks(next);
+            }}
+            onBrowse={() => setTab('recipes')}
+          />
         ) : draft ? (
           <AddRecipeScreen
             client={client}
@@ -189,6 +228,7 @@ function Main({ client, draft, setDraft }: MainProps) {
             onDeleted={() => {
               setChanged(undefined);
               plan.reload();
+              forgetStaleTicks();
               setRecipeId(null);
             }}
           />
