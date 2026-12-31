@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const os = require('os');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
-const { register } = require('./account');
+const { register, pastRepeat } = require('./account');
 
 // The server's own database, as playwright.config.js names it.
 const database = process.env.BUYANDCOOK_DB_PATH || path.join(os.tmpdir(), 'buyandcook-e2e', 'buyandcook-e2e.db');
@@ -130,12 +130,13 @@ for (const width of [360, 1440]) {
       const question = panel.getByRole('alertdialog');
       await panel.getByRole('button', { name: 'Видалити рецепт' }).click();
       await expect(question).toContainText('із плану, календаря та збережених');
+      await pastRepeat(page);
       await question.getByRole('button', { name: 'Залишити' }).click();
       await expect(question).toHaveCount(0);
       await expect(panel).toBeVisible();
-      // Past the time in which a repeat of that press is dropped.
-      await page.waitForTimeout(600);
+      await pastRepeat(page);
       await panel.getByRole('button', { name: 'Видалити рецепт' }).click();
+      await pastRepeat(page);
       await question.getByRole('button', { name: 'Видалити', exact: true }).click();
       await expect(panel).toBeHidden();
       await expect(page.getByRole('status').filter({ hasText: 'Рецепт видалено' })).toBeVisible();
@@ -575,6 +576,7 @@ test('a failed delete of a long recipe says so next to the button, once', async 
   run('ALTER TABLE OwnRecipes RENAME TO OwnRecipesAway');
   try {
     await remove.click();
+    await pastRepeat(page);
     await panel.getByRole('alertdialog').getByRole('button', { name: 'Видалити', exact: true }).click();
     const error = page.getByRole('alert');
     await expect(error).toHaveText('Не вдалося видалити рецепт. Спробуй ще раз.');

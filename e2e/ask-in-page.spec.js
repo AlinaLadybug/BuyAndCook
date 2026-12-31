@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const os = require('os');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
-const { register, activate } = require('./account');
+const { register, activate, pastRepeat } = require('./account');
 
 // The server's own database, as playwright.config.js names it.
 const database = process.env.BUYANDCOOK_DB_PATH || path.join(os.tmpdir(), 'buyandcook-e2e', 'buyandcook-e2e.db');
@@ -155,15 +155,16 @@ test('the answer about deleting works after the connection was dropped', async (
   await activate(remove(page));
   await expect(question(page)).toBeFocused();
   await drop();
+  await pastRepeat(page);
   await activate(answer(page, 'Залишити'));
   await expect(question(page)).toHaveCount(0);
   expect(count(name)).toBe(1);
 
-  // Past the time in which a repeat of that press is dropped.
-  await page.waitForTimeout(600);
+  await pastRepeat(page);
   await activate(remove(page));
   await expect(question(page)).toBeVisible();
   await drop();
+  await pastRepeat(page);
   await activate(answer(page, 'Видалити'));
   await expect(page.getByRole('status').filter({ hasText: 'Рецепт видалено' })).toBeVisible();
   expect(count(name)).toBe(0);
@@ -290,7 +291,7 @@ test('the delete question: focus, double presses, Escape', async ({ page }) => {
   await remove(page).dblclick();
   await expect(question(page)).toBeFocused();
   await expect(remove(page)).toHaveAttribute('aria-disabled', 'true');
-  await page.waitForTimeout(500);
+  await pastRepeat(page);
   await expect(question(page)).toBeVisible();
   expect(count(name)).toBe(1);
 
@@ -298,8 +299,7 @@ test('the delete question: focus, double presses, Escape', async ({ page }) => {
   await expect(question(page)).toHaveCount(0);
   await expect(remove(page)).toBeFocused();
   await expect(remove(page)).not.toHaveAttribute('aria-disabled');
-  // Past the time in which a repeat of that press is dropped.
-  await page.waitForTimeout(600);
+  await pastRepeat(page);
 
   await activate(remove(page));
   await expect(question(page)).toBeFocused();
@@ -307,11 +307,13 @@ test('the delete question: focus, double presses, Escape', async ({ page }) => {
   await expect(panel).toBeHidden();
   expect(count(name)).toBe(1);
   // A reopened panel asks nothing.
+  await pastRepeat(page);
   await page.getByTestId('recipe-card').filter({ hasText: name }).getByRole('button').first().click();
   await expect(remove(page)).toBeVisible();
   await expect(question(page)).toHaveCount(0);
 
   await activate(remove(page));
+  await pastRepeat(page);
   await answer(page, 'Видалити').dblclick();
   await expect(page.getByRole('status').filter({ hasText: 'Рецепт видалено' })).toBeVisible();
   expect(count(name)).toBe(0);
@@ -323,8 +325,7 @@ test('a second press on the yes does not reach the page behind the closed panel'
   await ownRecipe(page, name);
   await activate(remove(page));
   await expect(question(page)).toBeFocused();
-  // Past the time in which a repeat of the first press is dropped.
-  await page.waitForTimeout(600);
+  await pastRepeat(page);
   const box = await answer(page, 'Видалити').boundingBox();
   const point = [box.x + box.width / 2, box.y + box.height / 2];
   await page.evaluate(() => { window.clicks = 0; document.addEventListener('click', () => window.clicks++); });
@@ -366,12 +367,14 @@ test('a yes to deleting never reaches the recipe opened meanwhile', async ({ pag
   await expect(question(page)).toBeFocused();
 
   // The browser's replies are late: the focus one, and the closed panel's.
+  await pastRepeat(page);
   line.holding = true;
   await activate(answer(page, 'Видалити'));
   await expect.poll(() => line.held.length).toBeGreaterThan(0);
   const panel = page.getByRole('dialog', { name: first });
   if (await panel.isVisible()) await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
+  await pastRepeat(page);
   await activate(page.getByTestId('recipe-card').filter({ hasText: second }).getByRole('button').first());
   await expect(page.getByRole('dialog', { name: second })).toBeVisible();
   line.holding = false;
@@ -403,12 +406,13 @@ test('an answer given before the question is acknowledged leaves the page workin
 
   holding = true;
   await activate(remove(page));
+  await pastRepeat(page);
   await activate(answer(page, 'Залишити'));
   await expect(question(page)).toHaveCount(0);
   holding = false;
   held.splice(0).forEach((send) => send());
 
-  // Longer too than the time in which a repeat of that press is dropped.
+  // Longer than pastRepeat: the press below is a new one.
   await page.waitForTimeout(1000);
   await expect(page.locator('#blazor-error-ui')).toBeHidden();
   await activate(remove(page));
