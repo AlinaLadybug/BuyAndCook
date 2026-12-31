@@ -97,14 +97,71 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
         await db.PlanItems.Where(item => item.UserId == userId && item.RecipeId == recipeId).ExecuteDeleteAsync();
     }
 
+    // The saved-recipe writes still running, per user: a page opened right after a press must not read past them.
+    // In memory is enough, as the site runs as one process.
+    private readonly Dictionary<string, HashSet<SavedWrite>> _savedWrites = [];
+
+    internal TimeSpan SavedWriteWait { get; init; } = TimeSpan.FromSeconds(5);
+
+    internal int UsersWithSavedWrites
+    {
+        get { lock (_savedWrites) { return _savedWrites.Count; } }
+    }
+
+    // Done when disposed, whether the write succeeded or not: a failed one never fails a read.
+    private sealed class SavedWrite : TaskCompletionSource, IDisposable
+    {
+        private readonly UserStore _store;
+        private readonly string _userId;
+
+        public SavedWrite(UserStore store, string userId) : base(TaskCreationOptions.RunContinuationsAsynchronously)
+        {
+            (_store, _userId) = (store, userId);
+            lock (store._savedWrites)
+            {
+                if (!store._savedWrites.TryGetValue(userId, out var writes))
+                {
+                    store._savedWrites[userId] = writes = [];
+                }
+
+                writes.Add(this);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_store._savedWrites)
+            {
+                var writes = _store._savedWrites[_userId];
+                writes.Remove(this);
+                if (writes.Count == 0)
+                {
+                    _store._savedWrites.Remove(_userId);
+                }
+            }
+
+            SetResult();
+        }
+    }
+
     public async Task<IReadOnlyList<string>> GetSavedAsync(string userId)
     {
+        Task[] running;
+        lock (_savedWrites)
+        {
+            running = _savedWrites.TryGetValue(userId, out var writes) ? [.. writes.Select(write => write.Task)] : [];
+        }
+
+        // A write that hangs does not hold the page: after the limit it reads what is there.
+        await Task.WhenAll(running).WaitAsync(SavedWriteWait).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
         await using var db = await contexts.CreateDbContextAsync();
         return await db.SavedRecipes.Where(item => item.UserId == userId).Select(item => item.RecipeId).ToListAsync();
     }
 
     public async Task<bool> SaveRecipeAsync(string userId, string recipeId)
     {
+        using var write = new SavedWrite(this, userId); // first, before any await
         if (OwnRecipe.IsOwnId(recipeId))
         {
             return await WriteOwnAsync(userId, recipeId, async own =>
@@ -141,6 +198,7 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
 
     public async Task RemoveSavedAsync(string userId, string recipeId)
     {
+        using var write = new SavedWrite(this, userId); // first, before any await
         await using var db = await contexts.CreateDbContextAsync();
         await db.SavedRecipes.Where(item => item.UserId == userId && item.RecipeId == recipeId).ExecuteDeleteAsync();
     }

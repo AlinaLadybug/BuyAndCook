@@ -35,8 +35,7 @@ public static class AccountEndpoints
             // A provider sign-in left waiting on /link-account must not apply the guest's action again.
             await context.SignOutAsync(IdentityConstants.ExternalScheme);
             ForgetEmail(context);
-            await CompleteAsync(context, new(add, save));
-            return Results.LocalRedirect(Local(returnUrl));
+            return await CompleteAsync(context, new(add, save), returnUrl);
         });
 
         limited.MapPost("/register", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
@@ -52,8 +51,7 @@ public static class AccountEndpoints
 
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
-            await CompleteAsync(context, new(add, save));
-            return Results.LocalRedirect(Local(returnUrl));
+            return await CompleteAsync(context, new(add, save), returnUrl);
         });
 
         limited.MapPost("/external", async (SignInManager<IdentityUser> signIn,
@@ -93,8 +91,7 @@ public static class AccountEndpoints
             {
                 await ForgetProviderAsync();
                 ForgetEmail(context);
-                await CompleteAsync(context, action);
-                return Results.LocalRedirect(Local(returnUrl));
+                return await CompleteAsync(context, action, returnUrl);
             }
 
             // Already linked, so there is nothing to link: refused as the password form refuses it.
@@ -125,8 +122,7 @@ public static class AccountEndpoints
             await users.AddLoginAsync(user, info);
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
-            await CompleteAsync(context, action);
-            return Results.LocalRedirect(Local(returnUrl));
+            return await CompleteAsync(context, action, returnUrl);
         });
 
         limited.MapPost("/link", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
@@ -156,8 +152,7 @@ public static class AccountEndpoints
 
             await signIn.SignInAsync(user, isPersistent: true);
             ForgetEmail(context);
-            await CompleteAsync(context, action);
-            return Results.LocalRedirect(Local(asked));
+            return await CompleteAsync(context, action, asked);
         });
 
         limited.MapPost("/set-password", async (HttpContext context, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
@@ -276,36 +271,48 @@ public static class AccountEndpoints
     private static bool IsMenus(string url) =>
         Regex.IsMatch(url, @"^/menus(/[a-z0-9-]+)?/?([?#].*)?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static async Task CompleteAsync(HttpContext context, GuestAction action)
+    // Does what the guest pressed and leads back. The home page is told what could not be done.
+    private static async Task<IResult> CompleteAsync(HttpContext context, GuestAction action, string? returnUrl)
     {
         var store = context.RequestServices.GetRequiredService<UserStore>();
-        await ApplyAsync(context, action.Add, store.AddToPlanAsync, "add the recipe to the plan");
-        await ApplyAsync(context, action.Save, store.SaveRecipeAsync, "save the recipe");
+        var added = await ApplyAsync(context, action.Add, store.AddToPlanAsync, "add the recipe to the plan");
+        var saved = await ApplyAsync(context, action.Save, store.SaveRecipeAsync, "save the recipe");
+        var url = Local(returnUrl);
+        if ((!added || !saved) && url.Split('?', '#')[0] == "/")
+        {
+            url = QueryHelpers.AddQueryString(url, "failed", added ? "save" : "add");
+        }
+
+        return Results.LocalRedirect(url);
     }
 
-    // The sign-in has already happened, so a failure here is logged and does not stop it.
-    private static async Task ApplyAsync(HttpContext context, string? recipeId, Func<string, string, Task> write, string what)
+    // False when it was not done. The sign-in has already happened, so a failure is logged and does not stop it.
+    private static async Task<bool> ApplyAsync(HttpContext context, string? recipeId, Func<string, string, Task> write, string what)
     {
         if (string.IsNullOrEmpty(recipeId))
         {
-            return;
+            return true;
         }
 
         var services = context.RequestServices;
         try
         {
             var recipes = await services.GetRequiredService<IRecipeProvider>().GetRecipesAsync();
-            if (recipes.Any(recipe => recipe.Id == recipeId))
+            if (!recipes.Any(recipe => recipe.Id == recipeId))
             {
-                // SignInManager has already put the signed-in user on the request.
-                var userId = services.GetRequiredService<UserManager<IdentityUser>>().GetUserId(context.User)!;
-                await write(userId, recipeId);
+                return false;
             }
+
+            // SignInManager has already put the signed-in user on the request.
+            var userId = services.GetRequiredService<UserManager<IdentityUser>>().GetUserId(context.User)!;
+            await write(userId, recipeId);
+            return true;
         }
         catch (Exception exception)
         {
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AccountEndpoints))
                 .LogError(exception, "Could not {What} after sign-in.", what);
+            return false;
         }
     }
 

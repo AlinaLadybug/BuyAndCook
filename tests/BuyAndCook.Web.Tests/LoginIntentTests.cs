@@ -167,7 +167,7 @@ public sealed class LoginIntentTests : IDisposable
         Assert.DoesNotContain("Після входу", html);
         Assert.DoesNotContain("value=\"no-such-recipe\"", html);
 
-        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/register", Fields("no-such-recipe")));
+        Assert.Equal($"{Catalogue}&failed=add", await SubmitAsync(client, "/account/register", Fields("no-such-recipe")));
         Assert.Empty(await PlanAsync());
     }
 
@@ -403,15 +403,15 @@ public sealed class LoginIntentTests : IDisposable
         var client = Client();
         Assert.DoesNotContain("Після входу", await PageAsync(client, "/login?save=no-such-recipe"));
 
-        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/register", SaveFields(save: "no-such-recipe")));
+        Assert.Equal($"{Catalogue}&failed=save", await SubmitAsync(client, "/account/register", SaveFields(save: "no-such-recipe")));
         Assert.Empty(await SavedAsync());
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("PlanItems")]
-    [InlineData("SavedRecipes")]
-    public async Task Add_and_save_are_done_independently(string? brokenTable)
+    [InlineData(null, "")]
+    [InlineData("PlanItems", "&failed=add")]
+    [InlineData("SavedRecipes", "&failed=save")]
+    public async Task Add_and_save_are_done_independently(string? brokenTable, string told)
     {
         var client = Client();
         if (brokenTable != null)
@@ -420,7 +420,7 @@ public sealed class LoginIntentTests : IDisposable
             await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.ExecuteSqlRawAsync($"DROP TABLE {brokenTable}");
         }
 
-        Assert.Equal(Catalogue, await SubmitAsync(client, "/account/register", SaveFields(add: Recipe)));
+        Assert.Equal(Catalogue + told, await SubmitAsync(client, "/account/register", SaveFields(add: Recipe)));
 
         if (brokenTable != "PlanItems")
         {
@@ -463,6 +463,45 @@ public sealed class LoginIntentTests : IDisposable
         Assert.Equal(3, Regex.Matches(html, $"name=\"save\" value=\"{Recipe}\"").Count);
     }
 
+    [Theory]
+    [InlineData("/", "/?failed=add")]
+    [InlineData("/#top", "/?failed=add#top")]
+    [InlineData("/?q=a#top", "/?q=a&failed=add#top")]
+    [InlineData("/silpo", "/silpo")]
+    [InlineData("/saved?recipe=plov-pork", "/saved?recipe=plov-pork")]
+    [InlineData("//evil.example", "/?failed=add")]
+    public async Task Only_the_home_page_is_told_of_a_failure(string returnUrl, string expected) =>
+        Assert.Equal(expected, await SubmitAsync(Client(), "/account/register", Fields("no-such-recipe", returnUrl)));
+
+    [Fact]
+    public async Task Add_wins_when_both_fail()
+    {
+        var fields = SaveFields(add: "no-such-recipe", save: "no-such-recipe");
+
+        Assert.Equal($"{Catalogue}&failed=add", await SubmitAsync(Client(), "/account/register", fields));
+    }
+
+    [Fact]
+    public async Task Every_way_of_signing_in_tells_of_a_failure()
+    {
+        using var app = _app.WithWebHostBuilder(builder => builder.ConfigureTestServices(
+            services => services.AddSingleton<IRecipeProvider, NoRecipes>()));
+        const string told = $"{Catalogue}&failed=add";
+        await SubmitAsync(Client(app), "/account/register", Fields(add: null));
+        Assert.Equal(told, await SubmitAsync(Client(app), "/account/login", Fields()));
+
+        var client = Client(app);
+        Assert.Equal("/link-account", await GoogleAsync(client));
+        Assert.Equal(told, await SubmitAsync(client, "/account/link", new() { ["password"] = Password }));
+
+        // Linked now, so this is the returning user of the provider.
+        Assert.Equal(told, await GoogleAsync(Client(app)));
+    }
+
+    [Fact]
+    public async Task A_first_Google_sign_in_tells_of_a_failure() =>
+        Assert.Equal($"{Catalogue}&failed=save", await GoogleAsync(Client(), add: null, save: "no-such-recipe"));
+
     private static string GuestLink(string html) =>
         Regex.Match(html, "<a [^>]*href=\"([^\"]*)\"[^>]*>Переглянути рецепти без входу</a>").Groups[1].Value;
 
@@ -477,7 +516,7 @@ public sealed class LoginIntentTests : IDisposable
 
         var response = await PostAsync(client, "/account/register", Fields());
 
-        Assert.Equal(Catalogue, response.Headers.Location!.OriginalString);
+        Assert.Equal($"{Catalogue}&failed=add", response.Headers.Location!.OriginalString);
         Assert.Contains(response.Headers.GetValues("Set-Cookie"), cookie => cookie.StartsWith("buyandcook-user="));
     }
 }
