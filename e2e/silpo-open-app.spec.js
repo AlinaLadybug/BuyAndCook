@@ -33,6 +33,11 @@ for (const [device, options] of Object.entries(agents)) {
   test.describe(device, () => {
     test.use(options);
 
+    // In WebKit and Firefox hasTouch does not raise navigator.maxTouchPoints, which the page reads.
+    if (options.hasTouch) {
+      test.beforeEach(({ page }) => page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5 })));
+    }
+
     test('the cart button opens the Silpo app, with the website beside it', async ({ page }) => {
       const result = await fillCart(page);
       const app = result.getByRole('link', { name: 'Відкрити кошик у Сільпо' });
