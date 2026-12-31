@@ -433,10 +433,26 @@ public sealed class PasswordResetTests : IDisposable
         Assert.Equal(left, await LoginsAsync());
     }
 
-    private static Task<bool> ValidAsync(StampAuthenticationStateProvider provider, ClaimsPrincipal principal) =>
+    private static Task<bool> ValidAsync(StampAuthenticationStateProvider provider, ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default) =>
         (Task<bool>)typeof(StampAuthenticationStateProvider)
             .GetMethod("ValidateAuthenticationStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(provider, [new AuthenticationState(principal), CancellationToken.None])!;
+            .Invoke(provider, [new AuthenticationState(principal), cancellationToken])!;
+
+    [Fact]
+    public async Task A_cancelled_check_of_an_open_page_changes_nothing()
+    {
+        var user = await CreateAsync(_app);
+        using var scope = _app.Services.CreateScope();
+        var provider = (StampAuthenticationStateProvider)scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>();
+        var principal = await scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().CreateUserPrincipalAsync(user);
+        await ResetAsync(Client(_app), await RequestLinkAsync(_app));
+
+        // The base class signs the page out on false, also for a check whose state was replaced meanwhile.
+        Assert.True(await ValidAsync(provider, principal, new CancellationToken(canceled: true)));
+
+        Assert.False(await ValidAsync(provider, principal));
+    }
 
     [Fact]
     public async Task An_open_page_asks_the_database_only_after_a_reset()
