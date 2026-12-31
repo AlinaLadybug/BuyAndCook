@@ -606,6 +606,12 @@
 
         _toggled = new(_writing);
         _removedDays.Clear();
+        // RecipeGone was about a recipe, not about the list to read. One that appears during the read stays.
+        if (_mealPlanError == RecipeGone)
+        {
+            _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
+        }
+
         try
         {
             _planFailed = !await ReadListAsync(_recipes);
@@ -613,8 +619,7 @@
             {
                 _mealPlanError = PlanLoadFailed;
             }
-            // RecipeGone was about a recipe, not about the list just read.
-            else if (_mealPlanError is PlanLoadFailed or RecipeGone)
+            else if (_mealPlanError == PlanLoadFailed)
             {
                 _mealPlanError = string.Empty;
             }
