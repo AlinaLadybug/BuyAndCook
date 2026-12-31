@@ -815,7 +815,7 @@
                 var after = before.Days.Any(entry => entry.Date == day) ? before
                     : before with { Days = before.Days.Concat(dishes).ToList() };
                 // Dishes that left the dataset do not count, as in the API.
-                if (dishes.Any(entry => _recipes.ContainsKey(entry.RecipeId)) && await UserData.AddListDayAsync(_userId, day))
+                if (await UserData.AddListDayAsync(_userId, day, _recipes.Keys))
                 {
                     _listDays.Add(day);
                     // The product lines that are new, or whose amount changed, with this day.
@@ -903,7 +903,7 @@
         var servings = _servings;
         try
         {
-            if (!await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings))
+            if (!await UserData.SetCalendarEntryAsync(_userId, slot.Date, slot.Meal, recipeId, servings, _recipes.Keys))
             {
                 // Deleted in another tab, with its dishes.
                 await ReloadWeekAsync();
@@ -923,6 +923,8 @@
                 _entries.Sort((a, b) => string.CompareOrdinal(a.RecipeId, b.RecipeId));
             }
 
+            // The store may have taken the day off the list, if all it had there was gone.
+            await ReloadWeekAsync();
             if (opening == _opening)
             {
                 await UnlessLeftAsync(() => _module!.InvokeVoidAsync("close", _dialog));

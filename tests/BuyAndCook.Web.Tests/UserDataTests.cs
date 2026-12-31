@@ -318,6 +318,76 @@ public sealed class UserDataTests : IDisposable
         Assert.Equal("gone", Assert.Single(await _store.GetCalendarAsync("a", Day, Day)).RecipeId);
     }
 
+    public static TheoryData<string, string[]?, bool> Arrivals()
+    {
+        var data = new TheoryData<string, string[]?, bool>();
+        foreach (var arrival in new[] { "add", "move", "week", "menu" })
+        {
+            data.Add(arrival, ["soup"], false); // "plov" left the catalogue: the row is stale
+            data.Add(arrival, null, true); // the catalogue cannot be read: nothing is dropped
+            data.Add(arrival, ["plov", "soup"], true); // still known: the day stays listed
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Arrivals))]
+    public async Task A_dish_that_arrives_does_not_find_its_day_listed_by_a_stale_row(string arrival, string[]? catalogue, bool listed)
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        await _store.AddListDayAsync("a", Day);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(arrival == "week" ? -7 : 1), Meal.Dinner, "soup", 1);
+
+        if (arrival == "add")
+        {
+            await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "soup", 1, catalogue);
+        }
+        else if (arrival == "move")
+        {
+            await _store.MoveCalendarEntryAsync("a", Day.AddDays(1), Meal.Dinner, "soup", Day, Meal.Dinner, catalogue);
+        }
+        else if (arrival == "week")
+        {
+            await _store.MoveCalendarWeekAsync("a", Day.AddDays(-7), Day, catalogue);
+        }
+        else
+        {
+            await _store.AddDishesAsync("a", [(Day, Meal.Dinner, "soup")], 1, listDays: false, catalogue);
+        }
+
+        Assert.Equal(listed ? [Day] : [], await _store.GetListDaysAsync("a"));
+        Assert.Equal(2, (await _store.GetCalendarAsync("a", Day, Day)).Count);
+    }
+
+    [Fact]
+    public async Task A_stale_row_stays_when_no_dish_arrives()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "gone", 2);
+        await _store.AddListDayAsync("a", Day);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(-7), Meal.Lunch, "gone", 2);
+        string[] catalogue = ["plov"];
+
+        Assert.Equal(CalendarMove.Missing, await _store.MoveCalendarEntryAsync("a", Day.AddDays(1), Meal.Lunch, "plov", Day, Meal.Dinner, catalogue));
+        Assert.Empty((await _store.MoveCalendarWeekAsync("a", Day.AddDays(-7), Day, catalogue)).Moved);
+        await _store.AddDishesAsync("a", [(Day, Meal.Lunch, "gone")], 1, listDays: false, catalogue);
+
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_day_without_a_known_dish_is_not_put_on_the_list()
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "gone", 1);
+
+        Assert.False(await _store.AddListDayAsync("a", Day, ["plov"]));
+        Assert.Empty(await _store.GetListDaysAsync("a"));
+
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "plov", 1);
+        Assert.True(await _store.AddListDayAsync("a", Day, ["plov"]));
+        Assert.Equal(new[] { Day }, await _store.GetListDaysAsync("a"));
+    }
+
     // SQLite takes one writer at a time, so the failure PostgreSQL gives to one of two writes at once is faked here.
     [Theory]
     [InlineData(false)]

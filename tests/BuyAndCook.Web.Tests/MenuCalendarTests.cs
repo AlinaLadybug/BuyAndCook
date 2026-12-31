@@ -222,6 +222,26 @@ public sealed class MenuCalendarPageTests : IDisposable
         Assert.Matches("<button class=\"ui-btn ui-btn-lime\" disabled", after);
     }
 
+    [Fact]
+    public async Task A_day_listed_only_for_a_recipe_that_is_gone_is_not_said_to_be_listed_and_leaves_the_list()
+    {
+        var client = await SignedInAsync();
+        var store = _app.Services.GetRequiredService<UserStore>();
+        string id;
+        using (var db = _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext())
+        {
+            id = db.Users.Single().Id;
+        }
+
+        await store.SetCalendarEntryAsync(id, new(2026, 12, 28), Meal.Dinner, "gone", 1);
+        await store.AddListDayAsync(id, new(2026, 12, 28));
+
+        Assert.DoesNotContain("Уже в списку покупок", await PageAsync(client, $"{Step}?{Week}"));
+        await PostAsync(client, Add);
+
+        Assert.Empty(await store.GetListDaysAsync(id));
+    }
+
     [Theory]
     [InlineData("shownWeek", "2026-12-23")]
     [InlineData("shownServings", "2")]
