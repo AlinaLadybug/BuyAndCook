@@ -1,0 +1,131 @@
+@page "/profile"
+@layout ShopLayout
+@attribute [ExcludeFromInteractiveRouting]
+@attribute [Authorize]
+@using BuyAndCook.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@inject PasswordResetSettings Reset
+@inject UserManager<IdentityUser> Users
+@inject SignInManager<IdentityUser> SignIn
+@inject NavigationManager Navigation
+
+<PageTitle>Профіль · BuyAndCook</PageTitle>
+
+<div class="ui" lang="uk">
+    <header class="ui-header">
+        <a class="ui-wordmark" href="/" target="_top">BuyAndCook</a>
+    </header>
+
+    <main class="ui-wrap ui-auth">
+        <h1 class="ui-display">Профіль</h1>
+        @if (ErrorText is { } problem)
+        {
+            <p class="ui-error" role="alert">@problem</p>
+        }
+        @if (Sent != null)
+        {
+            <p role="status">Якщо ця адреса вільна, ми надіслали на неї листа з посиланням. Воно діє 1 годину. Відкрий посилання й натисни кнопку «Змінити email»: доти для входу працює старий email.</p>
+            <p>Не бачиш листа? Перевір спам.</p>
+        }
+        @if (Changed != null)
+        {
+            <p role="status">Email змінено. Тепер входь з новим.</p>
+        }
+        @if (user != null)
+        {
+            <p>Email: <strong>@user.Email</strong></p>
+            <p>Пароль: @(hasPassword ? "є" : "немає")</p>
+            @if (providers.Count > 0)
+            {
+                <p>Вхід також через: @string.Join(", ", providers)</p>
+            }
+            @if (!hasPassword)
+            {
+                @if (Reset.Enabled)
+                {
+                    <p>Щоб змінити email, спочатку додай пароль.</p>
+                }
+                <a class="ui-link" href="/set-password" target="_top">Додати пароль</a>
+            }
+            else if (Reset.Enabled && unproven)
+            {
+                <p>Щоб змінити email, спочатку задай новий пароль через листа.</p>
+                <a class="ui-link" href="/forgot-password" target="_top">Задати новий пароль листом</a>
+            }
+            else if (Reset.Enabled)
+            {
+                <a class="ui-link" href="/forgot-password" target="_top">Змінити пароль листом</a>
+
+                <h2>Змінити email</h2>
+                @if (unlinked.Count > 0)
+                {
+                    <p>Входиш через @string.Join(" або ", unlinked) з адресою @user.Email? Спочатку увійди так ще раз: після зміни email цей спосіб уже не під'єднати.</p>
+                }
+                <form class="ui-auth-form" method="post" action="@EmailChange.Form" data-enhance="false"
+                      onsubmit="if (this.dataset.sent) return false; this.dataset.sent = 1; setTimeout(() => delete this.dataset.sent, 30000)">
+                    <AntiforgeryToken />
+                    <label class="ui-label">Новий email
+                        <input class="ui-input" type="email" name="email" value="@typed" autocomplete="email" maxlength="256" required />
+                    </label>
+                    <label class="ui-label">Поточний пароль
+                        <input class="ui-input" type="password" name="password" autocomplete="current-password" required />
+                    </label>
+                    <button class="ui-btn ui-btn-lime">Надіслати листа</button>
+                </form>
+            }
+        }
+        <a class="ui-link" href="/" target="_top">До рецептів</a>
+
+        <HelpFooter Target="_top" />
+    </main>
+</div>
+
+@code {
+    [SupplyParameterFromQuery] private string? Error { get; set; }
+    [SupplyParameterFromQuery] private string? Sent { get; set; }
+    [SupplyParameterFromQuery] private string? Changed { get; set; }
+
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    private IdentityUser? user;
+    private bool hasPassword;
+    private bool unproven;
+    private List<string> providers = [];
+    private List<string> unlinked = [];
+    private string? typed;
+
+    private string? ErrorText => Error switch
+    {
+        "password" => "Неправильний пароль.",
+        "locked" => "Забагато невдалих спроб. Пароль заблоковано на 5 хвилин, спробуй пізніше.",
+        "email" => "Ця адреса не підходить. У ній можуть бути латинські літери, цифри та знаки - . _ + @",
+        "same" => "Це вже твій email.",
+        "wait" => "Листи надсилаємо не частіше ніж раз на 5 хвилин і не більше 5 на добу. Спробуй пізніше.",
+        "limit" => "Забагато спроб. Спробуй за хвилину.",
+        _ => null
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var kept = AccountEndpoints.TakeEmail(HttpContext);
+        typed = kept.Form == EmailChange.Form ? kept.Email : null;
+
+        user = await Users.GetUserAsync(HttpContext.User);
+        if (user == null)
+        {
+            Navigation.NavigateTo("/login?returnUrl=%2Fprofile");
+            return;
+        }
+
+        hasPassword = await Users.HasPasswordAsync(user);
+        unproven = await EmailChange.PasswordUnprovenAsync(Users, user);
+        // A provider that is switched off here lets nobody in, so it is not shown.
+        var linked = (await Users.GetLoginsAsync(user)).Select(login => login.LoginProvider).ToHashSet();
+        var schemes = (await SignIn.GetExternalAuthenticationSchemesAsync())
+            .ToLookup(scheme => linked.Contains(scheme.Name), scheme => scheme.DisplayName ?? scheme.Name);
+        providers = [.. schemes[true]];
+        // Linked again by email alone (/link-account), so only while the email is still the provider's.
+        unlinked = [.. schemes[false]];
+    }
+}

@@ -1,6 +1,7 @@
 using System.Text;
 using BuyAndCook.Web.Api;
 using BuyAndCook.Web.Data;
+using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
@@ -40,15 +41,25 @@ public static class PasswordResetEndpoints
 
             // Everything is changed on the tracked user first, so that the one save of ResetPasswordAsync commits it
             // all or nothing: it saves only after the token and the password are accepted, and nothing else here saves.
+            // All tokens go on a first proof of the address. After one, only the mark of a password added by a session:
+            // the letter has now proven it (see EmailChange).
+            var unproven = !user.EmailConfirmed;
+            db.UserTokens.RemoveRange(await db.UserTokens.Where(stored => stored.UserId == user.Id
+                && (unproven || stored.LoginProvider == EmailChange.MarkProvider && stored.Name == EmailChange.MarkName))
+                .ToListAsync());
             if (!user.EmailConfirmed)
             {
                 // A second factor set up before the address was proven would lock its owner out. The only tokens
                 // Identity stores are the authenticator key and the recovery codes.
                 // A provider linked before that may be a stranger's (Facebook does not verify addresses) and would
-                // keep its way in. The owner links theirs again by entering the new password once.
+                // keep its way in. The owner links theirs again by entering the new password once. A Google link to a
+                // gmail address stays: Google alone gives those out, and only to one person ever, and after an email
+                // change the link could not be made again.
+                var gmail = user.Email!.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
+                    || user.Email.EndsWith("@googlemail.com", StringComparison.OrdinalIgnoreCase);
                 user.TwoFactorEnabled = false;
-                db.UserTokens.RemoveRange(await db.UserTokens.Where(stored => stored.UserId == user.Id).ToListAsync());
-                db.UserLogins.RemoveRange(await db.UserLogins.Where(login => login.UserId == user.Id).ToListAsync());
+                db.UserLogins.RemoveRange(await db.UserLogins.Where(login => login.UserId == user.Id
+                    && !(gmail && login.LoginProvider == GoogleDefaults.AuthenticationScheme)).ToListAsync());
                 user.EmailConfirmed = true;
             }
 
@@ -58,7 +69,8 @@ public static class PasswordResetEndpoints
             // Also changes the security stamp: the token cannot be used again, and old cookies and tokens stop.
             // An account made with Google or Facebook has no password, and this adds one. That is safe although sign-up
             // does not confirm addresses: only the reader of the letter gets here, and whoever had registered someone
-            // else's address before loses their password, sessions and linked providers.
+            // else's address before loses their password, sessions and linked providers (a gmail address cannot have been
+            // somebody else's Google account).
             var result = await users.ResetPasswordAsync(user, token, password ?? "");
             if (!result.Succeeded)
             {

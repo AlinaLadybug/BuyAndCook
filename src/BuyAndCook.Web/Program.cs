@@ -139,6 +139,7 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapAccount();
 app.MapPasswordReset();
+app.MapEmailChange();
 app.MapMenuCalendar();
 app.MapApi(silpoSettings.UseStub);
 app.MapSilpoSignIn(silpoSettings.UseStub);

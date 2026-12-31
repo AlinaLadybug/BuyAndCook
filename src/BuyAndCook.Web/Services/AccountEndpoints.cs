@@ -164,6 +164,13 @@ public static class AccountEndpoints
                 return Results.LocalRedirect("/login?returnUrl=%2Fset-password");
             }
 
+            // Marked before the password is there, so that no failure in between leaves it unmarked (see EmailChange).
+            if (!await users.HasPasswordAsync(user)
+                && !(await users.SetAuthenticationTokenAsync(user, EmailChange.MarkProvider, EmailChange.MarkName, "1")).Succeeded)
+            {
+                return Results.LocalRedirect("/set-password?error=password");
+            }
+
             // Adds only: AddPasswordAsync refuses an account that has a password already.
             var result = await users.AddPasswordAsync(user, password ?? "");
             if (!result.Succeeded)
@@ -258,7 +265,8 @@ public static class AccountEndpoints
         HttpOnly = true,
         Secure = context.Request.IsHttps,
         SameSite = SameSiteMode.Lax,
-        Path = "/login",
+        // The profile's change-email form keeps its own; every other form is on the login page.
+        Path = context.Request.Path.Value?.TrimEnd('/').ToLowerInvariant() is "/profile" or "/account/change-email" ? "/profile" : "/login",
         MaxAge = EmailLifetime
     };
 
