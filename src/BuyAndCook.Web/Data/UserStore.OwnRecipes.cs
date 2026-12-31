@@ -160,7 +160,7 @@ public sealed partial class UserStore
     /// Removes the recipe with its plan, saved and calendar rows and the list days it leaves empty. All or nothing;
     /// false when the person has no such recipe. The caller forgets the stale ticks.
     /// </summary>
-    public Task<bool> DeleteOwnRecipeAsync(string userId, string id) => SerializableAsync(async db =>
+    public Task<bool> DeleteOwnRecipeAsync(string userId, string id, IReadOnlyCollection<string>? catalogueIds = null) => SerializableAsync(async db =>
     {
         if (await db.OwnRecipes.Where(own => own.UserId == userId && own.Id == id).ExecuteDeleteAsync() == 0)
         {
@@ -174,7 +174,7 @@ public sealed partial class UserStore
         await entries.ExecuteDeleteAsync();
         foreach (var day in days)
         {
-            await DropEmptyListDayAsync(db, userId, day);
+            await DropEmptyListDayAsync(db, userId, day, catalogueIds);
         }
 
         return true;

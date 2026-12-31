@@ -140,7 +140,7 @@ public static class ApiEndpoints
 
         signedIn.MapDelete("/own-recipes/{id}", async (string id, HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
         {
-            if (await store.DeleteOwnRecipeAsync(UserId(context), id))
+            if (await store.DeleteOwnRecipeAsync(UserId(context), id, await CatalogueIdsAsync(library, logger)))
             {
                 await store.ForgetStaleTicksAsync(UserId(context), library, logger);
             }
@@ -158,8 +158,7 @@ public static class ApiEndpoints
                 return Results.NotFound();
             }
 
-            await store.AddToPlanAsync(UserId(context), recipeId);
-            return Results.NoContent();
+            return await store.AddToPlanAsync(UserId(context), recipeId) ? Results.NoContent() : Results.NotFound();
         });
 
         signedIn.MapDelete("/plan/{recipeId}", async (string recipeId, HttpContext context, UserStore store, RecipeLibrary library, ILogger<UserStore> logger) =>
@@ -182,8 +181,7 @@ public static class ApiEndpoints
                 return Results.NotFound();
             }
 
-            await store.SaveRecipeAsync(UserId(context), recipeId);
-            return Results.NoContent();
+            return await store.SaveRecipeAsync(UserId(context), recipeId) ? Results.NoContent() : Results.NotFound();
         });
 
         signedIn.MapDelete("/saved/{recipeId}", async (string recipeId, HttpContext context, UserStore store) =>
@@ -222,8 +220,9 @@ public static class ApiEndpoints
                 return Invalid("InvalidServings", "servings must be from 1 to 20.");
             }
 
-            await store.SetCalendarEntryAsync(UserId(context), day, parsed, recipeId, body.Servings);
-            return Results.NoContent();
+            return await store.SetCalendarEntryAsync(UserId(context), day, parsed, recipeId, body.Servings)
+                ? Results.NoContent()
+                : Results.NotFound();
         });
 
         signedIn.MapPost("/calendar/{date}/{meal}/{recipeId}/move", async (string date, string meal, string recipeId, MoveRequest body,
@@ -239,7 +238,8 @@ public static class ApiEndpoints
                 return InvalidDate();
             }
 
-            var result = await store.MoveCalendarEntryAsync(UserId(context), day, from, recipeId, newDay, to);
+            var result = await store.MoveCalendarEntryAsync(UserId(context), day, from, recipeId, newDay, to,
+                await CatalogueIdsAsync(library, logger));
             if (result == CalendarMove.Moved)
             {
                 await store.ForgetStaleTicksAsync(UserId(context), library, logger);
@@ -270,7 +270,7 @@ public static class ApiEndpoints
 
             // Read before the write: a move must not be stored and then answered with a failure.
             var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
-            var result = await store.MoveCalendarWeekAsync(UserId(context), day, newDay);
+            var result = await store.MoveCalendarWeekAsync(UserId(context), day, newDay, await CatalogueIdsAsync(library, logger));
             if (result.Moved.Count == 0)
             {
                 return result.Stayed.Count == 0
@@ -299,13 +299,18 @@ public static class ApiEndpoints
                 return InvalidDate();
             }
 
-            await store.RemoveCalendarEntryAsync(UserId(context), day, parsed, recipeId);
+            await store.RemoveCalendarEntryAsync(UserId(context), day, parsed, recipeId, await CatalogueIdsAsync(library, logger));
             await store.ForgetStaleTicksAsync(UserId(context), library, logger);
             return Results.NoContent();
         });
 
-        signedIn.MapGet("/list-days", async (HttpContext context, UserStore store) =>
-            new { Dates = await store.GetListDaysAsync(UserId(context)) });
+        // Only the days with a dish of a known recipe: the others show nothing to buy.
+        signedIn.MapGet("/list-days", async (HttpContext context, UserStore store, RecipeLibrary library) =>
+        {
+            var known = (await library.GetAsync(UserId(context))).Select(recipe => recipe.Id).ToHashSet();
+            var listed = (await store.GetToBuyAsync(UserId(context))).Days;
+            return new { Dates = listed.Where(entry => known.Contains(entry.RecipeId)).Select(entry => entry.Date).Distinct() };
+        });
 
         signedIn.MapPut("/list-days/{date}", async (string date, HttpContext context, UserStore store, RecipeLibrary library) =>
         {
@@ -365,6 +370,20 @@ public static class ApiEndpoints
     // Own recipes are read only for an own id: adding a catalogue recipe works when they cannot be read.
     private static async Task<bool> KnownAsync(HttpContext context, RecipeLibrary library, string recipeId) =>
         (await library.GetAsync(OwnRecipe.IsOwnId(recipeId) ? UserId(context) : null)).Any(recipe => recipe.Id == recipeId);
+
+    // For the writes that clean up list days; null, every dish counts, when the catalogue cannot be read.
+    private static async Task<IReadOnlyCollection<string>?> CatalogueIdsAsync(RecipeLibrary library, ILogger logger)
+    {
+        try
+        {
+            return (await library.GetAsync(null)).Select(recipe => recipe.Id).ToList();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Catalogue loading failed");
+            return null;
+        }
+    }
 
     // The same address answers each person differently: no cache may keep an answer.
     private static void NeverStored(HttpContext context) => context.Response.Headers.CacheControl = "no-store";

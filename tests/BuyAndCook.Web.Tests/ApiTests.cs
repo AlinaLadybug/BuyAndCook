@@ -242,6 +242,30 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task List_days_count_only_dishes_of_known_recipes()
+    {
+        var (client, _) = await SignUpAsync("a@example.com");
+        await client.PutAsJsonAsync("/api/calendar/2026-12-31/lunch/plov-pork", new { servings = 2 });
+        await client.PutAsJsonAsync("/api/calendar/2027-01-01/lunch/plov-pork", new { servings = 2 });
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsync("/api/list-days/2026-12-31", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsync("/api/list-days/2027-01-01", null)).StatusCode);
+        var store = _app.Services.GetRequiredService<UserStore>();
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var id = (await db.Users.SingleAsync()).Id;
+        await store.SetCalendarEntryAsync(id, new(2026, 12, 31), Meal.Dinner, "gone", 1);
+        // The last known dish of the second day left the catalogue: nothing is deleted on reading.
+        await store.SetCalendarEntryAsync(id, new(2027, 1, 1), Meal.Dinner, "gone", 1);
+        await db.CalendarEntries.Where(entry => entry.Date == new DateOnly(2027, 1, 1) && entry.RecipeId == "plov-pork").ExecuteDeleteAsync();
+
+        var days = (await JsonAsync(await client.GetAsync("/api/list-days"))).GetProperty("dates");
+        Assert.Equal("2026-12-31", Assert.Single(days.EnumerateArray()).GetString());
+        Assert.Equal(2, await db.ListDays.CountAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/calendar/2026-12-31/lunch/plov-pork")).StatusCode);
+        Assert.Equal(new DateOnly(2027, 1, 1), (await db.ListDays.AsNoTracking().SingleAsync()).Date);
+    }
+
+    [Fact]
     public async Task A_dish_moves_with_its_servings_for_its_owner_only()
     {
         var (first, _) = await SignUpAsync("a@example.com");

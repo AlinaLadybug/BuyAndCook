@@ -55,15 +55,41 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
         return await db.PlanItems.Where(item => item.UserId == userId).Select(item => item.RecipeId).ToListAsync();
     }
 
-    public async Task AddToPlanAsync(string userId, string recipeId)
+    /// <summary>False, and nothing stored, for an own recipe the person no longer has. The same for saving and the calendar.</summary>
+    public async Task<bool> AddToPlanAsync(string userId, string recipeId)
     {
+        if (OwnRecipe.IsOwnId(recipeId))
+        {
+            return await WriteOwnAsync(userId, recipeId, db => PutInPlanAsync(db, userId, recipeId));
+        }
+
         await using var db = await contexts.CreateDbContextAsync();
+        await PutInPlanAsync(db, userId, recipeId);
+        await db.SaveChangesAsync();
+        return true;
+    }
+
+    private static async Task PutInPlanAsync(AppDbContext db, string userId, string recipeId)
+    {
         if (await db.PlanItems.FindAsync(userId, recipeId) == null)
         {
             db.PlanItems.Add(new PlanItem { UserId = userId, RecipeId = recipeId });
-            await db.SaveChangesAsync();
         }
     }
+
+    // It may have been deleted in another tab. One transaction, as the delete is, so that the delete cannot slip
+    // between the check and the write.
+    private Task<bool> WriteOwnAsync(string userId, string recipeId, Func<AppDbContext, Task> write) => SerializableAsync(async db =>
+    {
+        if (!await db.OwnRecipes.AnyAsync(own => own.UserId == userId && own.Id == recipeId))
+        {
+            return false;
+        }
+
+        await write(db);
+        await db.SaveChangesAsync();
+        return true;
+    }, retryTaken: true);
 
     public async Task RemoveFromPlanAsync(string userId, string recipeId)
     {
@@ -77,12 +103,23 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
         return await db.SavedRecipes.Where(item => item.UserId == userId).Select(item => item.RecipeId).ToListAsync();
     }
 
-    public async Task SaveRecipeAsync(string userId, string recipeId)
+    public async Task<bool> SaveRecipeAsync(string userId, string recipeId)
     {
+        if (OwnRecipe.IsOwnId(recipeId))
+        {
+            return await WriteOwnAsync(userId, recipeId, async own =>
+            {
+                if (await own.SavedRecipes.FindAsync(userId, recipeId) == null)
+                {
+                    own.SavedRecipes.Add(new SavedRecipe { UserId = userId, RecipeId = recipeId });
+                }
+            });
+        }
+
         await using var db = await contexts.CreateDbContextAsync();
         if (await db.SavedRecipes.FindAsync(userId, recipeId) != null)
         {
-            return;
+            return true;
         }
 
         db.SavedRecipes.Add(new SavedRecipe { UserId = userId, RecipeId = recipeId });
@@ -98,6 +135,8 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
                 throw;
             }
         }
+
+        return true;
     }
 
     public async Task RemoveSavedAsync(string userId, string recipeId)
@@ -131,11 +170,28 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
             .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.Servings, servings)) > 0;
     }
 
-    public async Task SetCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
+    public async Task<bool> SetCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, int servings)
     {
+        if (OwnRecipe.IsOwnId(recipeId))
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(servings, 1);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(servings, 20);
+            return await WriteOwnAsync(userId, recipeId, async own =>
+            {
+                if (await own.CalendarEntries.FindAsync(userId, date, meal, recipeId) is { } entry)
+                {
+                    entry.Servings = servings;
+                }
+                else
+                {
+                    own.CalendarEntries.Add(new CalendarEntry { UserId = userId, Date = date, Meal = meal, RecipeId = recipeId, Servings = servings });
+                }
+            });
+        }
+
         if (await UpdateCalendarServingsAsync(userId, date, meal, recipeId, servings))
         {
-            return;
+            return true;
         }
 
         await using var db = await contexts.CreateDbContextAsync();
@@ -152,18 +208,22 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
                 throw;
             }
         }
+
+        return true;
     }
 
-    public Task RemoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId) => SerializableAsync(async db =>
+    public Task RemoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId,
+        IReadOnlyCollection<string>? catalogueIds = null) => SerializableAsync(async db =>
     {
         await db.CalendarEntries
             .Where(entry => entry.UserId == userId && entry.Date == date && entry.Meal == meal && entry.RecipeId == recipeId)
             .ExecuteDeleteAsync();
-        return await DropEmptyListDayAsync(db, userId, date);
+        return await DropEmptyListDayAsync(db, userId, date, catalogueIds);
     });
 
     /// <summary>Moves a dish with its servings. The new day is not put on the shopping list.</summary>
-    public async Task<CalendarMove> MoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, DateOnly toDate, Meal toMeal)
+    public async Task<CalendarMove> MoveCalendarEntryAsync(string userId, DateOnly date, Meal meal, string recipeId, DateOnly toDate, Meal toMeal,
+        IReadOnlyCollection<string>? catalogueIds = null)
     {
         try
         {
@@ -179,7 +239,7 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
                     return CalendarMove.Missing;
                 }
 
-                await DropEmptyListDayAsync(db, userId, date);
+                await DropEmptyListDayAsync(db, userId, date, catalogueIds);
                 return CalendarMove.Moved;
             });
         }
@@ -250,12 +310,13 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
     /// Moves every dish of the week of <paramref name="from"/> to the same weekday and meal of the week of <paramref name="to"/>.
     /// A dish that is already there stays. All or nothing; the new days are not put on the shopping list.
     /// </summary>
-    public async Task<WeekMove> MoveCalendarWeekAsync(string userId, DateOnly from, DateOnly to)
+    public async Task<WeekMove> MoveCalendarWeekAsync(string userId, DateOnly from, DateOnly to,
+        IReadOnlyCollection<string>? catalogueIds = null)
     {
         var monday = Monday(from);
         var shift = Monday(to).DayNumber - monday.DayNumber;
         ArgumentOutOfRangeException.ThrowIfZero(shift, nameof(to));
-        return await SerializableAsync(db => MoveWeekAsync(db, userId, monday, shift), retryTaken: true);
+        return await SerializableAsync(db => MoveWeekAsync(db, userId, monday, shift, catalogueIds), retryTaken: true);
     }
 
     /// <summary>
@@ -290,7 +351,8 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
     private static DbException? DatabaseError(Exception ex) =>
         ex as DbException ?? ex.InnerException as DbException ?? ex.InnerException?.InnerException as DbException;
 
-    private static async Task<WeekMove> MoveWeekAsync(AppDbContext db, string userId, DateOnly monday, int shift)
+    private static async Task<WeekMove> MoveWeekAsync(AppDbContext db, string userId, DateOnly monday, int shift,
+        IReadOnlyCollection<string>? catalogueIds)
     {
         var sunday = monday.AddDays(6);
         var week = db.CalendarEntries.AsNoTracking()
@@ -315,17 +377,26 @@ public sealed partial class UserStore(IDbContextFactory<AppDbContext> contexts)
 
         foreach (var day in left)
         {
-            await DropEmptyListDayAsync(db, userId, day);
+            await DropEmptyListDayAsync(db, userId, day, catalogueIds);
         }
 
         return new WeekMove(moved, Ordered(await week.ToListAsync()));
     }
 
-    // A day without dishes leaves the shopping list.
-    private static Task<int> DropEmptyListDayAsync(AppDbContext db, string userId, DateOnly date) => db.ListDays
-        .Where(day => day.UserId == userId && day.Date == date
-            && !db.CalendarEntries.Any(entry => entry.UserId == userId && entry.Date == date))
-        .ExecuteDeleteAsync();
+    // A day without dishes leaves the shopping list. With the catalogue ids, a dish of a recipe that is neither there
+    // nor among the own ones does not count: it stays stored, as the dataset may come back.
+    private static Task<int> DropEmptyListDayAsync(AppDbContext db, string userId, DateOnly date, IReadOnlyCollection<string>? catalogueIds)
+    {
+        var dishes = db.CalendarEntries.Where(entry => entry.UserId == userId && entry.Date == date);
+        if (catalogueIds != null)
+        {
+            var known = catalogueIds.ToList();
+            dishes = dishes.Where(entry => known.Contains(entry.RecipeId)
+                || db.OwnRecipes.Any(own => own.UserId == userId && own.Id == entry.RecipeId));
+        }
+
+        return db.ListDays.Where(day => day.UserId == userId && day.Date == date && !dishes.Any()).ExecuteDeleteAsync();
+    }
 
     public async Task<IReadOnlyList<DateOnly>> GetListDaysAsync(string userId)
     {

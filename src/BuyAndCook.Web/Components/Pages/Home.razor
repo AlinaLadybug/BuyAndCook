@@ -349,6 +349,7 @@
     private List<Ingredient> _shoppingList = new();
     private List<(Ingredient Item, List<Recipe> Recipes)> _listLines = new();
     private const string PlanLoadFailed = "Не вдалося завантажити план.";
+    private const string RecipeGone = "Цей рецепт уже видалено.";
     private string _mealPlanError = string.Empty;
     private bool _planFailed; // the shown plan lacks what is stored
     private bool _isInteractive;
@@ -897,6 +898,12 @@
         _activeRecipe = recipe;
         _recipeId = recipe.Id;
         _added = _deleted = _deleteError = string.Empty;
+        // It was about the recipe shown before.
+        if (_mealPlanError == RecipeGone)
+        {
+            _mealPlanError = _planFailed ? PlanLoadFailed : string.Empty;
+        }
+
         // The content must be on the page before the dialog opens and takes the focus.
         StateHasChanged();
         await _module!.InvokeVoidAsync("open", _recipeDialog);
@@ -917,7 +924,7 @@
         {
             try
             {
-                await UserData.DeleteOwnRecipeAsync(_userId, recipe.Id);
+                await UserData.DeleteOwnRecipeAsync(_userId, recipe.Id, _recipes.Select(found => found.Id).ToList());
             }
             catch (Exception ex)
             {
@@ -1031,8 +1038,18 @@
         var removed = false;
         try
         {
-            await (add ? UserData.AddToPlanAsync(_userId, id) : UserData.RemoveFromPlanAsync(_userId, id));
-            removed = !add;
+            if (!add)
+            {
+                await UserData.RemoveFromPlanAsync(_userId, id);
+                removed = true;
+            }
+            else if (!await UserData.AddToPlanAsync(_userId, id))
+            {
+                // Deleted in another tab. The recipe itself stays on screen.
+                _selectedIds.Remove(id);
+                GenerateShoppingList();
+                _mealPlanError = RecipeGone;
+            }
         }
         catch (Exception ex)
         {
@@ -1092,8 +1109,14 @@
         {
             if (save)
             {
-                await UserData.SaveRecipeAsync(_userId, id);
-                _savedIds.Add(id);
+                if (await UserData.SaveRecipeAsync(_userId, id))
+                {
+                    _savedIds.Add(id);
+                }
+                else
+                {
+                    _mealPlanError = RecipeGone;
+                }
             }
             else
             {

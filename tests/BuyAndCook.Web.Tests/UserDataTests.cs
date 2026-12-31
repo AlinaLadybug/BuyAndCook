@@ -288,6 +288,36 @@ public sealed class UserDataTests : IDisposable
         Assert.Equal(new[] { "12-31 Lunch plov 2" }, await CalendarAsync("a", Day, Day));
     }
 
+    [Theory]
+    [InlineData("remove")]
+    [InlineData("move")]
+    [InlineData("week")]
+    public async Task A_day_left_with_unknown_recipes_only_leaves_the_list(string change)
+    {
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Lunch, "plov", 2);
+        await _store.SetCalendarEntryAsync("a", Day, Meal.Dinner, "gone", 1);
+        await _store.SetCalendarEntryAsync("a", Day.AddDays(7), Meal.Dinner, "gone", 1); // the week move cannot take "gone"
+        await _store.AddListDayAsync("a", Day);
+        IReadOnlyCollection<string> catalogue = ["plov"];
+
+        if (change == "remove")
+        {
+            await _store.RemoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", catalogue);
+        }
+        else if (change == "move")
+        {
+            await _store.MoveCalendarEntryAsync("a", Day, Meal.Lunch, "plov", Day.AddDays(1), Meal.Lunch, catalogue);
+        }
+        else
+        {
+            await _store.MoveCalendarWeekAsync("a", Day, Day.AddDays(7), catalogue);
+        }
+
+        Assert.Empty(await _store.GetListDaysAsync("a"));
+        // The dish itself stays: the dataset may come back.
+        Assert.Equal("gone", Assert.Single(await _store.GetCalendarAsync("a", Day, Day)).RecipeId);
+    }
+
     // SQLite takes one writer at a time, so the failure PostgreSQL gives to one of two writes at once is faked here.
     [Theory]
     [InlineData(false)]
