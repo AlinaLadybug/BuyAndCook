@@ -1,5 +1,5 @@
 using BuyAndCook.Domain.Models;
-using BuyAndCook.Web.Components.Pages;
+using BuyAndCook.Web.Services;
 
 namespace BuyAndCook.Web.Tests;
 
@@ -21,7 +21,7 @@ public sealed class TimeFilterTests
     [InlineData(31, 30, false)]
     [InlineData(120, 120, true)]
     public void A_limit_keeps_only_stated_times_within_it(int? minutes, int? limit, bool passes) =>
-        Assert.Equal(passes, Home.Matches(Dish(minutes), "", limit));
+        Assert.Equal(passes, RecipeSearch.Matches(Dish(minutes), "", limit));
 
     [Theory]
     [InlineData("страва", 30, true)]
@@ -29,5 +29,5 @@ public sealed class TimeFilterTests
     [InlineData("ананас", 30, false)]
     [InlineData("страва", 15, false)]
     public void The_limit_combines_with_the_search(string query, int limit, bool passes) =>
-        Assert.Equal(passes, Home.Matches(Dish(20), query, limit));
+        Assert.Equal(passes, RecipeSearch.Matches(Dish(20), query, limit));
 }

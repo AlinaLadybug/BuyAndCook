@@ -1,0 +1,14 @@
+@using BuyAndCook.Domain.Models
+@* Decorative: the dish name is always next to it. *@
+@if (!string.IsNullOrWhiteSpace(Recipe.ImageUrl))
+{
+    <img src="@Recipe.ImageUrl" alt="" loading="lazy" />
+}
+else
+{
+    <span class="ui-letter" aria-hidden="true">@(Recipe.Name.Length > 0 ? Recipe.Name[..1] : "")</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public Recipe Recipe { get; set; } = default!;
+}

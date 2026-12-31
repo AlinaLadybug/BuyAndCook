@@ -13,18 +13,15 @@
 @using Microsoft.AspNetCore.Components.Routing
 @using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
-@using System.Globalization
 @using System.Linq
+@using static BuyAndCook.Web.Services.RecipeSearch
+@using static BuyAndCook.Web.Services.RecipeText
 @inject IRecipeProvider RecipeProvider
 @inject RecipeLibrary Library
 @inject ShoppingListGenerator ShoppingListGenerator
-@inject IGroceryProviderRegistry GroceryProviderRegistry
-@inject IExternalLinkService ExternalLinkService
-@inject IClipboardService ClipboardService
 @inject UserStore UserData
 @inject AuthenticationStateProvider Authentication
 @inject IServiceScopeFactory Scopes
-@inject IMetroCartService MetroCartService
 @inject MetroApiSettings MetroApiSettings
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JS
@@ -209,51 +206,10 @@
                         @foreach (var recipe in found.Take(_shown))
                         {
                             var selected = IsSelected(recipe);
-                            <li class="ui-card" data-testid="recipe-card" @key="recipe.Id">
-                                <h3>
-                                    <button type="button" class="ui-card-open" disabled="@(!_isInteractive)" @onclick="() => OpenRecipeAsync(recipe)">
-                                        <span class="ui-photo">
-                                            @Photo(recipe)
-                                            @if (selected)
-                                            {
-                                                <span class="ui-badge" aria-hidden="true">У плані</span>
-                                            }
-                                        </span>
-                                        <span class="ui-card-name">@recipe.Name</span>
-                                    </button>
-                                </h3>
-                                <button type="button" class="ui-icon-btn ui-save" aria-pressed="@SavedPressed(recipe)" aria-label="@SaveLabel(recipe)"
-                                        disabled="@(!_isInteractive || SavedUnknown)" @onclick="() => ToggleSavedAsync(recipe.Id)">
-                                    <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
-                                </button>
-                                <p class="ui-muted">
-                                    <span class="ui-card-meta">
-                                        @if (recipe.IsOwn)
-                                        {
-                                            <span class="ui-own">Мій&nbsp;·&nbsp;</span>
-                                        }
-                                        <span>@Plural(recipe.Ingredients.Count, "інгредієнт", "інгредієнти", "інгредієнтів")</span>
-                                        @if (recipe.TotalMinutes is > 0)
-                                        {
-                                            <span>&nbsp;· @Duration(recipe.TotalMinutes.Value)</span>
-                                        }
-                                    </span>
-                                </p>
-                                <button type="button" class="ui-btn ui-toggle @(selected ? "ui-btn-forest" : "ui-btn-outline")"
-                                        aria-pressed="@(selected ? "true" : "false")"
-                                        aria-label="@(selected ? $"У плані: {recipe.Name}" : $"Додати: {recipe.Name}")"
-                                        disabled="@(!_isInteractive)" @onclick="() => ToggleRecipeAsync(recipe.Id)">
-                                    @if (selected)
-                                    {
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
-                                        <span>У плані</span>
-                                    }
-                                    else
-                                    {
-                                        <span>Додати</span>
-                                    }
-                                </button>
-                            </li>
+                            <RecipeCard @key="recipe.Id" Recipe="recipe" Selected="selected" Interactive="_isInteractive"
+                                        SavedPressed="@SavedPressed(recipe)" SaveLabel="@SaveLabel(recipe)" SavedUnknown="SavedUnknown"
+                                        OnOpen="() => OpenRecipeAsync(recipe)" OnToggleSaved="() => ToggleSavedAsync(recipe.Id)"
+                                        OnTogglePlan="() => ToggleRecipeAsync(recipe.Id)" />
                         }
                     </ul>
                 }
@@ -286,7 +242,7 @@
             <div class="ui-thumbs" aria-hidden="true">
                 @foreach (var recipe in _toBuy.Distinct().Take(3))
                 {
-                    <span class="ui-thumb">@Photo(recipe)</span>
+                    <span class="ui-thumb"><RecipePhoto Recipe="recipe" /></span>
                 }
             </div>
             <p>
@@ -322,154 +278,12 @@
             <div class="ui-panel-scroll" tabindex="-1">
                 @if (_activeRecipe is { } active)
                 {
-                    @if (!string.IsNullOrWhiteSpace(active.ImageUrl))
-                    {
-                        <img class="ui-panel-photo" src="@active.ImageUrl" alt="" />
-                    }
-                    <div class="ui-panel-body">
-                        <h2 id="ui-recipe-title" class="ui-panel-title @(string.IsNullOrWhiteSpace(active.ImageUrl) ? "ui-clear-close" : "")">@active.Name</h2>
-                        @if (active.IsOwn)
-                        {
-                            <p class="ui-muted ui-noprint" role="status">@_added</p>
-                        }
-                        @if (!string.IsNullOrWhiteSpace(active.Author))
-                        {
-                            <p class="ui-muted">Автор: <a class="ui-link ui-author-link" href="@AuthorUrl(active.Author)" aria-label="@active.Author, усі рецепти автора">@active.Author</a></p>
-                        }
-                        @if (active.TotalMinutes is > 0)
-                        {
-                            <p class="ui-muted">@Duration(active.TotalMinutes.Value)</p>
-                        }
-                        <div class="ui-actions">
-                            <button type="button" class="ui-btn @(IsSelected(active) ? "ui-btn-outline" : "ui-btn-lime")" @onclick="() => ToggleRecipeAsync(active.Id)">
-                                @(IsSelected(active) ? "Прибрати з плану" : "Додати в план")
-                            </button>
-                            <button type="button" class="ui-btn ui-btn-outline" aria-pressed="@SavedPressed(active)" aria-label="@SaveLabel(active)"
-                                    disabled="@SavedUnknown" @onclick="() => ToggleSavedAsync(active.Id)">
-                                <svg class="ui-bookmark" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4Z" /></svg>
-                                @(IsSaved(active) ? "Збережено" : "Зберегти")
-                            </button>
-                        </div>
-                        @* Home.razor.js does both presses itself: Safari shares and copies only inside the click. *@
-                        <div class="ui-share ui-noprint" @key="_opening">
-                            @{ var link = RecipeLink(active.Id); }
-                            <div class="ui-actions">
-                                @* The address of an own recipe opens for its owner only. *@
-                                @if (!active.IsOwn)
-                                {
-                                    <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-share data-title="@active.Name" data-url="@link">Поділитися</button>
-                                }
-                                <button type="button" class="ui-btn ui-btn-outline ui-btn-small" data-print>Надрукувати</button>
-                            </div>
-                            <p class="ui-muted" role="status" data-share-status></p>
-                            <label class="ui-label" hidden data-share-field>
-                                Адреса рецепта
-                                <input class="ui-input ui-copy" readonly value="@link" />
-                            </label>
-                        </div>
-                        @if (SavedUnknown)
-                        {
-                            <div class="ui-error" role="alert">@SavedLoadError</div>
-                        }
-                        @if (_mealPlanError.Length > 0)
-                        {
-                            <div class="ui-error" role="alert">@_mealPlanError</div>
-                        }
-                        <h3>Інгредієнти</h3>
-                        @if (active.Ingredients.Count == 0)
-                        {
-                            <p class="ui-muted">@NoIngredients</p>
-                        }
-                        else
-                        {
-                            var written = active.Servings is > 0 ? active.Servings.Value : 0; // 0: unknown
-                            var chosen = _servings ?? written;
-                            var changed = chosen != written;
-                            if (written > 0)
-                            {
-                                var most = Math.Max(20, written);
-                                @* A new status region for each opening: opening a recipe announces nothing. *@
-                                <div class="ui-actions ui-portions" @key="@($"portions-{_opening}")">
-                                    <div class="ui-stepper" role="group" aria-label="Порції">
-                                        <button type="button" class="ui-icon-btn" @ref="_fewer" aria-label="Менше порцій" aria-disabled="@(chosen <= 1 ? "true" : null)"
-                                                @onclick="() => _servings = Math.Max(1, (_servings ?? written) - 1)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
-                                        </button>
-                                        <span role="status">@Plural(chosen, "порція", "порції", "порцій")</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="Більше порцій" aria-disabled="@(chosen >= most ? "true" : null)"
-                                                @onclick="() => _servings = Math.Min(most, (_servings ?? written) + 1)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
-                                        </button>
-                                    </div>
-                                    @if (changed)
-                                    {
-                                        <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="AsWrittenAsync">Як у рецепті (@written)</button>
-                                    }
-                                </div>
-                                if (changed)
-                                {
-                                    <p class="ui-muted ui-noprint">Ці порції лише для перегляду рецепта. Порції для списку покупок задаються в календарі.</p>
-                                }
-                                <p class="ui-print-only">Порції: @chosen</p>
-                            }
-                            <ul class="ui-rows">
-                                @foreach (var ingredient in active.Ingredients)
-                                {
-                                    var (mark, item) = ServingsScale.Scale(ingredient, written, chosen);
-                                    <li>
-                                        <span>@ingredient.Name</span>
-                                        <span>
-                                            @(mark + Amount(item))
-                                            @if (changed && ingredient.Quantity <= 0)
-                                            {
-                                                <small>без перерахунку</small>
-                                            }
-                                        </span>
-                                    </li>
-                                }
-                            </ul>
-                        }
-                        <h3 class="@StepsPrintClass(active)">Приготування</h3>
-                        @if (active.Steps.Count == 0)
-                        {
-                            <p class="ui-muted">@(IsWebUrl(active.SourceUrl) ? "Кроки приготування дивись в оригіналі." : "Кроків приготування немає.")</p>
-                        }
-                        else if (_userId == null)
-                        {
-                            <p class="ui-muted ui-noprint">Кроки приготування видно після входу.</p>
-                            <a class="ui-link ui-noprint" href="@LoginUrl(active.Id)" target="_top">Увійти</a>
-                        }
-                        else
-                        {
-                            @if (active.Ingredients.Count > 0 && active.Servings is > 0 && _servings is { } picked && picked != active.Servings)
-                            {
-                                <p class="ui-muted">Кількість у кроках не перераховано: вона на @Plural(active.Servings.Value, "порцію", "порції", "порцій"), як у рецепті.</p>
-                            }
-                            <ol class="ui-steps">
-                                @foreach (var step in active.Steps)
-                                {
-                                    <li>@step</li>
-                                }
-                            </ol>
-                        }
-                        @if (IsWebUrl(active.SourceUrl))
-                        {
-                            <a class="ui-link ui-noprint" href="@active.SourceUrl" target="_blank" rel="noopener" aria-label="Рецепт на @SourceName(active.SourceUrl), відкриється в новій вкладці">Рецепт на @SourceName(active.SourceUrl)</a>
-                            <p class="ui-print-only">Джерело: @active.SourceUrl</p>
-                        }
-                        @if (active.IsOwn)
-                        {
-                            @* Next to the button: the top of a long recipe is out of view. *@
-                            @if (_deleteError.Length > 0)
-                            {
-                                <div class="ui-error ui-noprint" role="alert">@_deleteError</div>
-                            }
-                            <div class="ui-actions">
-                                <a class="ui-btn ui-btn-outline ui-btn-small" href="/recipes/@active.Id/edit">Редагувати</a>
-                                <button type="button" class="ui-btn ui-btn-outline ui-btn-small" @onclick="() => DeleteRecipeAsync(active)">Видалити рецепт</button>
-                            </div>
-                        }
-                    </div>
+                    <RecipePanel Recipe="active" Opening="_opening" UserId="@_userId" Added="@_added" Selected="IsSelected(active)"
+                                 Saved="IsSaved(active)" SavedPressed="@SavedPressed(active)" SaveLabel="@SaveLabel(active)" SavedUnknown="SavedUnknown"
+                                 MealPlanError="@_mealPlanError" DeleteError="@_deleteError"
+                                 LoginLink="@LoginUrl(active.Id)" ShareLink="@RecipeLink(active.Id)"
+                                 OnTogglePlan="() => ToggleRecipeAsync(active.Id)" OnToggleSaved="() => ToggleSavedAsync(active.Id)"
+                                 OnDelete="() => DeleteRecipeAsync(active)" />
                 }
             </div>
         </div>
@@ -479,126 +293,11 @@
         <div class="ui-panel-box">
             @CloseForm
             <div class="ui-panel-scroll" tabindex="-1">
-                <div class="ui-panel-body">
-                    <h2 id="ui-list-title" class="ui-panel-title ui-clear-close" tabindex="-1" @ref="_listTitle">Список покупок</h2>
-                    @if (_mealPlanError.Length > 0)
-                    {
-                        <div class="ui-error" role="alert">@_mealPlanError</div>
-                    }
-                    @* A plan that did not load is unknown: neither empty nor complete. *@
-                    @if (!_planFailed && _selectedIds.Count == 0 && _listDays.Count == 0)
-                    {
-                        <p class="ui-muted">Додай страву, і ми складемо список.</p>
-                    }
-                    else if (!_planFailed)
-                    {
-                        @if (_selectedIds.Count > 0)
-                        {
-                            <ul class="ui-dishes" data-testid="plan-dishes">
-                                @foreach (var recipe in Chosen())
-                                {
-                                    <li @key="recipe.Id">
-                                        <span class="ui-thumb" aria-hidden="true">@Photo(recipe)</span>
-                                        <span>@recipe.Name</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="press => RemoveDishAsync(recipe.Id, press)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                                        </button>
-                                    </li>
-                                }
-                            </ul>
-                        }
-                        @* The days arrive before the recipes they name. *@
-                        @if (_listDays.Count > 0 && _recipes != null)
-                        {
-                            <ul class="ui-dishes" data-testid="list-days">
-                                @foreach (var day in _listDays.GroupBy(entry => entry.Date))
-                                {
-                                    <li @key="day.Key">
-                                        <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => _recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
-                                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="press => RemoveDayAsync(day.Key, press)">
-                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                                        </button>
-                                    </li>
-                                }
-                            </ul>
-                            <p class="ui-muted">Дні беруться з календаря: зміниш день, і список теж зміниться.</p>
-                        }
-                        <h3>Продукти</h3>
-                        @if (_shoppingList.Count == 0)
-                        {
-                            <p class="ui-muted">Для вибраних страв не вказано інгредієнтів.</p>
-                        }
-                        else
-                        {
-                            <ProductList @ref="_products" UserId="@_userId" Lines="_listLines" Note="@_wholeNote" Sources="Sources" Module="_module" />
-                        }
-                    }
-
-                    @if (MetroApiSettings.Enabled && !_planFailed)
-                    {
-                        <section class="ui-metro" lang="en">
-                            <h3>Send to Metro</h3>
-                            <p class="ui-muted">Metro public UA web currently exposes product search, not a public anonymous checkout cart.</p>
-                            @if (!string.IsNullOrWhiteSpace(_metroQueries))
-                            {
-                                <div class="ui-queries" data-testid="metro-queries">@_metroQueries</div>
-                            }
-                            <div class="ui-actions">
-                                <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroQueries" disabled="@string.IsNullOrWhiteSpace(_metroQueries)">Copy list</button>
-                                <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetro" disabled="@(_shoppingList.Count == 0)">Open Metro</button>
-                            </div>
-                        </section>
-                        <section class="ui-metro" lang="en" data-testid="metro-card">
-                            <h3>Metro cart link</h3>
-                            <p class="ui-muted">Build a real Metro anonymous cart from your shopping list.</p>
-                            @if (!MetroApiSettings.PublicAnonymousCartEnabled)
-                            {
-                                <p class="ui-muted">Metro currently disables public anonymous-cart checkout on `shop.metro.ua` for UA, so use the internal cart viewer and Metro search fallback.</p>
-                            }
-                            @if (!string.IsNullOrWhiteSpace(_metroCartError))
-                            {
-                                <div class="ui-error">@_metroCartError</div>
-                            }
-                            @if (!string.IsNullOrWhiteSpace(_metroCartStatus))
-                            {
-                                <p class="ui-muted">@_metroCartStatus</p>
-                            }
-                            @if (_metroCart != null)
-                            {
-                                <p class="ui-muted">Cart link:</p>
-                                @if (!string.IsNullOrWhiteSpace(GetMetroCartShareUrl()))
-                                {
-                                    <a class="ui-link" href="@GetMetroCartShareUrl()" target="_blank" rel="noopener">@GetMetroCartShareUrl()</a>
-                                }
-                                <div class="ui-actions">
-                                    <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetroCartShareLinkAsync">Open</button>
-                                    <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroCartShareLinkAsync">Copy</button>
-                                </div>
-                                @if (!string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
-                                {
-                                    <p class="ui-muted">Metro basket:</p>
-                                    <a class="ui-link" href="@MetroApiSettings.BasketUrl" target="_blank" rel="noopener">@MetroApiSettings.BasketUrl</a>
-                                    <div class="ui-actions">
-                                        <button type="button" class="ui-btn ui-btn-outline" @onclick="OpenMetroBasketAsync">Open</button>
-                                        <button type="button" class="ui-btn ui-btn-outline" @onclick="CopyMetroBasketAsync">Copy</button>
-                                    </div>
-                                }
-                                @if (!string.IsNullOrWhiteSpace(GetMetroRestoreBookmarklet()))
-                                {
-                                    <p class="ui-muted">Metro web restore:</p>
-                                    <p class="ui-muted">This bookmarklet restores the exact Metro anonymous cart state on `shop.metro.ua`. Metro’s public UA site currently hides the cart UI, so treat this as an experimental handoff.</p>
-                                    <div class="ui-actions">
-                                        <a class="ui-link" data-testid="metro-restore-bookmarklet-link" href="@GetMetroRestoreBookmarklet()" @onclick:preventDefault="true">Drag to bookmarks bar</a>
-                                        <button type="button" class="ui-btn ui-btn-outline" data-testid="metro-restore-bookmarklet-copy" data-bookmarklet="@GetMetroRestoreBookmarklet()" @onclick="CopyMetroRestoreBookmarkletAsync">Copy restore bookmarklet</button>
-                                    </div>
-                                }
-                            }
-                            <div class="ui-actions">
-                                <button type="button" class="ui-btn ui-btn-outline" data-testid="metro-cart-link-create" @onclick="CreateMetroCartLinkAsync" disabled="@(_metroCartBusy || _shoppingList.Count == 0)">Create Metro cart link</button>
-                            </div>
-                        </section>
-                    }
-                </div>
+                <ListPanel @ref="_listPanel" MealPlanError="@_mealPlanError" PlanFailed="_planFailed" SelectedIds="_selectedIds"
+                           Recipes="_recipes" ListDays="_listDays" ShoppingList="_shoppingList" ListLines="_listLines" WholeNote="@_wholeNote"
+                           UserId="@_userId" Module="_module" ShowMetro="@(MetroApiSettings.Enabled && !_planFailed)"
+                           OnRemoveDish="dish => RemoveDishAsync(dish.Id, dish.Press)" OnRemoveDay="day => RemoveDayAsync(day.Date, day.Press)"
+                           OnOpenRecipe="OpenRecipeAsync" />
             </div>
             @if (!_planFailed && _shoppingList.Count > 0)
             {
@@ -613,24 +312,7 @@
 
 @code {
     private const int PageSize = 24;
-    private static readonly int[] TimeLimits = { 30, 60, 120 }; // minutes
-    private const string NoIngredients = "У рецепті не вказано інгредієнтів.";
-    private const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
-
-    private sealed record Category(string? Key, string Name, Func<Recipe, bool> Matches); // Key: in the address
-
-    private static readonly Category AllCategory = new(null, "Усі", _ => true);
-
-    private static readonly Category[] CategoryTable =
-    {
-        AllCategory,
-        new("soups", "Супи", r => Has(r.Name, "борщ", "капусняк", "куліш", "суп", "бограч")),
-        new("dough", "Тісто", r => Has(r.Name, "вареник", "пампуш", "налисник", "млинц", "пиріг", "пиріж", "корж", "галушк", "тісто", "хліб", "паляниц")),
-        new("potato", "Картопля", r => Has(r.Name, "картопл") || r.Ingredients.Any(i => Has(i.Name, "картопл"))),
-        new("vegetables", "Овочі", r => Has(r.Name, "салат", "меживо", "капустян", "голубц", "ікра", "буряк")),
-    };
-
-    private static readonly CultureInfo Ukrainian = CultureInfo.GetCultureInfo("uk-UA");
+    internal const string SavedLoadError = "Не вдалося завантажити збережені рецепти. Онови сторінку.";
 
     private List<Recipe>? _recipes;
     private List<Category> _categories = new();
@@ -651,8 +333,6 @@
     private int _shown = PageSize;
     private bool _heroWasShown = true;
     private int _opening; // counts the recipes opened in the panel
-    private int? _servings; // chosen in the panel; null: as the recipe is written
-    private ElementReference _fewer;
     private readonly HashSet<string> _selectedIds = new();
     private List<CalendarEntry> _listDays = new(); // the dishes of the listed days
     private List<Recipe> _toBuy = new(); // with repetitions
@@ -666,17 +346,10 @@
     private bool _openList; // the "list" parameter of the address
     private List<Ingredient> _shoppingList = new();
     private List<(Ingredient Item, List<Recipe> Recipes)> _listLines = new();
-    private GroceryExport? _metroExport;
-    private string _metroQueries = string.Empty;
-    private bool _metroCartBusy;
-    private readonly List<string> _metroCartSkipped = new();
-    private string _metroCartError = string.Empty;
-    private string _metroCartStatus = string.Empty;
     private const string PlanLoadFailed = "Не вдалося завантажити план.";
     private string _mealPlanError = string.Empty;
     private bool _planFailed; // the shown plan lacks what is stored
     private bool _isInteractive;
-    private MetroCart? _metroCart;
     private string? _userId; // null for a guest
     private bool _loadFailed;
     private bool _ownFailed; // the own recipes did not load: only the catalogue is shown
@@ -684,7 +357,6 @@
     private bool _left; // the page was left
     private ElementReference _recipeDialog;
     private ElementReference _listDialog;
-    private ElementReference _listTitle;
     private ElementReference _finder;
     private ElementReference _heading;
     private bool _justAdded; // the "added" parameter of the address
@@ -694,7 +366,7 @@
     private string _deleteError = string.Empty;
     private ElementReference _grid;
     private int? _focusCard; // the first card added by "Показати ще"
-    private ProductList? _products;
+    private ListPanel? _listPanel;
 
     private bool ShowHero => _dish != null && _query.Trim().Length == 0 && _category == AllCategory && TimeLimit == null && _author == null;
     // Without a single stated time there is no control, so a limit from the address does not apply.
@@ -745,9 +417,6 @@
             .FirstOrDefault(category => category.Key == _categoryParameter) ?? AllCategory;
         _author = parameters.TryGetValue("author", out var author) && author.ToString().Trim() is { Length: > 0 } name ? name : null;
     }
-
-    private static int? ParseTime(string? value) =>
-        TimeLimits.Where(limit => limit.ToString() == value).Cast<int?>().FirstOrDefault();
 
     // Real navigations only (the "Рецепти" link, back and forward): typing does not raise this.
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
@@ -1056,7 +725,7 @@
         // Before the next await: another recipe may be opened meanwhile.
         _activeRecipe = null;
         _recipeId = null;
-        await _module.InvokeVoidAsync("keepFocusIn", _listDialog, _listTitle);
+        await _module.InvokeVoidAsync("keepFocusIn", _listDialog, _listPanel!.Title);
         if (!cleared)
         {
             await WriteAddressAsync();
@@ -1103,37 +772,11 @@
         }
     }
 
-    // The same dish all day: with a photo when there is one; short names fit the big heading.
-    private static Recipe? DishOfTheDay(List<Recipe> recipes)
-    {
-        var withPhoto = recipes.Where(r => !string.IsNullOrWhiteSpace(r.ImageUrl)).ToList();
-        var shortNames = withPhoto.Where(r => r.Name.Length <= 24).ToList();
-        var candidates = shortNames.Count > 0 ? shortNames : withPhoto;
-        if (candidates.Count == 0)
-        {
-            candidates = recipes;
-        }
-
-        return candidates.Count == 0 ? null : candidates[DateOnly.FromDateTime(DateTime.Now).DayNumber % candidates.Count];
-    }
-
-    private static bool Has(string text, params string[] words) =>
-        words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
-
     private List<Recipe> Filtered()
     {
         var found = _recipes!.Where(r => _category.Matches(r) && Matches(r, _query, TimeLimit, _author)).ToList();
         // Own recipes first, the newest at the top; they come from the store oldest first.
         return [.. found.Where(r => r.IsOwn).Reverse(), .. found.Where(r => !r.IsOwn)];
-    }
-
-    // The search, the time limit and the author together. A recipe without a stated time passes no limit.
-    public static bool Matches(Recipe recipe, string query, int? limit, string? author = null)
-    {
-        query = SearchText.Plain(query.Trim());
-        return (query.Length == 0 || Has(SearchText.Plain(recipe.Name), query) || recipe.Ingredients.Any(i => Has(SearchText.Plain(i.Name), query)))
-            && (author == null || string.Equals(SearchText.Plain(recipe.Author?.Trim() ?? string.Empty), SearchText.Plain(author), StringComparison.OrdinalIgnoreCase))
-            && (limit == null || (recipe.TotalMinutes is > 0 && recipe.TotalMinutes <= limit));
     }
 
     private string NoMatchText()
@@ -1181,11 +824,6 @@
         await WriteAddressAsync();
     }
 
-    // All of the author's recipes: the search and the filters are not carried over.
-    private static string AuthorUrl(string author) => QueryHelpers.AddQueryString("/", "author", author.Trim());
-
-    private IEnumerable<Recipe> Chosen() => _recipes?.Where(r => _selectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
-
     private bool IsSelected(Recipe recipe) => _selectedIds.Contains(recipe.Id);
 
     private void ResetShown() => _shown = PageSize;
@@ -1225,7 +863,6 @@
     {
         _opening++;
         _activeRecipe = recipe;
-        _servings = null;
         _recipeId = recipe.Id;
         _added = _deleted = _deleteError = string.Empty;
         // The content must be on the page before the dialog opens and takes the focus.
@@ -1304,25 +941,8 @@
         }
     }
 
-    private async Task AsWrittenAsync()
-    {
-        _servings = null;
-        // The pressed button goes away.
-        await _fewer.FocusAsync();
-    }
-
-    private static string Duration(int minutes) => (minutes / 60, minutes % 60) switch
-    {
-        (0, var rest) => $"{rest} хв",
-        (var hours, 0) => $"{hours} год",
-        var (hours, rest) => $"{hours} год {rest} хв"
-    };
-
     // This recipe alone: nothing of the search or the list that the address may hold.
     private string RecipeLink(string id) => NavigationManager.ToAbsoluteUri($"/?recipe={Uri.EscapeDataString(id)}").AbsoluteUri;
-
-    // On paper a guest gets no heading for steps that are not there.
-    private string? StepsPrintClass(Recipe recipe) => _userId == null && recipe.Steps.Count > 0 ? "ui-noprint" : null;
 
     // The login page with the way back: built from the state, as NavigationManager.Uri misses replaceState.
     private string LoginUrl(string? recipeId = null, bool add = false, bool save = false, bool list = false)
@@ -1354,9 +974,9 @@
 
         await _module!.InvokeVoidAsync("open", _listDialog);
         await RefreshListAsync();
-        if (_products != null)
+        if (_listPanel != null)
         {
-            await _products.ReadTicksAsync();
+            await _listPanel.ReadTicksAsync();
         }
     }
 
@@ -1406,9 +1026,9 @@
     {
         await UserData.ForgetStaleTicksAsync(_userId!, Library, Logger);
         // The products shown hold the ticks they read earlier.
-        if (_products != null)
+        if (_listPanel != null)
         {
-            await _products.ReadTicksAsync();
+            await _listPanel.ReadTicksAsync();
         }
     }
 
@@ -1422,7 +1042,7 @@
         }
 
         var removal = ToggleRecipeAsync(id);
-        await _listTitle.FocusAsync();
+        await _listPanel!.Title.FocusAsync();
         await removal;
     }
 
@@ -1498,7 +1118,7 @@
             _listDays.RemoveAll(entry => entry.Date == date);
             GenerateShoppingList();
             // The pressed button is gone.
-            await _listTitle.FocusAsync();
+            await _listPanel!.Title.FocusAsync();
             await ForgetTicksOfRemovedAsync();
         }
         catch (Exception ex)
@@ -1508,12 +1128,6 @@
         }
 
         _removingDays.Remove(date);
-    }
-
-    private static string DayName(DateOnly date, bool capital = false)
-    {
-        var name = date.ToString("dddd, d MMMM", Ukrainian);
-        return capital ? char.ToUpper(name[0], Ukrainian) + name[1..] : name;
     }
 
     private void GenerateShoppingList()
@@ -1528,293 +1142,11 @@
         _wholeNote = toBuy.WholeRecipesNote(_recipes);
         _listLines = ShoppingListGenerator.GenerateWithSources(toBuy.Dishes(_recipes));
         _shoppingList = _listLines.Select(line => line.Item).ToList();
-        _metroCart = null;
-        _metroCartError = string.Empty;
-        _metroCartStatus = string.Empty;
-        _metroCartSkipped.Clear();
-        UpdateMetroExport();
     }
-
-    private RenderFragment Sources(List<Recipe> dishes) => @<text>
-        @if (dishes.Count > 3)
-        {
-            <details class="ui-sources">
-                <summary>Для @Plural(dishes.Count, "страви", "страв", "страв")</summary>
-                @DishLinks(dishes)
-            </details>
-        }
-        else
-        {
-            <div class="ui-sources">@DishLinks(dishes)</div>
-        }
-    </text>;
-
-    private RenderFragment DishLinks(List<Recipe> dishes) => @<text>
-        @foreach (var dish in dishes)
-        {
-            <button type="button" class="ui-source" @key="dish.Id" @onclick="() => OpenRecipeAsync(dish)">@dish.Name</button>
-        }
-    </text>;
-
-    // 0 means the amount is unknown: show only the unit.
-    public static string Amount(Ingredient ingredient)
-    {
-        if (ingredient.Quantity <= 0)
-        {
-            return ingredient.Unit;
-        }
-
-        var (mark, shown) = ServingsScale.Show((decimal)ingredient.Quantity);
-        return $"{mark}{shown.ToString("#,0.##", Ukrainian)} {ingredient.Unit}".Trim();
-    }
-
-    private static string Plural(int count, string one, string few, string many)
-    {
-        var word = (count % 10, count % 100) switch
-        {
-            (1, not 11) => one,
-            (>= 2 and <= 4, < 12 or > 14) => few,
-            _ => many
-        };
-        return $"{count} {word}";
-    }
-
-    private static bool IsWebUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
-
-    // IdnHost: a look-alike international host shows as punycode, not as Cookpad.
-    public static string SourceName(string url)
-    {
-        string host;
-        try
-        {
-            host = new Uri(url).IdnHost;
-        }
-        catch (UriFormatException)
-        {
-            // Some hosts parse as a web address but have no punycode form.
-            return "сайті-джерелі";
-        }
-        if (host == "cookpad.com" || host.EndsWith(".cookpad.com", StringComparison.Ordinal))
-        {
-            return "Cookpad";
-        }
-        return host.StartsWith("www.", StringComparison.Ordinal) ? host[4..] : host;
-    }
-
-    // Decorative: the dish name is always next to it.
-    private RenderFragment Photo(Recipe recipe) => !string.IsNullOrWhiteSpace(recipe.ImageUrl)
-        ? @<img src="@recipe.ImageUrl" alt="" loading="lazy" />
-        : @<span class="ui-letter" aria-hidden="true">@(recipe.Name.Length > 0 ? recipe.Name[..1] : "")</span>;
 
     private RenderFragment CloseForm => @<form method="dialog" class="ui-close">
         <button class="ui-icon-btn" aria-label="Закрити">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
     </form>;
-
-    private async Task OpenMetro()
-    {
-        var url = GetMetroSearchUrl();
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return;
-        }
-
-        await ExternalLinkService.OpenAsync(url);
-    }
-
-    private async Task CopyMetroQueries()
-    {
-        if (string.IsNullOrWhiteSpace(_metroQueries))
-        {
-            return;
-        }
-
-        await ClipboardService.SetTextAsync(_metroQueries);
-    }
-
-    private void UpdateMetroExport()
-    {
-        var provider = GetMetroProvider();
-        if (provider == null || _shoppingList.Count == 0)
-        {
-            _metroExport = null;
-            _metroQueries = string.Empty;
-            return;
-        }
-
-        _metroExport = provider.BuildExport(_shoppingList);
-        _metroQueries = _metroExport == null ? string.Empty : string.Join("\n", _metroExport.SearchQueries);
-    }
-
-    private IGroceryProvider? GetMetroProvider()
-    {
-        return GroceryProviderRegistry.GetProvider("metro");
-    }
-
-    private async Task CreateMetroCartLinkAsync()
-    {
-        _metroCartError = string.Empty;
-        _metroCartStatus = string.Empty;
-        _metroCartSkipped.Clear();
-
-        if (_shoppingList.Count == 0)
-        {
-            _metroCartError = "Generate a shopping list first.";
-            return;
-        }
-
-        var searchTerms = _shoppingList
-            .Select(item => item.Name.Trim())
-            .Where(term => term.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (searchTerms.Count == 0)
-        {
-            _metroCartError = "Shopping list has no items to search.";
-            return;
-        }
-
-        _metroCartBusy = true;
-        _metroCartStatus = "Creating Metro cart and adding items...";
-
-        try
-        {
-            var result = await MetroCartService.BuildCartAsync(searchTerms);
-            _metroCart = result.Cart;
-            _metroCartSkipped.AddRange(result.SkippedTerms);
-            _metroCartStatus = BuildMetroCartLinkStatus(result);
-        }
-        catch (Exception ex)
-        {
-            _metroCartError = $"Unable to build Metro cart. {ex.Message}";
-            Console.WriteLine($"Metro cart link build failed: {ex.Message}");
-        }
-        finally
-        {
-            _metroCartBusy = false;
-        }
-    }
-
-    private string BuildMetroCartLinkStatus(MetroCartBuildResult result)
-    {
-        var addedLabel = result.AddedCount == 1 ? "1 item" : $"{result.AddedCount} items";
-        var status = $"Added {addedLabel} to Metro cart.";
-
-        if (result.SkippedTerms.Count > 0)
-        {
-            var preview = string.Join(", ", result.SkippedTerms.Take(3));
-            if (result.SkippedTerms.Count > 3)
-            {
-                preview = $"{preview}...";
-            }
-
-            status = $"{status} Skipped {result.SkippedTerms.Count}: {preview}.";
-        }
-
-        if (!MetroApiSettings.PublicAnonymousCartEnabled)
-        {
-            status = $"{status} Metro public UA checkout currently hides anonymous carts.";
-        }
-
-        return status;
-    }
-
-    private string? GetMetroCartShareUrl()
-    {
-        if (_metroCart == null ||
-            string.IsNullOrWhiteSpace(_metroCart.Id) ||
-            string.IsNullOrWhiteSpace(_metroCart.StoreId) ||
-            string.IsNullOrWhiteSpace(_metroCart.AnonUserId))
-        {
-            return null;
-        }
-
-        var baseUri = NavigationManager.BaseUri.TrimEnd('/');
-        return $"{baseUri}/metro/cart/{Uri.EscapeDataString(_metroCart.Id)}?storeId={Uri.EscapeDataString(_metroCart.StoreId)}&anonUserId={Uri.EscapeDataString(_metroCart.AnonUserId)}";
-    }
-
-    private string? GetMetroRestoreBookmarklet()
-    {
-        if (_metroCart == null ||
-            string.IsNullOrWhiteSpace(_metroCart.Id) ||
-            string.IsNullOrWhiteSpace(_metroCart.StoreId) ||
-            string.IsNullOrWhiteSpace(_metroCart.AnonUserId))
-        {
-            return null;
-        }
-
-        return MetroWebCartRestore.BuildBookmarklet(
-            _metroCart.Id,
-            _metroCart.StoreId,
-            _metroCart.AnonUserId,
-            MetroApiSettings.BasketUrl);
-    }
-
-    private string GetMetroSearchUrl()
-    {
-        var firstQuery = _metroExport?.SearchQueries.FirstOrDefault(query => !string.IsNullOrWhiteSpace(query));
-        if (string.IsNullOrWhiteSpace(firstQuery))
-        {
-            return MetroApiSettings.ShopUrl;
-        }
-
-        return $"{MetroApiSettings.ShopUrl.TrimEnd('/')}/search?q={Uri.EscapeDataString(firstQuery)}";
-    }
-
-    private async Task OpenMetroCartShareLinkAsync()
-    {
-        var url = GetMetroCartShareUrl();
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return;
-        }
-
-        await ExternalLinkService.OpenAsync(url);
-    }
-
-    private async Task CopyMetroCartShareLinkAsync()
-    {
-        var url = GetMetroCartShareUrl();
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return;
-        }
-
-        await ClipboardService.SetTextAsync(url);
-    }
-
-    private async Task CopyMetroRestoreBookmarkletAsync()
-    {
-        var bookmarklet = GetMetroRestoreBookmarklet();
-        if (string.IsNullOrWhiteSpace(bookmarklet))
-        {
-            return;
-        }
-
-        await ClipboardService.SetTextAsync(bookmarklet);
-        _metroCartStatus = "Metro restore bookmarklet copied.";
-    }
-
-    private async Task OpenMetroBasketAsync()
-    {
-        if (string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
-        {
-            return;
-        }
-
-        await ExternalLinkService.OpenAsync(MetroApiSettings.BasketUrl);
-    }
-
-    private async Task CopyMetroBasketAsync()
-    {
-        if (string.IsNullOrWhiteSpace(MetroApiSettings.BasketUrl))
-        {
-            return;
-        }
-
-        await ClipboardService.SetTextAsync(MetroApiSettings.BasketUrl);
-    }
 }
