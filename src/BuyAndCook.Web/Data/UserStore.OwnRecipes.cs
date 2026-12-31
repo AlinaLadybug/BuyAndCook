@@ -146,13 +146,14 @@ public sealed partial class UserStore
         await using var db = await contexts.CreateDbContextAsync();
         var rows = await db.OwnRecipes.AsNoTracking().Where(own => own.UserId == userId)
             .OrderBy(own => own.CreatedAt).ThenBy(own => own.Id).ToListAsync();
-        return rows.Select(ToRecipe).ToList();
+        return rows.Select(row => Fill(new Recipe(), row)).ToList();
     }
 
     public async Task<VersionedRecipe?> GetOwnRecipeAsync(string userId, string id)
     {
         await using var db = await contexts.CreateDbContextAsync();
-        return await db.OwnRecipes.FindAsync(userId, id) is { } row ? ToRecipe(row) : null;
+        // Only here the version: it is a hash of the whole recipe, and a list has no use for it.
+        return await db.OwnRecipes.FindAsync(userId, id) is { } row ? Fill(new VersionedRecipe { Version = VersionOf(row) }, row) : null;
     }
 
     /// <summary>
@@ -270,17 +271,17 @@ public sealed partial class UserStore
     private static string Clean(string? text) => new string((text ?? "")
         .Select(c => c is '\t' or '\n' or '\r' ? ' ' : c).Where(c => !char.IsControl(c)).ToArray()).Trim();
 
-    private static VersionedRecipe ToRecipe(OwnRecipe row) => new()
+    private static T Fill<T>(T recipe, OwnRecipe row) where T : Recipe
     {
-        Id = row.Id,
-        Name = row.Name,
-        SourceUrl = row.SourceUrl ?? "",
-        Author = row.Author,
-        Servings = row.Servings,
-        TotalMinutes = row.TotalMinutes,
-        Ingredients = JsonSerializer.Deserialize<List<Ingredient>>(row.IngredientsJson, Stored)!,
-        Steps = JsonSerializer.Deserialize<List<string>>(row.StepsJson, Stored)!,
-        IsOwn = true,
-        Version = VersionOf(row)
-    };
+        recipe.Id = row.Id;
+        recipe.Name = row.Name;
+        recipe.SourceUrl = row.SourceUrl ?? "";
+        recipe.Author = row.Author;
+        recipe.Servings = row.Servings;
+        recipe.TotalMinutes = row.TotalMinutes;
+        recipe.Ingredients = JsonSerializer.Deserialize<List<Ingredient>>(row.IngredientsJson, Stored)!;
+        recipe.Steps = JsonSerializer.Deserialize<List<string>>(row.StepsJson, Stored)!;
+        recipe.IsOwn = true;
+        return recipe;
+    }
 }
