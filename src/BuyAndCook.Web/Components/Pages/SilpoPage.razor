@@ -73,10 +73,10 @@
                     <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено»: перевір, чого не треба купувати.</div>
                 }
 
-                @if (_loaded && _incomplete)
+                @if (_loaded && _incomplete != "")
                 {
                     <section class="ui-silpo-block">
-                        <div class="ui-error" role="alert">Не вдалося завантажити твої рецепти, тому список покупок неповний.</div>
+                        <div class="ui-error" role="alert">@_incomplete</div>
                         @* target="_top" makes the browser load the page again instead of the interactive router. *@
                         <a class="ui-btn ui-btn-lime" href="/silpo" target="_top">Спробувати ще</a>
                     </section>
@@ -151,7 +151,7 @@
                                         <p class="ui-muted">@DeliveryName(_cart.DeliveryType): @_cart.AddressText</p>
                                     </div>
                                     @CartLink()
-                                    <SlotPicker Slots="_currentSlots" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" />
+                                    <SlotPicker Slots="_currentTimes.Slots" Failed="_currentTimes.Failed" Busy="IsBusy" OnPick="slot => ChangeSlotAsync(slot, turn)" OnRetry="RetryCurrentTimesAsync" />
                                     @Message(Spot.CurrentSlot)
                                 }
                                 else
@@ -239,7 +239,7 @@
                                         }
                                         @if (_option != null && (_option.Type != "SelfPickup" || _pickup != null))
                                         {
-                                            <SlotPicker Slots="_slots" Busy="IsBusy" OnPick="slot => SaveDeliveryAsync(slot, turn)" />
+                                            <SlotPicker Slots="_times.Slots" Failed="_times.Failed" Busy="IsBusy" OnPick="slot => SaveDeliveryAsync(slot, turn)" OnRetry="RetryTimesAsync" />
                                             @Message(Spot.NewSlot)
                                         }
                                     </div>
@@ -435,6 +435,9 @@
     // The pressed control that the progress and the error belong to; a row, address or branch stands for its own.
     private enum Spot { Page, Delivery, Search, Options, CurrentSlot, NewSlot, Add }
 
+    // No slots and not failed: not answered yet.
+    private sealed record Times(IReadOnlyList<SilpoSlot>? Slots = null, bool Failed = false);
+
     private sealed class Row
     {
         public required IngredientNeed Need { get; set; }
@@ -467,7 +470,7 @@
     private string _accountId = "";
     private string? _userId; // the account, once Silpo is connected
     private bool _loaded;
-    private bool _incomplete; // an own recipe of the list could not be loaded: nothing goes to the cart
+    private string _incomplete = ""; // recipes of the list could not be loaded: nothing goes to the cart
     private string _busy = "Завантажую…";
     private string _error = "";
     private object _at = Spot.Page;
@@ -496,8 +499,8 @@
     private SilpoDeliveryOption? _option;
     private IReadOnlyList<SilpoBranchInfo> _branches = Array.Empty<SilpoBranchInfo>();
     private SilpoBranchInfo? _pickup;
-    private IReadOnlyList<SilpoSlot> _slots = Array.Empty<SilpoSlot>(); // for the new address
-    private IReadOnlyList<SilpoSlot> _currentSlots = Array.Empty<SilpoSlot>(); // for the store of the current cart
+    private Times _times = new(); // for the new address
+    private Times _currentTimes = new(); // for the store of the current cart
 
     // Suggestions under the address field. Stores are kept in memory only, while the editor is open.
     private IReadOnlyList<SilpoBranchInfo> _stores = Array.Empty<SilpoBranchInfo>();
@@ -738,14 +741,20 @@
         // Own recipes are read only when the list names one: without one it works when they cannot be read.
         var own = toBuy.RecipeIds.Any(OwnRecipe.IsOwnId);
         IReadOnlyList<Recipe> library;
+        var failed = "Не вдалося завантажити рецепти, тому список покупок не зібрати.";
         try
         {
-            library = await Library.GetAsync(own ? _accountId : null);
+            library = await Library.GetAsync(null);
+            if (own)
+            {
+                failed = "Не вдалося завантажити твої рецепти, тому список покупок неповний.";
+                library = await Library.GetAsync(_accountId);
+            }
         }
-        catch (Exception ex) when (own)
+        catch (Exception ex)
         {
-            Logger.LogWarning("Own recipes loading failed: {Type}", ex.GetType().Name);
-            (_incomplete, _loaded, _busy) = (true, true, "");
+            Logger.LogWarning("Recipes loading failed: {Type}", ex.GetType().Name);
+            (_incomplete, _loaded, _busy) = (failed, true, "");
             return;
         }
 
@@ -853,13 +862,42 @@
         _address = null;
         _option = null;
         _pickup = null;
-        _slots = Array.Empty<SilpoSlot>();
-        _currentSlots = Array.Empty<SilpoSlot>();
-        _addresses = await Shop.GetSavedAddressesAsync(_userId!);
+        _times = new();
+        _currentTimes = new();
+        // Before the addresses: a failure there must not leave the times unasked, with nothing to press.
         if (_cart != null && _cart.BranchId != "")
         {
-            _currentSlots = await Shop.GetSlotsAsync(_userId!, _cart.BranchId, _cart.DeliveryType);
+            _currentTimes = await LoadTimesAsync(_cart.BranchId, _cart.DeliveryType);
         }
+
+        _addresses = await Shop.GetSavedAddressesAsync(_userId!);
+    }
+
+    // A failed load is not an empty answer: the picker says so and offers to ask again.
+    private async Task<Times> LoadTimesAsync(string branchId, string deliveryType)
+    {
+        try
+        {
+            return new(await Shop.GetSlotsAsync(_userId!, branchId, deliveryType));
+        }
+        catch (Exception ex) when (ex is not SilpoSignInRequiredException)
+        {
+            Logger.LogWarning("Silpo times loading failed: {Type}", ex.GetType().Name);
+            return new(Failed: true);
+        }
+    }
+
+    private async Task RetryTimesAsync()
+    {
+        await RunAsync("Завантажую доступний час…", Spot.NewSlot, async () => _times = await LoadTimesAsync(_pickup?.Id ?? _option!.BranchId!, _option!.Type));
+        // The pressed button is gone once the times are there.
+        _focusHeading = !_times.Failed;
+    }
+
+    private async Task RetryCurrentTimesAsync()
+    {
+        await RunAsync("Завантажую доступний час…", Spot.CurrentSlot, async () => _currentTimes = await LoadTimesAsync(_cart!.BranchId, _cart.DeliveryType));
+        _focusHeading = !_currentTimes.Failed;
     }
 
     private Task SearchAddressAsync() => string.IsNullOrWhiteSpace(_addressText) ? Task.CompletedTask : RunAsync("Шукаю адресу…", Spot.Search, async () =>
@@ -1012,8 +1050,8 @@
         _options = new[] { _option };
         _pickup = store;
         _branches = new[] { store };
-        _slots = Array.Empty<SilpoSlot>();
-        return RunAsync("Завантажую доступний час…", Spot.Search, async () => _slots = await Shop.GetSlotsAsync(_userId!, store.Id, "SelfPickup"));
+        _times = new();
+        return RunAsync("Завантажую доступний час…", Spot.Search, async () => _times = await LoadTimesAsync(store.Id, "SelfPickup"));
     }
 
     private Task PickSuggestionAsync(SilpoAddress place)
@@ -1030,7 +1068,7 @@
             CloseSuggestions();
             _houseHint = string.IsNullOrEmpty(place.Street) ? "Допиши вулицю й номер будинку" : "Допиши номер будинку";
             // The time chosen for another place must not stay ready to confirm.
-            (_address, _option, _pickup, _slots) = (null, null, null, Array.Empty<SilpoSlot>());
+            (_address, _option, _pickup, _times) = (null, null, null, new());
             return Task.CompletedTask;
         }
 
@@ -1044,7 +1082,7 @@
         _option = null;
         _pickup = null;
         _options = Array.Empty<SilpoDeliveryOption>();
-        _slots = Array.Empty<SilpoSlot>();
+        _times = new();
         _options = await Shop.GetDeliveryOptionsAsync(_userId!, address);
         if (_options.Count == 0)
         {
@@ -1056,22 +1094,22 @@
     {
         _option = option;
         _pickup = null;
-        _slots = Array.Empty<SilpoSlot>();
+        _times = new();
         if (option.Type == "SelfPickup")
         {
             _branches = await Shop.GetPickupBranchesAsync(_userId!, _address!);
         }
         else
         {
-            _slots = await Shop.GetSlotsAsync(_userId!, option.BranchId!, option.Type);
+            _times = await LoadTimesAsync(option.BranchId!, option.Type);
         }
     });
 
     private Task PickBranchAsync(SilpoBranchInfo branch) => RunAsync("Завантажую доступний час…", branch, async () =>
     {
         _pickup = branch;
-        _slots = Array.Empty<SilpoSlot>();
-        _slots = await Shop.GetSlotsAsync(_userId!, branch.Id, _option!.Type);
+        _times = new();
+        _times = await LoadTimesAsync(branch.Id, _option!.Type);
     });
 
     private Task SaveDeliveryAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю доставку й підбираю товари…", Spot.NewSlot, async () =>

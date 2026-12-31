@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 
@@ -60,6 +61,9 @@ public sealed class SilpoShop(ISilpoMcp mcp)
 
     // Words for a kind of place: a guest may type them, a store may spell them another way or not at all.
     private static readonly string[] PlaceTypes = { "с", "м", "смт", "село", "місто", "вул", "вулиця", "просп", "проспект", "пров", "провулок", "пл", "площа", "бульвар", "бул" };
+
+    // Per user, as in SilpoOAuth: two tabs must not both find no cart and create one each.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _createLocks = new();
 
     public async Task<SilpoCart?> GetCartAsync(string userId)
     {
@@ -194,14 +198,23 @@ public sealed class SilpoShop(ISilpoMcp mcp)
 
         if (cart == null)
         {
-            // There may be one by now: an earlier create whose answer was lost, or one made in the Silpo app.
-            if (await GetCartAsync(userId) is { } existing)
+            var gate = _createLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync();
+            try
             {
-                throw new SilpoCartChangedException(existing);
-            }
+                // There may be one by now: another tab, an earlier create whose answer was lost, or one made in the Silpo app.
+                if (await GetCartAsync(userId) is { } existing)
+                {
+                    throw new SilpoCartChangedException(existing);
+                }
 
-            var arguments = WithoutNulls(new { addressType, latitude, longitude, city, street, house, district, deliveryType, timeslot, branchId });
-            await mcp.CallAsync(userId, "silpo_create_shopping_cart", arguments);
+                var arguments = WithoutNulls(new { addressType, latitude, longitude, city, street, house, district, deliveryType, timeslot, branchId });
+                await mcp.CallAsync(userId, "silpo_create_shopping_cart", arguments);
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
         else
         {

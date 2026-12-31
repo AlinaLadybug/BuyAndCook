@@ -389,3 +389,37 @@ test('an address chosen by hand is not wiped by the retry of a failed address lo
   await expect(retry(page)).toHaveCount(0);
   await expect(addressField(page)).toHaveValue('Київ, Тестова, 1');
 });
+
+test('times that did not load are not called "no free time" and can be asked for again', async ({ page }) => {
+  await openSilpo(page);
+  const failed = page.getByRole('alert').filter({ hasText: 'Не вдалося завантажити вільний час.' });
+  const retry = page.getByRole('button', { name: 'Спробувати ще' });
+  const confirm = page.getByRole('button', { name: 'Підтвердити час' });
+  const address = page.getByLabel('Адреса з номером будинку');
+
+  // For a new address.
+  await address.fill('Київ, Тестова, 1 збій часу');
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await page.getByRole('button', { name: 'Обрати', exact: true }).click();
+  await page.getByRole('button', { name: 'Доставка додому' }).click();
+  await expect(failed).toBeVisible();
+  await expect(page.getByText('Вільного часу немає.')).toHaveCount(0);
+  await activate(retry);
+  await expect(confirm).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Доставка', exact: true })).toBeFocused();
+  await confirm.click();
+  await page.getByTestId('silpo-row').first().waitFor();
+
+  // For the store of the cart that is there.
+  await page.getByRole('button', { name: 'Змінити' }).click();
+  await address.fill('Київ, Тестова, 1 збій часу');
+  await page.getByRole('button', { name: 'Знайти' }).click();
+  await page.getByRole('button', { name: 'Скасувати' }).click();
+  await page.getByRole('button', { name: 'Змінити' }).click();
+  await expect(failed).toBeVisible();
+  await expect(page.getByText('Вільного часу немає.')).toHaveCount(0);
+  await activate(retry);
+  await expect(confirm).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});

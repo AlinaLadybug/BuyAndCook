@@ -98,6 +98,11 @@ public sealed class StubSilpoMcp : ISilpoMcp
                     _failOnce[(userId, "silpo_get_my_delivery_addresses")] = true;
                 }
 
+                if (typed.Contains("збій часу"))
+                {
+                    _failOnce[(userId, "silpo_get_time_slots")] = true;
+                }
+
                 if (typed.Contains("збій пошуку"))
                 {
                     _failOnce[(userId, "silpo_find_products_batch")] = true;

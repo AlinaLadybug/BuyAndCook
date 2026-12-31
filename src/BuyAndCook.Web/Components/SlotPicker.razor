@@ -1,7 +1,16 @@
 @using System.Globalization
 @using BuyAndCook.Web.Silpo
 
-@if (Slots.Count == 0)
+@if (Failed)
+{
+    <div class="ui-error" role="alert">Не вдалося завантажити вільний час.</div>
+    <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@(Busy ? "true" : null)" @onclick="OnRetry">Спробувати ще</button>
+}
+else if (Slots == null)
+{
+    // Still loading: the page says so.
+}
+else if (Slots.Count == 0)
 {
     <p class="ui-muted">Вільного часу немає.</p>
 }
@@ -27,7 +36,9 @@ else
     private int _index;
     private IReadOnlyList<SilpoSlot>? _shown;
 
-    [Parameter, EditorRequired] public IReadOnlyList<SilpoSlot> Slots { get; set; } = Array.Empty<SilpoSlot>();
+    [Parameter, EditorRequired] public IReadOnlyList<SilpoSlot>? Slots { get; set; }
+    [Parameter] public bool Failed { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
     [Parameter] public bool Busy { get; set; }
     [Parameter] public EventCallback<SilpoSlot> OnPick { get; set; }
 
