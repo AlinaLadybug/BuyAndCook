@@ -439,10 +439,15 @@ details.ui-sources { display: block; }
 /* Stuck above the tab bar. Not on a short screen: with a keyboard open it would hide the field being edited. */
 @media (max-width: 699px) and (min-height: 500px) {
     .ui-silpo-total { position: sticky; z-index: 2; bottom: var(--tabbar); box-shadow: var(--shadow); }
+    .ui-silpo-total > .ui-error { max-height: 30vh; overflow-y: auto; }
+    /* It appears where the previous step's button was: a second tap of an impatient finger must not write to the cart.
+       A tap falls to the panel, the keyboard is not held. !important: app.css turns animations off for reduced motion. */
+    .ui-silpo-total > .ui-btn { animation: ui-hold 800ms !important; }
     html:has(.ui .ui-silpo-total) { scroll-padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
     html:has(.ui .ui-silpo-total :is(.ui-error, .ui-silpo-message)) { scroll-padding-bottom: calc(260px + env(safe-area-inset-bottom)); }
 }
 
+@keyframes ui-hold { from, to { pointer-events: none; } }
 @keyframes ui-from-right { from { transform: translateX(40px); opacity: 0; } }
 @keyframes ui-from-bottom { from { transform: translateY(40px); opacity: 0; } }
 

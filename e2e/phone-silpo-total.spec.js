@@ -16,7 +16,7 @@ const inView = (locator) => expect.poll(() => locator.evaluate((el) => {
   return box.top >= 0 && box.bottom <= document.querySelector('.ui-tabbar').getBoundingClientRect().top + 0.5 && el.contains(over);
 })).toBe(true);
 
-async function products(page, address = 'Київ, Тестова, 1') {
+async function products(page, address = 'Київ, Тестова, 1', beforeLast = async () => {}) {
   page.setDefaultTimeout(10000);
   await register(page);
   await page.getByTestId('recipe-card').filter({ hasText: 'Плов' }).getByRole('button', { name: 'Додати: Плов' }).click();
@@ -27,6 +27,7 @@ async function products(page, address = 'Київ, Тестова, 1') {
   await page.getByRole('button', { name: 'Знайти' }).click();
   await page.getByRole('button', { name: 'Обрати', exact: true }).click();
   await page.getByRole('button', { name: 'Доставка додому' }).click();
+  await beforeLast();
   await page.getByRole('button', { name: 'Підтвердити час' }).click();
   await page.getByTestId('silpo-row').first().waitFor();
 }
@@ -49,6 +50,36 @@ test('the total stays above the tab bar, follows a tick and adds from the top of
   await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
   await inView(page.getByTestId('silpo-message'));
   expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+  await expect(page.getByTestId('silpo-result')).toContainText('Готово');
+});
+
+test('a second tap where the previous button was does not add to the cart', async ({ page }) => {
+  // Reduced motion turns other animations off, not this one.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // The hold is stopped as it starts, so a slow machine cannot outlast it before the tap.
+  await products(page, undefined, () => page.evaluate(() => {
+    window.holds = 0;
+    document.addEventListener('animationstart', (event) => {
+      if (event.animationName !== 'ui-hold') return;
+      window.holds++;
+      event.target.getAnimations()[0].pause();
+    }, true);
+  }));
+  const button = await add(page).boundingBox();
+  const tap = () => page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+  await tap();
+  // A tick after the tap: the sum has changed, so the server has heard anything sent before it.
+  const before = await sum(page).innerText();
+  await row(page, 'Рис').getByRole('checkbox').uncheck();
+  await expect(sum(page)).not.toHaveText(before, { useInnerText: true });
+  await expect(page.locator('[data-testid="silpo-message"], [data-testid="silpo-result"]')).toHaveCount(0);
+
+  // Let go after its 800ms, and neither the sum nor the tick has started it again.
+  expect(await add(page).evaluate((el) => el.getAnimations().map((a) => a.effect.getTiming().duration))).toEqual([800]);
+  await add(page).evaluate((el) => el.getAnimations()[0].play());
+  await expect(add(page)).toHaveCSS('pointer-events', 'auto');
+  expect(await page.evaluate(() => window.holds)).toBe(1);
+  await tap();
   await expect(page.getByTestId('silpo-result')).toContainText('Готово');
 });
 
