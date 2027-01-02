@@ -55,10 +55,21 @@ async function open(page, url = '/calendar') {
   await ready(page);
 }
 
-test('opens on today, with the keyboard focus and the way up as before', async ({ page }) => {
-  await register(page);
+test('opens on today, with the keyboard focus and the way up as before', async ({ page, request }) => {
+  const account = await register(page);
+  // Dishes make today long enough to reach the very top: an empty weekend ends the page before that.
+  const login = await request.post('/api/auth/login', { data: account });
+  const headers = { Authorization: `Bearer ${(await login.json()).accessToken}` };
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' }).format(new Date());
+  for (const meal of ['breakfast', 'lunch', 'dinner']) {
+    expect((await request.put(`/api/calendar/${date}/${meal}/plov-pork`, { headers, data: { servings: 2 } })).status()).toBe(204);
+  }
+
   await open(page);
   await expectTodayOnTop(page);
+  if (!await isMonday(page)) {
+    expect(await today(page).evaluate((day) => day.getBoundingClientRect().top)).toBeLessThanOrEqual(16);
+  }
   await expect(today(page).locator('.ui-day-head')).not.toBeFocused();
   await page.mouse.wheel(0, -5000);
   await expect.poll(() => scrolled(page)).toBe(0);
