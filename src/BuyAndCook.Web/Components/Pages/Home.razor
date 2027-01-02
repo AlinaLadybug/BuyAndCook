@@ -1055,6 +1055,7 @@
             return;
         }
 
+        _listPanel?.Fold();
         await _module!.InvokeVoidAsync("open", _listDialog);
         await RefreshListAsync();
         if (_listPanel != null)

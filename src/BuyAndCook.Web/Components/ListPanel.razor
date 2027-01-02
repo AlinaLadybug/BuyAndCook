@@ -17,36 +17,21 @@
     }
     else if (!PlanFailed)
     {
-        @if (SelectedIds.Count > 0)
+        var dishCount = Chosen().Count();
+        var dayCount = Recipes == null ? 0 : ListDays.DistinctBy(entry => entry.Date).Count();
+        // Latched until the next opening: an open block must not turn into plain rows while dishes are removed.
+        _folded |= dishCount + dayCount > 3;
+        if (_folded)
         {
-            <ul class="ui-dishes" data-testid="plan-dishes">
-                @foreach (var recipe in Chosen())
-                {
-                    <li @key="recipe.Id">
-                        <span class="ui-thumb" aria-hidden="true"><RecipePhoto Recipe="recipe" /></span>
-                        <span>@recipe.Name</span>
-                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="press => OnRemoveDish.InvokeAsync((recipe.Id, press))">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                        </button>
-                    </li>
-                }
-            </ul>
+            @* The key gives every opening of the panel a new, closed element. *@
+            <details class="ui-chosen" @key="_openings">
+                <summary>@Counted(dishCount, dayCount)</summary>
+                @ChosenRows
+            </details>
         }
-        @* The days arrive before the recipes they name. *@
-        @if (ListDays.Count > 0 && Recipes != null)
+        else
         {
-            <ul class="ui-dishes" data-testid="list-days">
-                @foreach (var day in ListDays.GroupBy(entry => entry.Date))
-                {
-                    <li @key="day.Key">
-                        <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => Recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
-                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="press => OnRemoveDay.InvokeAsync((day.Key, press))">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                        </button>
-                    </li>
-                }
-            </ul>
-            <p class="ui-muted">Дні беруться з календаря: зміниш день, і список теж зміниться.</p>
+            @ChosenRows
         }
         <h3>Продукти</h3>
         @if (ShoppingList.Count == 0)
@@ -85,6 +70,8 @@
 
     private ElementReference _title;
     private ProductList? _products;
+    private bool _folded;
+    private int _openings;
 
     /// <summary>The heading: the page gives it the focus.</summary>
     public ElementReference Title => _title;
@@ -96,6 +83,54 @@
         {
             await _products.ReadTicksAsync();
         }
+    }
+
+    private RenderFragment ChosenRows => @<text>
+        @if (SelectedIds.Count > 0)
+        {
+            <ul class="ui-dishes" data-testid="plan-dishes">
+                @foreach (var recipe in Chosen())
+                {
+                    <li @key="recipe.Id">
+                        <span class="ui-thumb" aria-hidden="true"><RecipePhoto Recipe="recipe" /></span>
+                        <span>@recipe.Name</span>
+                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати: {recipe.Name}")" @onclick="press => OnRemoveDish.InvokeAsync((recipe.Id, press))">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+        @* The days arrive before the recipes they name. *@
+        @if (ListDays.Count > 0 && Recipes != null)
+        {
+            <ul class="ui-dishes" data-testid="list-days">
+                @foreach (var day in ListDays.GroupBy(entry => entry.Date))
+                {
+                    <li @key="day.Key">
+                        <span class="ui-listed">@DayName(day.Key, capital: true): @string.Join(", ", day.Select(entry => Recipes!.First(recipe => recipe.Id == entry.RecipeId).Name))</span>
+                        <button type="button" class="ui-icon-btn" aria-label="@($"Прибрати зі списку: {DayName(day.Key)}")" @onclick="press => OnRemoveDay.InvokeAsync((day.Key, press))">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                        </button>
+                    </li>
+                }
+            </ul>
+            <p class="ui-muted">Дні беруться з календаря: зміниш день, і список теж зміниться.</p>
+        }
+    </text>;
+
+    private static string Counted(int dishes, int days) => string.Join(" і ", new[]
+    {
+        dishes > 0 ? Plural(dishes, "страва", "страви", "страв") : "",
+        days > 0 ? Plural(days, "день", "дні", "днів") : ""
+    }.Where(part => part.Length > 0));
+
+    /// <summary>The panel is being opened: many dishes and days start folded again.</summary>
+    public void Fold()
+    {
+        _folded = false;
+        _openings++;
+        StateHasChanged();
     }
 
     private IEnumerable<Recipe> Chosen() => Recipes?.Where(r => SelectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
