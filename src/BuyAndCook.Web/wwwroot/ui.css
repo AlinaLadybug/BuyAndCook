@@ -428,6 +428,19 @@ details.ui-sources { display: block; }
 @media (max-width: 699px) {
     .ui .ui-silpo .ui-silpo-block > .ui-btn-lime { align-self: stretch; }
     .ui .ui-silpo .ui-silpo-form > .ui-btn-lime { flex: 1 1 100%; }
+    /* The total in one row: the sum and the button; the error and the progress take the full width. */
+    .ui-silpo-total { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 12px; }
+    .ui-silpo-total > :not(:first-child, .ui-btn) { grid-column: 1 / -1; }
+    .ui .ui-silpo .ui-silpo-total h3 { font-size: 14px; font-weight: 400; }
+    .ui .ui-silpo .ui-silpo-total .ui-silpo-price { display: block; font-size: 20px; }
+    .ui .ui-silpo .ui-silpo-total .ui-muted:not(.ui-silpo-message p) { display: none; }
+    .ui .ui-silpo .ui-silpo-total > .ui-btn { grid-area: 1 / 2; padding: 8px 16px; }
+}
+/* Stuck above the tab bar. Not on a short screen: with a keyboard open it would hide the field being edited. */
+@media (max-width: 699px) and (min-height: 500px) {
+    .ui-silpo-total { position: sticky; z-index: 2; bottom: var(--tabbar); box-shadow: var(--shadow); }
+    html:has(.ui .ui-silpo-total) { scroll-padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
+    html:has(.ui .ui-silpo-total :is(.ui-error, .ui-silpo-message)) { scroll-padding-bottom: calc(260px + env(safe-area-inset-bottom)); }
 }
 
 @keyframes ui-from-right { from { transform: translateX(40px); opacity: 0; } }

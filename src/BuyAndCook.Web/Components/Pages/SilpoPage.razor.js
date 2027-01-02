@@ -38,5 +38,9 @@ export function isAndroid() {
 
 // Scrolls only as far as needed, and keeps clear of the tab bar (scroll-padding in ui.css).
 export function show() {
-    document.querySelector('[data-testid="silpo-message"]')?.scrollIntoView({ block: 'nearest' });
+    const message = document.querySelector('[data-testid="silpo-message"]');
+    // In the stuck total it is on screen already: scroll-padding would still send the page on to the end of the list.
+    const total = message?.closest('.ui-silpo-total');
+    if (total && getComputedStyle(total).position === 'sticky' && message.getBoundingClientRect().bottom <= innerHeight) return;
+    message?.scrollIntoView({ block: 'nearest' });
 }
