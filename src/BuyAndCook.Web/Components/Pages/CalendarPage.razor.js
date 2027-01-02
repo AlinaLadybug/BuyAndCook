@@ -1,11 +1,9 @@
 // A phone opens on today rather than on Monday. Not over anything the person or the browser has chosen:
-// a scroll, a touch (data-touched, App.razor) or an entry of the history that was here before (reload, Back).
+// a scroll, a touch (data-calendar-touched, App.razor) or an entry of the history that was here before (reload, Back).
 // The keyboard focus stays where it is.
 export function showDay(head) {
-    const { dataset } = document.documentElement;
-    const leave = scrollY > 0 || 'touched' in dataset || history.state?.calendarOpened
+    const leave = scrollY > 0 || document.documentElement.hasAttribute('data-calendar-touched') || history.state?.calendarOpened
         || !matchMedia('(max-width: 699px)').matches || document.querySelector('dialog[open]');
-    delete dataset.touched;
     history.replaceState({ ...history.state, calendarOpened: true }, '');
     if (!leave) head.closest('.ui-day').scrollIntoView({ behavior: 'instant', block: 'start' });
 }

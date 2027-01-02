@@ -35,19 +35,20 @@ async function expectStays(page, position = 0) {
 }
 
 // Keeps the browser's messages back until asked: the page is drawn, but not live yet.
-async function holdCircuit(page) {
-  let holding = true;
+async function holdCircuit(page, holding = true) {
   const held = [];
   await page.routeWebSocket(/_blazor/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => holding ? held.push(() => server.send(message)) : server.send(message));
     server.onMessage((message) => ws.send(message));
   });
-  return async () => {
+  const release = async () => {
     holding = false;
     held.splice(0).forEach((send) => send());
     await ready(page);
   };
+  release.hold = () => holding = true;
+  return release;
 }
 
 async function open(page, url = '/calendar') {
@@ -140,6 +141,30 @@ test('is not scrolled after the person touched the page', async ({ page }) => {
   const release = await holdCircuit(page);
   await page.goto('/calendar');
   await page.getByRole('heading', { level: 1, name: 'Календар' }).click();
+  await release();
+  await expectStays(page);
+});
+
+test('opens on today again after a visit to another page', async ({ page }) => {
+  await register(page);
+  await open(page);
+  await expectTodayOnTop(page);
+  const tabs = page.locator('.ui-tabbar');
+  await tabs.getByRole('link', { name: 'Збережені' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Збережені' })).toBeVisible();
+  await tabs.getByRole('link', { name: 'Календар' }).click();
+  await expectTodayOnTop(page);
+});
+
+test('is not scrolled after a touch while the week loads from another page', async ({ page }) => {
+  await register(page);
+  const release = await holdCircuit(page, false);
+  await open(page, '/saved');
+  release.hold();
+  await page.locator('.ui-tabbar').getByRole('link', { name: 'Календар' }).click();
+  await expect(page).toHaveURL(/\/calendar$/);
+  // The old page is still on the screen.
+  await page.getByRole('heading', { level: 1, name: 'Збережені' }).click();
   await release();
   await expectStays(page);
 });
