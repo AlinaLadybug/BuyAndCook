@@ -158,67 +158,76 @@
                                 {
                                     @CartLink()
                                 }
-                                <div>
-                                    <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
-                                    @if (_cart is { Lines.Count: > 0 })
-                                    {
-                                        <p class="ui-muted">Інша адреса може означати інший магазин: частини товарів, які вже в кошику, там може не бути.</p>
-                                    }
-                                </div>
-                                @foreach (var address in _addresses)
+                                @* Once the options are there the choice takes their place: they would push the next step off a phone screen. *@
+                                @if (!Chosen)
                                 {
-                                    <div class="ui-silpo-choice">
-                                        <span>@address.Text</span>
-                                        <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="() => PickAddressAsync(address)">Обрати</button>
+                                    <div>
+                                        <h3>@(_cart == null ? "Куди доставити?" : "Інша адреса")</h3>
+                                        @if (_cart is { Lines.Count: > 0 })
+                                        {
+                                            <p class="ui-muted">Інша адреса може означати інший магазин: частини товарів, які вже в кошику, там може не бути.</p>
+                                        }
                                     </div>
-                                    @Message(address)
-                                }
-                                <form class="ui-silpo-form" @onsubmit="SubmitAddressAsync">
-                                    <div class="ui-suggest">
-                                        <label class="ui-label">Адреса з номером будинку
-                                            <input class="ui-input" role="combobox" autocomplete="off" aria-autocomplete="list" aria-controls="silpo-suggest" aria-describedby="silpo-address-hint"
-                                                   aria-expanded="@(Suggesting ? "true" : "false")" aria-activedescendant="@(_active < 0 ? null : $"silpo-suggest-{_active}")"
-                                                   @bind="_addressText" @bind:event="oninput" @bind:after="SuggestAsync" @onkeydown="AddressKey" @onblur="CloseSuggestions" placeholder="Київ, вулиця Хрещатик, 1" />
-                                        </label>
-                                        @* A press inside the list must not take the focus from the field: the blur would close it. *@
-                                        <div class="ui-suggest-list" id="silpo-suggest" role="listbox" aria-label="Підказки" hidden="@(!Suggesting)" @onmousedown:preventDefault>
-                                            @if (_stores.Count > 0)
-                                            {
-                                                <div role="group" aria-labelledby="silpo-suggest-stores">
-                                                    <div class="ui-suggest-title ui-muted" id="silpo-suggest-stores">Магазини Сільпо, самовивіз</div>
-                                                    @for (var i = 0; i < _stores.Count; i++)
-                                                    {
-                                                        var (index, store) = (i, _stores[i]);
-                                                        <div class="ui-suggest-option" role="option" id="silpo-suggest-@index" aria-selected="@(index == _active ? "true" : "false")" @key="store" @onclick="() => PickStoreAsync(store)">@store.City, @store.Address</div>
-                                                    }
-                                                </div>
-                                            }
-                                            @if (_places.Count > 0)
-                                            {
-                                                <div role="group" aria-labelledby="silpo-suggest-places">
-                                                    <div class="ui-suggest-title ui-muted" id="silpo-suggest-places">Адреси доставки</div>
-                                                    @for (var i = 0; i < _places.Count; i++)
-                                                    {
-                                                        var (index, place) = (_stores.Count + i, _places[i]);
-                                                        <div class="ui-suggest-option" role="option" id="silpo-suggest-@index" aria-selected="@(index == _active ? "true" : "false")" @key="place" @onclick="() => PickSuggestionAsync(place)">@place.Text</div>
-                                                    }
-                                                </div>
-                                            }
-                                            @if (_suggestNote != "")
-                                            {
-                                                <div class="ui-suggest-title ui-muted" role="presentation">@_suggestNote</div>
-                                            }
+                                    @foreach (var address in _addresses)
+                                    {
+                                        <div class="ui-silpo-choice">
+                                            <span>@address.Text</span>
+                                            <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="() => PickAddressAsync(address)">Обрати</button>
                                         </div>
-                                    </div>
-                                    <button class="ui-btn ui-btn-outline" aria-disabled="@AriaBusy">Знайти</button>
-                                </form>
-                                <p class="ui-muted" id="silpo-address-hint">@(_houseHint != "" ? _houseHint : "Почни вводити місто чи вулицю: підкажемо магазини Сільпо й адреси.")</p>
-                                @Message(Spot.Search)
+                                        @Message(address)
+                                    }
+                                    <form class="ui-silpo-form" @onsubmit="SubmitAddressAsync">
+                                        <div class="ui-suggest">
+                                            <label class="ui-label">Адреса з номером будинку
+                                                <input @ref="_field" class="ui-input" role="combobox" autocomplete="off" aria-autocomplete="list" aria-controls="silpo-suggest" aria-describedby="silpo-address-hint"
+                                                       aria-expanded="@(Suggesting ? "true" : "false")" aria-activedescendant="@(_active < 0 ? null : $"silpo-suggest-{_active}")"
+                                                       @bind="_addressText" @bind:event="oninput" @bind:after="SuggestAsync" @onkeydown="AddressKey" @onblur="CloseSuggestions" placeholder="Київ, вулиця Хрещатик, 1" />
+                                            </label>
+                                            @* A press inside the list must not take the focus from the field: the blur would close it. *@
+                                            <div class="ui-suggest-list" id="silpo-suggest" role="listbox" aria-label="Підказки" hidden="@(!Suggesting)" @onmousedown:preventDefault>
+                                                @if (_stores.Count > 0)
+                                                {
+                                                    <div role="group" aria-labelledby="silpo-suggest-stores">
+                                                        <div class="ui-suggest-title ui-muted" id="silpo-suggest-stores">Магазини Сільпо, самовивіз</div>
+                                                        @for (var i = 0; i < _stores.Count; i++)
+                                                        {
+                                                            var (index, store) = (i, _stores[i]);
+                                                            <div class="ui-suggest-option" role="option" id="silpo-suggest-@index" aria-selected="@(index == _active ? "true" : "false")" @key="store" @onclick="() => PickStoreAsync(store)">@store.City, @store.Address</div>
+                                                        }
+                                                    </div>
+                                                }
+                                                @if (_places.Count > 0)
+                                                {
+                                                    <div role="group" aria-labelledby="silpo-suggest-places">
+                                                        <div class="ui-suggest-title ui-muted" id="silpo-suggest-places">Адреси доставки</div>
+                                                        @for (var i = 0; i < _places.Count; i++)
+                                                        {
+                                                            var (index, place) = (_stores.Count + i, _places[i]);
+                                                            <div class="ui-suggest-option" role="option" id="silpo-suggest-@index" aria-selected="@(index == _active ? "true" : "false")" @key="place" @onclick="() => PickSuggestionAsync(place)">@place.Text</div>
+                                                        }
+                                                    </div>
+                                                }
+                                                @if (_suggestNote != "")
+                                                {
+                                                    <div class="ui-suggest-title ui-muted" role="presentation">@_suggestNote</div>
+                                                }
+                                            </div>
+                                        </div>
+                                        <button class="ui-btn ui-btn-outline" aria-disabled="@AriaBusy">Знайти</button>
+                                    </form>
+                                    <p class="ui-muted" id="silpo-address-hint">@(_houseHint != "" ? _houseHint : "Почни вводити місто чи вулицю: підкажемо магазини Сільпо й адреси.")</p>
+                                    @Message(Spot.Search)
+                                }
                                 @if (_address != null)
                                 {
                                     <div class="ui-silpo-block">
-                                        <strong>@_address.Text</strong>
-                                        <div class="ui-actions">
+                                        <strong @ref="_chosen" tabindex="-1">@_address.Text</strong>
+                                        @if (Chosen)
+                                        {
+                                            <button class="ui-btn ui-btn-outline ui-btn-small" aria-disabled="@AriaBusy" @onclick="ChooseAddress">Інша адреса</button>
+                                        }
+                                        @* The last data-step is the next thing to do: the script scrolls to it. *@
+                                        <div class="ui-actions" data-step>
                                             @foreach (var option in _options)
                                             {
                                                 <button class="ui-btn ui-btn-small @(option == _option ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(option == _option ? "true" : "false")" aria-disabled="@AriaBusy" @onclick="() => PickOptionAsync(option)">@DeliveryName(option.Type)</button>
@@ -227,20 +236,24 @@
                                         @Message(Spot.Options)
                                         @if (_option?.Type == "SelfPickup")
                                         {
-                                            <p class="ui-muted">Найближчі магазини:</p>
-                                            @foreach (var branch in _branches)
-                                            {
-                                                <div class="ui-silpo-choice">
-                                                    <span>@branch.City, @branch.Address</span>
-                                                    <button class="ui-btn ui-btn-small @(branch == _pickup ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(branch == _pickup ? "true" : "false")" aria-disabled="@AriaBusy" @onclick="() => PickBranchAsync(branch)">Обрати магазин</button>
-                                                </div>
-                                                @Message(branch)
-                                            }
+                                            <div class="ui-silpo-block" data-step>
+                                                <p class="ui-muted">Найближчі магазини:</p>
+                                                @foreach (var branch in _branches)
+                                                {
+                                                    <div class="ui-silpo-choice">
+                                                        <span>@branch.City, @branch.Address</span>
+                                                        <button class="ui-btn ui-btn-small @(branch == _pickup ? "ui-btn-forest" : "ui-btn-outline")" aria-pressed="@(branch == _pickup ? "true" : "false")" aria-disabled="@AriaBusy" @onclick="() => PickBranchAsync(branch)">Обрати магазин</button>
+                                                    </div>
+                                                    @Message(branch)
+                                                }
+                                            </div>
                                         }
                                         @if (_option != null && (_option.Type != "SelfPickup" || _pickup != null))
                                         {
-                                            <SlotPicker Slots="_times.Slots" Failed="_times.Failed" Busy="IsBusy" OnPick="slot => SaveDeliveryAsync(slot, turn)" OnRetry="RetryTimesAsync" />
-                                            @Message(Spot.NewSlot)
+                                            <div class="ui-silpo-block" data-step>
+                                                <SlotPicker Slots="_times.Slots" Failed="_times.Failed" Busy="IsBusy" OnPick="slot => SaveDeliveryAsync(slot, turn)" OnRetry="RetryTimesAsync" />
+                                                @Message(Spot.NewSlot)
+                                            </div>
                                         }
                                     </div>
                                 }
@@ -489,6 +502,11 @@
     private bool _retry; // reading the cart, the addresses or the products failed
     private ElementReference _heading;
     private bool _focusHeading;
+    private ElementReference _chosen; // the picked address
+    private ElementReference _field;
+    private bool _focusChosen;
+    private bool _focusField;
+    private bool _showStep;
     private CartAdditionResult? _result;
 
     private bool _editingDelivery;
@@ -518,6 +536,8 @@
 
     private bool IsBusy => _busy != "";
 
+    private bool Chosen => _address != null && _options.Count > 0;
+
     // Not "disabled" while working: the browser would take the focus away from the pressed button.
     private string? AriaBusy => IsBusy ? "true" : null;
 
@@ -541,11 +561,11 @@
                 Spot.Page => true,
                 Spot.Add => ProductsShown,
                 Row row => ProductsShown && _rows.Contains(row),
-                Spot.Search => editing,
+                Spot.Search => editing && !Chosen,
                 Spot.Options => editing && _address != null,
                 Spot.CurrentSlot => editing && _cart != null && _cart.BranchId != "" && _address == null,
                 Spot.NewSlot => editing && _address != null,
-                SilpoAddress address => editing && _addresses.Any(item => ReferenceEquals(item, address)),
+                SilpoAddress address => editing && !Chosen && _addresses.Any(item => ReferenceEquals(item, address)),
                 SilpoBranchInfo branch => editing && _address != null && _option?.Type == "SelfPickup" && _branches.Any(item => ReferenceEquals(item, branch)),
                 _ => false
             };
@@ -657,6 +677,35 @@
             }
         }
 
+        // A press that removed its own button: the focus goes on to what took its place.
+        if (_focusChosen || _focusField)
+        {
+            var target = _focusChosen ? _chosen : _field;
+            var preventScroll = _focusChosen; // the next step decides where to scroll
+            _focusChosen = _focusField = false;
+            try
+            {
+                await target.FocusAsync(preventScroll);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The person has left the page.
+            }
+        }
+
+        if (_module != null && _showStep)
+        {
+            _showStep = false;
+            try
+            {
+                await _module.InvokeVoidAsync("showStep");
+            }
+            catch (JSDisconnectedException)
+            {
+                // The person has left the page.
+            }
+        }
+
         // A new message near the bottom edge can fall under the tab bar or off the screen.
         // Once when the progress appears, and once for an error; a new step of the same work does not scroll.
         var message = _error != "" ? _error : _busy != "" ? "busy" : "";
@@ -724,6 +773,16 @@
             _editingDelivery = false;
             _error = "";
             DropSuggestions();
+        }
+    }
+
+    private void ChooseAddress()
+    {
+        if (!IsBusy)
+        {
+            (_address, _option, _pickup, _times) = (null, null, null, new());
+            _error = "";
+            _focusField = true;
         }
     }
 
@@ -1051,7 +1110,13 @@
         _pickup = store;
         _branches = new[] { store };
         _times = new();
-        return RunAsync("Завантажую доступний час…", Spot.Search, async () => _times = await LoadTimesAsync(store.Id, "SelfPickup"));
+        // The field goes at once, with the focus in it.
+        _focusChosen = true;
+        return RunAsync("Завантажую доступний час…", Spot.NewSlot, async () =>
+        {
+            _times = await LoadTimesAsync(store.Id, "SelfPickup");
+            _showStep = true;
+        });
     }
 
     private Task PickSuggestionAsync(SilpoAddress place)
@@ -1088,6 +1153,10 @@
         {
             _error = "Сільпо не пропонує доставку чи самовивіз для цієї адреси.";
         }
+        else
+        {
+            _focusChosen = _showStep = true;
+        }
     });
 
     private Task PickOptionAsync(SilpoDeliveryOption option) => RunAsync("Завантажую доступний час…", Spot.Options, async () =>
@@ -1103,6 +1172,8 @@
         {
             _times = await LoadTimesAsync(option.BranchId!, option.Type);
         }
+
+        _showStep = true;
     });
 
     private Task PickBranchAsync(SilpoBranchInfo branch) => RunAsync("Завантажую доступний час…", branch, async () =>
@@ -1110,6 +1181,7 @@
         _pickup = branch;
         _times = new();
         _times = await LoadTimesAsync(branch.Id, _option!.Type);
+        _showStep = true;
     });
 
     private Task SaveDeliveryAsync(SilpoSlot slot, int turn) => turn != _turn ? Task.CompletedTask : RunAsync("Зберігаю доставку й підбираю товари…", Spot.NewSlot, async () =>

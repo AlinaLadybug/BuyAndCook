@@ -40,3 +40,9 @@ export function isAndroid() {
 export function show() {
     document.querySelector('[data-testid="silpo-message"]')?.scrollIntoView({ block: 'nearest' });
 }
+
+// After a pick: the next thing to do, clear of the tab bar and only as far as needed.
+export function showStep() {
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    [...document.querySelectorAll('.ui-silpo [data-step]')].pop()?.scrollIntoView({ block: 'nearest', behavior });
+}

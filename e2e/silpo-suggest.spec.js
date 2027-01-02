@@ -31,8 +31,9 @@ test('typing suggests stores and addresses, and a store is saved as pickup', asy
   await expect(page.getByRole('status').filter({ hasText: 'Підказок: 2' })).toHaveCount(1);
 
   await option(page, STORE).dblclick();
-  await expect(list(page)).toBeHidden();
-  await expect(field(page)).toHaveValue(STORE);
+  // The chosen store takes the place of the search.
+  await expect(field(page)).toHaveCount(0);
+  await expect(page.locator('.ui-silpo strong')).toHaveText(STORE);
   await expect(page.getByRole('button', { name: 'Самовивіз' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Доставка додому' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Обрати магазин' })).toHaveAttribute('aria-pressed', 'true');
@@ -57,6 +58,8 @@ test('a street without a house drops the time of the chosen store', async ({ pag
     await option(page, STORE).click();
     await expect(page.getByRole('button', { name: 'Обрати магазин' })).toBeVisible();
     await expect(confirm).toHaveCount(1);
+    // The chosen store takes the place of the search.
+    await page.getByRole('button', { name: 'Інша адреса' }).click();
     await field(page).fill('Нава');
     await option(page, STREET).click();
     await expect(page.getByRole('button', { name: 'Обрати магазин' })).toHaveCount(0);
@@ -92,7 +95,7 @@ test('a street, then a house number, then delivery home', async ({ page }) => {
   await field(page).pressSequentially('5');
   await expect(page.getByText('Допиши номер будинку')).toHaveCount(0);
   await option(page, `${STREET}, 5`).click();
-  await expect(field(page)).toHaveValue(`${STREET}, 5`);
+  await expect(page.locator('.ui-silpo strong')).toHaveText(`${STREET}, 5`);
   await page.getByRole('button', { name: 'Доставка додому' }).click();
   await page.getByRole('button', { name: 'Підтвердити час' }).click();
   await expect(page.getByTestId('silpo-delivery')).toContainText('Доставка додому');
@@ -123,6 +126,7 @@ test('the keyboard alone moves through the suggestions', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Доставка додому' })).toBeVisible();
   await expect(list(page)).toBeHidden();
 
+  await page.getByRole('button', { name: 'Інша адреса' }).click();
   await field(page).fill('Нава');
   await expect(list(page)).toBeVisible();
   await page.keyboard.press(tabKey(page));

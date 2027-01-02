@@ -376,7 +376,10 @@ test('an address chosen by hand is not wiped by the retry of a failed address lo
   await page.getByRole('option', { name: 'Наварія, вулиця Вигадана, 3', exact: true }).click();
   await confirm(page).waitFor();
   await expect(retry(page)).toHaveCount(0);
+  // The chosen address takes the place of the search; with none chosen again the retry is back.
+  await page.getByRole('button', { name: 'Інша адреса' }).click();
   await expect(addressField(page)).toHaveValue('Наварія, вулиця Вигадана, 3');
+  await expect(retry(page)).toBeVisible();
 
   // A search lists addresses with none chosen yet: the retry stays until one is chosen.
   await addressField(page).fill('Київ, Тестова, 1');
@@ -387,6 +390,7 @@ test('an address chosen by hand is not wiped by the retry of a failed address lo
   await choose.click();
   await expect(page.getByRole('button', { name: 'Доставка додому' })).toBeVisible();
   await expect(retry(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Інша адреса' }).click();
   await expect(addressField(page)).toHaveValue('Київ, Тестова, 1');
 });
 
