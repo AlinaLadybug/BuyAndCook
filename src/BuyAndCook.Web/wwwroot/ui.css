@@ -327,6 +327,13 @@ details.ui-sources { display: block; }
 .ui-chosen { align-self: stretch; }
 .ui-chosen summary { min-height: 44px; line-height: 44px; font-weight: 600; cursor: pointer; }
 .ui-products > .ui-progress { display: contents; }
+/* From 700px up nothing is folded. Only where the content can be shown: an older browser keeps the summary. */
+@media (min-width: 700px) {
+    @supports selector(::details-content) {
+        details.ui-chosen > summary { display: none; }
+        details.ui-chosen::details-content { content-visibility: visible; display: flex; flex-direction: column; gap: 16px; }
+    }
+}
 /* Phones: everything above the products is tight, so that some are in view when the list opens. */
 @media (max-width: 699px) {
     .ui-list-panel .ui-panel-body { gap: 8px; padding-top: 12px; }

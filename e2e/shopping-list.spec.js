@@ -78,8 +78,6 @@ test('collapses the dishes of a product used by more than three', async ({ page 
   await expect(salt.getByRole('button', { name: 'Плов' })).toBeVisible();
   await expectUiRules(page);
 
-  // More than three dishes come folded.
-  await listPanel(page).locator('.ui-chosen summary').click();
   await listPanel(page).getByRole('button', { name: 'Прибрати: Сирники' }).click();
   await expect(products(page).filter({ hasText: 'Сирники' })).toHaveCount(0);
   await expect(salt).toContainText('Сіль');
