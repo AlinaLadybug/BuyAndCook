@@ -129,6 +129,10 @@ for (const width of [360, 1440]) {
     await expect(monday.locator('.ui-stepper > span').filter({ hasText: '3 порції' })).toHaveCount(1);
 
     await page.getByRole('navigation', { name: 'Розділи' }).getByRole('link', { name: 'Список' }).filter({ visible: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Список покупок' }).getByTestId('list-days')).toBeAttached();
+    // A phone folds the days away.
+    const fold = page.getByRole('dialog', { name: 'Список покупок' }).locator('button.ui-chosen');
+    if (await fold.isVisible()) await fold.click();
     await expect(page.getByRole('dialog', { name: 'Список покупок' }).getByTestId('list-days')).toBeVisible();
 
     await page.goto(`${STEP}?week=2027-03-08`);

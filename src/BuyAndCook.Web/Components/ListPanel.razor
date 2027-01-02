@@ -23,11 +23,11 @@
         _folded |= dishCount + dayCount >= 3;
         if (_folded)
         {
-            @* The key gives every opening of the panel a new, closed element. *@
-            <details class="ui-chosen" @key="_openings">
-                <summary @onclick="() => _opened = true">@Counted(dishCount, dayCount)</summary>
+            @* Only a phone shows the button and hides the closed rows: see ui.css. *@
+            <button type="button" class="ui-chosen" aria-expanded="@(_open == true ? "true" : "false")" aria-controls="ui-chosen-rows" @onclick="() => _open = _open != true">@Counted(dishCount, dayCount)</button>
+            <div id="ui-chosen-rows" class="ui-chosen-rows">
                 @ChosenRows
-            </details>
+            </div>
         }
         else
         {
@@ -71,8 +71,7 @@
     private ElementReference _title;
     private ProductList? _products;
     private bool _folded;
-    private int _openings;
-    private bool _opened; // the summary has been pressed since the panel was opened
+    private bool? _open; // null until the button is pressed since the panel was opened
 
     /// <summary>The heading: the page gives it the focus.</summary>
     public ElementReference Title => _title;
@@ -130,13 +129,12 @@
     public void Fold()
     {
         _folded = false;
-        _opened = false;
-        _openings++;
+        _open = null;
         StateHasChanged();
     }
 
     /// <summary>The rows have been read anew: they decide, unless the person has opened the block.</summary>
-    public void Refold() => _folded &= _opened;
+    public void Refold() => _folded &= _open != null;
 
     private IEnumerable<Recipe> Chosen() => Recipes?.Where(r => SelectedIds.Contains(r.Id)) ?? Enumerable.Empty<Recipe>();
 

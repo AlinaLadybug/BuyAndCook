@@ -1,11 +1,11 @@
 const { test, expect } = require('@playwright/test');
-const { register } = require('./account');
+const { register, tabKey } = require('./account');
 
 const ready = (page) => page.waitForSelector('[data-testid="interactive-ready"]', { state: 'attached' });
 const listPanel = (page) => page.getByRole('dialog', { name: 'Список покупок' });
 const dishes = (page) => page.getByTestId('plan-dishes').getByRole('listitem');
 const products = (page) => page.getByTestId('shopping-list').locator('li:not(.ui-group)');
-const chosen = (page) => listPanel(page).locator('details.ui-chosen');
+const chosen = (page) => listPanel(page).locator('button.ui-chosen');
 
 test.use({ viewport: { width: 390, height: 664 } });
 
@@ -41,7 +41,7 @@ const rowsInView = (page) => listPanel(page).evaluate((dialog) => {
     .filter((row) => row.top >= view.top && row.bottom <= Math.min(view.bottom, foot.top)).length;
 });
 
-const smallTargets = (page) => listPanel(page).locator('button, summary').filter({ visible: true })
+const smallTargets = (page) => listPanel(page).locator('button').filter({ visible: true })
   .evaluateAll((elements) => elements
     .filter((el) => el.getBoundingClientRect().height < 43.9 || el.getBoundingClientRect().width < 43.9)
     .map((el) => el.textContent.trim() || el.getAttribute('aria-label')));
@@ -62,15 +62,15 @@ test('shows products as soon as the list with two dishes opens', async ({ page, 
 
 test('folds three dishes, with two products in view', async ({ page, request }) => {
   await withDishes(page, request, 3);
-  await expect(chosen(page).locator('summary')).toHaveText('3 страви');
-  await expect(chosen(page)).not.toHaveAttribute('open');
+  await expect(chosen(page)).toHaveText('3 страви');
+  await expect(chosen(page)).toHaveAttribute('aria-expanded', 'false');
   expect(await rowsInView(page)).toBeGreaterThanOrEqual(2);
 });
 
 test('folds six dishes away so that products are in view', async ({ page, request }) => {
   await withDishes(page, request, 6);
-  await expect(chosen(page).locator('summary')).toHaveText('6 страв');
-  await expect(chosen(page)).not.toHaveAttribute('open');
+  await expect(chosen(page)).toHaveText('6 страв');
+  await expect(chosen(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(dishes(page).first()).toBeHidden();
   expect(await rowsInView(page)).toBeGreaterThanOrEqual(2);
   expect(await smallTargets(page)).toEqual([]);
@@ -83,13 +83,13 @@ test('folds six dishes away so that products are in view', async ({ page, reques
 
 test('stays open while dishes are removed down to two, which are plain rows at the next opening', async ({ page, request }) => {
   await withDishes(page, request, 5);
-  await chosen(page).locator('summary').click();
+  await chosen(page).click();
 
   for (const left of [4, 3, 2]) {
     await dishes(page).first().getByRole('button', { name: /^Прибрати: / }).click();
     await expect(dishes(page)).toHaveCount(left);
-    await expect(chosen(page)).toHaveAttribute('open', '');
-    await expect(chosen(page).locator('summary')).toHaveText(`${left} страви`);
+    await expect(chosen(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(chosen(page)).toHaveText(`${left} страви`);
     await expect(dishes(page).first()).toBeVisible();
     await expect(listPanel(page).getByRole('heading', { name: 'Список покупок' })).toBeFocused();
   }
@@ -115,17 +115,17 @@ test('unfolds when the list was reduced elsewhere', async ({ page, request }) =>
 });
 
 // From 700px up nothing is folded, however many dishes there are.
-test('shows the dishes and no summary on a wide screen', async ({ page, request }) => {
+test('shows the dishes and no fold button on a wide screen', async ({ page, request }) => {
   await page.setViewportSize({ width: 700, height: 720 });
   await withDishes(page, request, 3);
-  await expect(chosen(page).locator('summary')).toBeHidden();
-  await expect(chosen(page)).not.toHaveAttribute('open');
+  await expect(chosen(page)).toBeHidden();
+  await expect(chosen(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(dishes(page)).toHaveCount(3);
   for (const dish of await dishes(page).all()) await expect(dish).toBeVisible();
 
   const remove = dishes(page).first().getByRole('button', { name: /^Прибрати: / });
   await listPanel(page).getByRole('heading', { name: 'Список покупок' }).focus();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(tabKey(page));
   await expect(remove).toBeFocused();
   await remove.click();
   await expect(dishes(page)).toHaveCount(2);
@@ -144,14 +144,14 @@ test('counts dishes and days together, closed at every opening', async ({ page, 
   }
 
   await openList(page);
-  await expect(chosen(page).locator('summary')).toHaveText('2 страви і 2 дні');
-  await chosen(page).locator('summary').click();
+  await expect(chosen(page)).toHaveText('2 страви і 2 дні');
+  await chosen(page).click();
   await expect(page.getByTestId('list-days').getByRole('listitem').first()).toBeVisible();
 
   await listPanel(page).locator('.ui-close button').click();
   await page.getByRole('button', { name: 'Список', exact: true }).click();
   await expect(listPanel(page)).toBeVisible();
-  await expect(chosen(page)).not.toHaveAttribute('open');
+  await expect(chosen(page)).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('does not scroll sideways at 320 wide', async ({ page, request }) => {
@@ -159,7 +159,7 @@ test('does not scroll sideways at 320 wide', async ({ page, request }) => {
   await page.setViewportSize({ width: 320, height: 664 });
   const overflow = () => listPanel(page).locator('.ui-panel-scroll').evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(await overflow()).toBeLessThanOrEqual(0);
-  await chosen(page).locator('summary').click();
+  await chosen(page).click();
   await expect(dishes(page).first()).toBeVisible();
   expect(await overflow()).toBeLessThanOrEqual(0);
 });

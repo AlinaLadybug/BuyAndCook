@@ -324,22 +324,21 @@ details.ui-sources { display: block; }
 .ui .ui-tick input:disabled { cursor: default; }
 .ui-tick + .ui-sources { padding-left: 36px; }
 .ui-ticked .ui-tick span, .ui .ui-rows li.ui-ticked > span:last-child { color: var(--muted); text-decoration: line-through; }
-.ui-chosen { align-self: stretch; }
-.ui-chosen summary { min-height: 44px; line-height: 44px; font-weight: 600; cursor: pointer; }
+/* The button that folds the rows is for phones only: from 700px up they always show. */
+.ui .ui-chosen { display: none; }
+.ui-chosen-rows { align-self: stretch; display: flex; flex-direction: column; gap: 16px; }
 .ui-products > .ui-progress { display: contents; }
-/* From 700px up nothing is folded. Only where the content can be shown: an older browser keeps the summary. */
-@media (min-width: 700px) {
-    @supports selector(::details-content) {
-        details.ui-chosen > summary { display: none; }
-        details.ui-chosen::details-content { content-visibility: visible; display: flex; flex-direction: column; gap: 16px; }
-    }
-}
 /* Phones: everything above the products is tight, so that some are in view when the list opens. */
 @media (max-width: 699px) {
     .ui-list-panel .ui-panel-body { gap: 8px; padding-top: 12px; }
     /* Keeps the first row clear of the close button. */
     .ui-list-panel .ui-panel-title { min-height: 44px; }
     .ui-list-panel .ui-panel-body h3 { margin: 0; font-size: 20px; }
+    .ui .ui-chosen { display: flex; align-self: stretch; align-items: center; gap: 8px; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+    .ui-chosen::before { content: ""; border-block: 5px solid transparent; border-left: 8px solid; }
+    .ui-chosen[aria-expanded="true"]::before { rotate: 90deg; }
+    .ui-chosen[aria-expanded="false"] + .ui-chosen-rows { display: none; }
+    .ui-chosen-rows { gap: 8px; }
     .ui .ui-list-panel .ui-dishes li { gap: 12px; padding: 0; }
     .ui-list-panel .ui-dishes .ui-thumb { width: 40px; height: 40px; }
     .ui-list-panel .ui-products { gap: 8px; }
