@@ -65,7 +65,7 @@
         // Firefox leaves an element that is already partly on screen where it is, even under the fixed bars.
         // Only for Tab: a click or a tap never scrolls, and dialogs and the bars themselves are left alone.
         (() => {
-            const bars = '.ui-tabbar, .ui-planbar';
+            const bars = '.ui-tabbar, .ui-planbar, .ui-silpo-total';
             let tabbing = false;
             addEventListener('keydown', event => tabbing = event.key === 'Tab', true);
             addEventListener('keyup', () => tabbing = false, true);
