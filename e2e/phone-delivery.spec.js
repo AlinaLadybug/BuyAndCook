@@ -28,8 +28,8 @@ async function openEditor(page, width = 390) {
   await field(page).waitFor();
 }
 
-async function pickAddress(page) {
-  await field(page).fill('Київ, Тестова, 1');
+async function pickAddress(page, text = 'Київ, Тестова, 1') {
+  await field(page).fill(text);
   await page.getByRole('button', { name: 'Знайти' }).click();
   await choose(page).click();
   await expect(chosen(page, 'Тестова')).toBeFocused();
@@ -48,7 +48,6 @@ for (const width of [390, 320]) {
     await expectClear(page, confirm(page));
     await expect(home).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.screenshot({ path: `/tmp/phone-delivery-${width}.png` });
   });
 }
 
@@ -102,3 +101,36 @@ test('a store from the suggestions keeps the focus on the page', async ({ page }
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue('Наварія, вулиця Вигадана, 3');
 });
+
+test('stores of the previous address are not offered when the new lookup fails', async ({ page }) => {
+  await openEditor(page);
+  await pickAddress(page);
+  await page.getByRole('button', { name: 'Самовивіз' }).click();
+  const store = page.getByRole('button', { name: 'Обрати магазин' });
+  await expect(store).toBeVisible();
+
+  await another(page).click();
+  await pickAddress(page, 'Тестова, 1 збій магазинів');
+  await page.getByRole('button', { name: 'Самовивіз' }).click();
+  await expect(page.getByTestId('silpo-message')).toContainText('Не вдалося');
+  await expect(store).toHaveCount(0);
+});
+
+for (const [name, words] of [['options', 'повільно'], ['failure', 'повільно збій способів']]) {
+  test(`${name} for an address corrected meanwhile are dropped`, async ({ page }) => {
+    await openEditor(page);
+    await field(page).fill(`Київ, Тестова, 1 ${words}`);
+    await page.getByRole('button', { name: 'Знайти' }).click();
+    await choose(page).click();
+    const busy = page.getByTestId('silpo-message').filter({ hasText: 'Перевіряю' });
+    await expect(busy).toBeVisible();
+    await field(page).fill('Київ, Тестова, 12');
+    await expect(busy).toHaveCount(0);
+
+    await expect(field(page)).toHaveValue('Київ, Тестова, 12');
+    await expect(field(page)).toBeFocused();
+    await expect(chosen(page, 'Тестова')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Доставка додому' })).toHaveCount(0);
+    await expect(page.getByTestId('silpo-message')).toHaveCount(0);
+  });
+}

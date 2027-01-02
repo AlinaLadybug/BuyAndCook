@@ -1148,7 +1148,17 @@
         _pickup = null;
         _options = Array.Empty<SilpoDeliveryOption>();
         _times = new();
-        _options = await Shop.GetDeliveryOptionsAsync(_userId!, address);
+        var typed = _addressText;
+        var load = Shop.GetDeliveryOptionsAsync(_userId!, address);
+        await Task.WhenAny(load);
+        // The field stays open meanwhile: a corrected text must not get the answer for the old one.
+        if (_addressText != typed && load.Exception?.InnerException is not SilpoSignInRequiredException)
+        {
+            _address = null;
+            return;
+        }
+
+        _options = await load;
         if (_options.Count == 0)
         {
             _error = "Сільпо не пропонує доставку чи самовивіз для цієї адреси.";
@@ -1166,6 +1176,8 @@
         _times = new();
         if (option.Type == "SelfPickup")
         {
+            // A failed lookup must not leave the stores of the previous address to choose from.
+            _branches = Array.Empty<SilpoBranchInfo>();
             _branches = await Shop.GetPickupBranchesAsync(_userId!, _address!);
         }
         else

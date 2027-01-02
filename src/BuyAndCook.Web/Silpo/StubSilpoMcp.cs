@@ -115,6 +115,16 @@ public sealed class StubSilpoMcp : ISilpoMcp
                     }
                 }
 
+                if (typed.Contains("збій способів"))
+                {
+                    _failOnce[(userId, "silpo_get_available_delivery_types")] = true;
+                }
+
+                if (typed.Contains("збій магазинів"))
+                {
+                    _failOnce[(userId, "silpo_list_branches")] = true;
+                }
+
                 if (typed.Contains("збій пошуку"))
                 {
                     _failOnce[(userId, "silpo_find_products_batch")] = true;
