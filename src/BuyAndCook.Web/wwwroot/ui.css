@@ -439,7 +439,7 @@ details.ui-sources { display: block; }
 /* Stuck above the tab bar. Not on a short screen: with a keyboard open it would hide the field being edited. */
 @media (max-width: 699px) and (min-height: 500px) {
     .ui-silpo-total { position: sticky; z-index: 2; bottom: var(--tabbar); box-shadow: var(--shadow); }
-    .ui-silpo-total > .ui-error { max-height: 30vh; overflow-y: auto; }
+    .ui-silpo-total > .ui-error { max-height: 120px; overflow-y: auto; }
     /* It appears where the previous step's button was: a second tap of an impatient finger must not write to the cart.
        A tap falls to the panel, the keyboard is not held. !important: app.css turns animations off for reduced motion. */
     .ui-silpo-total > .ui-btn { animation: ui-hold 800ms !important; }
