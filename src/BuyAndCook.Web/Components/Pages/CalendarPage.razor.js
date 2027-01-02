@@ -1,3 +1,13 @@
+// A phone opens on today rather than on Monday. Not over anything the person or the browser has chosen:
+// a scroll, a touch (data-calendar-touched, App.razor) or an entry of the history that was here before (reload, Back).
+// The keyboard focus stays where it is.
+export function showDay(head) {
+    const leave = scrollY > 0 || document.documentElement.hasAttribute('data-calendar-touched') || history.state?.calendarOpened
+        || !matchMedia('(max-width: 699px)').matches || document.querySelector('dialog[open]');
+    history.replaceState({ ...history.state, calendarOpened: true }, '');
+    if (!leave) head.closest('.ui-day').scrollIntoView({ behavior: 'instant', block: 'start' });
+}
+
 // A tab left open overnight: the page draws the day again when the person comes back. No timer.
 export function watch(page) {
     const back = () => {

@@ -54,6 +54,12 @@
                 addEventListener(type, () => document.documentElement.dataset.touched = '', { capture: true, once: true });
             }
         }
+        // /calendar: the same keeps a phone from being scrolled to today (CalendarPage.razor.js). The calendar can be
+        // entered without a load, so this always listens: anything done elsewhere, such as the tap that leads
+        // there, starts a new visit.
+        for (const type of ['keydown', 'pointerdown', 'wheel']) {
+            addEventListener(type, () => document.documentElement.toggleAttribute('data-calendar-touched', location.pathname === '/calendar'), true);
+        }
     </script>
     <script>
         // Firefox leaves an element that is already partly on screen where it is, even under the fixed bars.

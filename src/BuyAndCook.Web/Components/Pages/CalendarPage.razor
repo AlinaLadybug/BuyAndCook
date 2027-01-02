@@ -493,6 +493,7 @@
     private IJSObjectReference? _returns; // tells when the person is back at the tab
     private DotNetObjectReference<CalendarPage>? _self;
     private bool _left; // the page was left
+    private bool _showToday; // a phone still has to be scrolled to today, once
     private ElementReference _dialog;
     private ElementReference _moveDialog;
     private ElementReference _dateField;
@@ -517,8 +518,12 @@
     [JSInvokable]
     public void Returned() => StateHasChanged();
 
-    protected override async Task OnInitializedAsync() =>
+    protected override async Task OnInitializedAsync()
+    {
+        // Only a bare address: one that asks for a week or brings a change has its own thing to show.
+        _showToday = new Uri(Navigation.Uri).Query.Length == 0;
         _userId = SilpoSignInEndpoints.UserId((await Authentication.GetAuthenticationStateAsync()).User)!;
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -530,6 +535,8 @@
             return;
         }
 
+        // Another week was opened before today was shown: today is not asked for any more.
+        _showToday &= _shownMonday == null;
         _shownMonday = _monday;
         _load++; // a load of the previous week must not show while the dialog closes
         _previewRead++;
@@ -598,6 +605,25 @@
             }
 
             _returns = returns;
+        }
+
+        await ShowTodayAsync();
+    }
+
+    // Once, when the week first appears; later reads leave the page where the person has it.
+    private async Task ShowTodayAsync()
+    {
+        if (!_showToday || _returnsModule == null || _entries == null)
+        {
+            return;
+        }
+
+        _showToday = false;
+        var index = _today.DayNumber - _monday.DayNumber;
+        // Monday is at the top already.
+        if (index is > 0 and < 7)
+        {
+            await UnlessLeftAsync(() => _returnsModule.InvokeVoidAsync("showDay", _daySections[index]));
         }
     }
 

@@ -543,7 +543,7 @@ details.ui-sources { display: block; }
     .ui-weeks .ui-btn { flex: auto; padding: 6px 8px; font-size: 14px; }
     .ui-weeks span span { display: none; }
     .ui .ui-week { margin-top: 12px; }
-    .ui-day { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px 8px; }
+    .ui-day { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px 8px; scroll-margin-top: 8px; }
     /* The meal's name and its add button share a row, the dishes go below. */
     .ui-meal { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; }
     .ui-meal h3 { grid-area: 1 / 1; }
