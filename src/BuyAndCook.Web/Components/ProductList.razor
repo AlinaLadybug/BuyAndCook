@@ -12,23 +12,26 @@
         @ViewButton("За групами", grouped: true)
         @ViewButton("За порядком", grouped: false)
     </div>
-    <p class="ui-muted" role="status">@(_ticks == null ? "" : $"Лишилося {Lines.Count(line => !IsTicked(line.Item))} з {Lines.Count}")</p>
-    @if (_readFailed)
-    {
-        <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено». Відкрий список ще раз.</div>
-    }
-    @if (_writeFailed)
-    {
-        <div class="ui-error" role="alert">Не вдалося зберегти позначку. Спробуй ще раз.</div>
-    }
-    @if (Lines.Count > 0)
-    {
-        @* Not disabled while it runs: that would drop the keyboard focus. *@
-        <div class="ui-actions">
-            <button type="button" class="ui-btn ui-btn-outline ui-btn-small" disabled="@(_ticks == null || _readFailed)"
-                    @onclick="ToggleAllAsync">@(AllTicked ? "Зняти всі позначки" : "Позначити все купленим")</button>
-        </div>
-    }
+    @* A box of its own only on a phone: the count and the button then share a row. *@
+    <div class="ui-progress">
+        <p class="ui-muted" role="status">@(_ticks == null ? "" : $"Лишилося {Lines.Count(line => !IsTicked(line.Item))} з {Lines.Count}")</p>
+        @if (_readFailed)
+        {
+            <div class="ui-error" role="alert">Не вдалося завантажити позначки «куплено». Відкрий список ще раз.</div>
+        }
+        @if (_writeFailed)
+        {
+            <div class="ui-error" role="alert">Не вдалося зберегти позначку. Спробуй ще раз.</div>
+        }
+        @if (Lines.Count > 0)
+        {
+            @* Not disabled while it runs: that would drop the keyboard focus. *@
+            <div class="ui-actions">
+                <button type="button" class="ui-btn ui-btn-outline ui-btn-small" disabled="@(_ticks == null || _readFailed)"
+                        @onclick="ToggleAllAsync">@(AllTicked ? "Зняти всі позначки" : "Позначити все купленим")</button>
+            </div>
+        }
+    </div>
     @if (Note != "")
     {
         <p class="ui-muted ui-list-note">@Note</p>
