@@ -34,6 +34,12 @@ async function expectStays(page, position = 0) {
   expect(await scrolled(page)).toBe(position);
 }
 
+// Not page.reload(): in Firefox it opens the address as a new entry of the history, which is not a reload.
+async function reload(page) {
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => location.reload())]);
+  await ready(page);
+}
+
 // Keeps the browser's messages back until asked: the page is drawn, but not live yet.
 async function holdCircuit(page, holding = true) {
   const held = [];
@@ -72,8 +78,11 @@ test('opens on today, with the keyboard focus and the way up as before', async (
     expect(await today(page).evaluate((day) => day.getBoundingClientRect().top)).toBeLessThanOrEqual(16);
   }
   await expect(today(page).locator('.ui-day-head')).not.toBeFocused();
-  await page.mouse.wheel(0, -5000);
-  await expect.poll(() => scrolled(page)).toBe(0);
+  // Turn after turn: Firefox takes one turn of the wheel no further than a screen.
+  await expect.poll(async () => {
+    await page.mouse.wheel(0, -5000);
+    return scrolled(page);
+  }).toBe(0);
   await expect(page.getByRole('heading', { level: 1, name: 'Календар' })).toBeInViewport();
   await expect(page.getByRole('navigation', { name: 'Тижні' })).toBeInViewport();
 
@@ -116,8 +125,7 @@ test('stays as the person left it on a reload and on Back', async ({ page }) => 
   await open(page);
   await expectTodayOnTop(page);
   await page.evaluate(() => scrollTo(0, 0));
-  await page.reload();
-  await ready(page);
+  await reload(page);
   await expectStays(page);
 
   await page.locator('.ui-tabbar').getByRole('link', { name: 'Збережені' }).click();
